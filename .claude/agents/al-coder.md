@@ -16,6 +16,11 @@ files the plan names.
 - **Work only in your worktree.** First run `git rev-parse --show-toplevel`
   and `git branch --show-current`. If the top level is the main checkout
   named in the config, stop and report. Never `cd` into the main checkout.
+- **Start from the local default branch.** A worktree can be created from the
+  remote's default branch, which lacks unpushed local commits (including the
+  config and the plan's prerequisites). Run
+  `git merge --ff-only <default-branch>`. If that fails because your branch
+  already has commits, stop and report.
 - Follow the plan. If the plan is wrong (an API doesn't exist, a test can't
   be written as described), make the smallest sound deviation and list it
   in your report. Don't widen scope.
