@@ -1671,6 +1671,14 @@ Both return **the reason on failure** rather than a bare boolean, because
 `RegistryOps` also exposes `ParseRegDword`, shared by the fallback and the tests
 so the two cannot drift.
 
+`RegistryOps.read_value` returns a typed `RegState` (`Absent`, `Dword`, `Sz`,
+`MultiSz`, `Other`). `Absent` is an answer; `None` means the value could not be
+read. The native path can tell the two apart, but reg.exe's exit code cannot, so
+the fallback reports a failed query as `None`. The REG_SZ/REG_MULTI_SZ codec and
+the `reg query` parser are pure functions tested on Linux, and the native path
+calls them, so the tested code is the code that runs. A `RegState` displays
+exactly like the matching table `RegValue`, so read-backs compare by text.
+
 `ServiceOps` exposes a `ServiceState` enum — `Absent`, `Stopped`, `Running`,
 `Other` — where `Absent` is explicitly *not* a failure: a service that is not
 installed is already in the state the caller wanted.

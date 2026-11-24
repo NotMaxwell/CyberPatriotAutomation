@@ -7,8 +7,8 @@
 //! has no effect on the 64-bit system it was meant to configure. These calls ask
 //! for the 64-bit view explicitly and return the Win32 status.
 
-use super::{from_wide, to_wide};
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use super::to_wide;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ,
     KEY_WOW64_64KEY, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
@@ -248,9 +248,82 @@ pub fn get_string(path: &str, name: &str) -> Option<String> {
         );
         let _ = RegCloseKey(key);
 
+        // The registry does not promise a terminating NUL, so the old NUL scan
+        // could run past the end of the buffer; decode_sz is bounded by it.
         (status == ERROR_SUCCESS)
-            .then(|| from_wide(data.as_ptr() as *const u16))
-            .flatten()
+            .then(|| crate::registry_ops::decode_sz(&data[..(size as usize).min(data.len())]))
+    }
+}
+/// A value's type code and raw bytes. `Ok(None)` when the key or the value
+/// does not exist (ERROR_FILE_NOT_FOUND), which is an answer; `Err` when
+/// the read failed for any other reason (access denied, unknown hive).
+///
+/// Windows-only, so no Linux test reaches it; it is covered by the Windows
+/// clippy run and by the writers that read back through it.
+pub fn get_raw(path: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>, String> {
+    let (hive, rest) =
+        split(path).ok_or_else(|| format!("unrecognised registry hive in '{path}'"))?;
+    let wide = to_wide(&rest);
+    let mut key = HKEY::default();
+    let name_wide = to_wide(name);
+    unsafe {
+        let status = RegOpenKeyExW(
+            hive,
+            PCWSTR(wide.as_ptr()),
+            Some(0),
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut key,
+        );
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != ERROR_SUCCESS {
+            return Err(format!("could not open {path} (Win32 {})", status.0));
+        }
+
+        let result = (|| {
+            let mut kind = REG_VALUE_TYPE::default();
+            let mut size = 0u32;
+            let status = RegQueryValueExW(
+                key,
+                PCWSTR(name_wide.as_ptr()),
+                None,
+                Some(&mut kind),
+                None,
+                Some(&mut size),
+            );
+            if status == ERROR_FILE_NOT_FOUND {
+                return Ok(None);
+            }
+            if status != ERROR_SUCCESS {
+                return Err(format!(
+                    "could not size {path}\\{name} (Win32 {})",
+                    status.0
+                ));
+            }
+            if size == 0 {
+                return Ok(Some((kind.0, Vec::new())));
+            }
+            let mut data = vec![0u8; size as usize];
+            let status = RegQueryValueExW(
+                key,
+                PCWSTR(name_wide.as_ptr()),
+                None,
+                Some(&mut kind),
+                Some(data.as_mut_ptr()),
+                Some(&mut size),
+            );
+            if status != ERROR_SUCCESS {
+                return Err(format!(
+                    "could not read {path}\\{name} (Win32 {})",
+                    status.0
+                ));
+            }
+            data.truncate(size as usize);
+            Ok(Some((kind.0, data)))
+        })();
+        let _ = RegCloseKey(key);
+        result
     }
 }
 
