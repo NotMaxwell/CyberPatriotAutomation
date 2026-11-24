@@ -561,7 +561,7 @@ pub const ALWAYS_PROHIBITED: &[&str] = &[
 
 /// Why a registry row could not be written and proved, or nothing if it can.
 /// Shared by the table tests here and in `tasks::audit_policy`. The proof
-/// compares the read-back's text with the row's text, so a row that cannot
+/// compares the decoded read-back with the row's value, so a row that cannot
 /// round-trip, or that reg.exe's fallback cannot carry, could never be proved.
 #[cfg(test)]
 pub(crate) fn registry_row_problems(s: &RegistrySetting) -> Vec<String> {
@@ -584,8 +584,8 @@ pub(crate) fn registry_row_problems(s: &RegistrySetting) -> Vec<String> {
         _ => {}
     }
     let (kind, data) = crate::registry_ops::encode_value(&s.value);
-    let decoded = crate::registry_ops::decode_value(kind, &data).to_string();
-    if decoded != s.value.to_string() {
+    let decoded = crate::registry_ops::decode_value(kind, &data);
+    if decoded != crate::registry_ops::RegState::from(s.value) {
         problems.push(format!("would read back as {decoded}, not as written"));
     }
     problems

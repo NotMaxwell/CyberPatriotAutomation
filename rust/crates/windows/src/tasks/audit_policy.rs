@@ -1,5 +1,6 @@
 //! Configure Windows audit policies for security logging (CIS Benchmarks).
 
+use crate::knowledge::RegistrySetting;
 use crate::registry_ops;
 use async_trait::async_trait;
 use pinnacle_core::Task;
@@ -118,12 +119,13 @@ pub const AUDIT_CATEGORIES: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Registry settings for security options: (key, (path, name, value, description)).
-#[allow(clippy::type_complexity)]
-const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
+/// Registry settings for security options: (table label, setting). The label
+/// is what the table prints and what `docs/stig/win11.csv` `covered_by`
+/// cites, so keep it stable.
+const SECURITY_SETTINGS: &[(&str, RegistrySetting)] = &[
     (
         "AuditBaseObjects",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "auditbaseobjects",
             1,
@@ -132,7 +134,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "FullPrivilegeAuditing",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "fullprivilegeauditing",
             1,
@@ -141,7 +143,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "CrashOnAuditFail",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "crashonauditfail",
             0,
@@ -150,7 +152,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "RunAsPPL",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "RunAsPPL",
             1,
@@ -159,7 +161,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "LsassAuditLevel",
-        (
+        RegistrySetting::dword(
             r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\LSASS.exe",
             "AuditLevel",
             8,
@@ -168,7 +170,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "DontDisplayLastUsername",
-        (
+        RegistrySetting::dword(
             r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
             "dontdisplaylastusername",
             1,
@@ -177,7 +179,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "DisableCAD",
-        (
+        RegistrySetting::dword(
             r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
             "DisableCAD",
             0,
@@ -186,7 +188,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "RestrictAnonymous",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "restrictanonymous",
             1,
@@ -195,7 +197,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "RestrictAnonymousSAM",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "restrictanonymoussam",
             1,
@@ -204,7 +206,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "EveryoneIncludesAnonymous",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "everyoneincludesanonymous",
             0,
@@ -213,7 +215,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "LimitBlankPasswordUse",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "LimitBlankPasswordUse",
             1,
@@ -222,7 +224,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "DisableDomainCreds",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "disabledomaincreds",
             1,
@@ -231,7 +233,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "RequireSecuritySignature",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "requiresecuritysignature",
             1,
@@ -240,34 +242,37 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "EnableSecuritySignature",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "enablesecuritysignature",
             1,
             "Enable SMB signing",
         ),
     ),
+    // Windows stores both as REG_MULTI_SZ. Earlier versions wrote REG_DWORD 0,
+    // which the server service does not read as a list. The typed read-back
+    // sees that DWORD as wrong and rewrites it.
     (
         "NullSessionPipes",
-        (
+        RegistrySetting::multi_sz(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "NullSessionPipes",
-            0,
-            "Clear null session pipes",
+            &[],
+            "Clear null session pipes (none reachable anonymously)",
         ),
     ),
     (
         "NullSessionShares",
-        (
+        RegistrySetting::multi_sz(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "NullSessionShares",
-            0,
-            "Clear null session shares",
+            &[],
+            "Clear null session shares (none reachable anonymously)",
         ),
     ),
     (
         "AutoDisconnect",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "autodisconnect",
             15,
@@ -276,7 +281,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "EnablePlainTextPassword",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters",
             "EnablePlainTextPassword",
             0,
@@ -285,7 +290,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "ClearPageFileAtShutdown",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management",
             "ClearPageFileAtShutdown",
             1,
@@ -294,7 +299,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "CrashDumpEnabled",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\CrashControl",
             "CrashDumpEnabled",
             0,
@@ -486,8 +491,11 @@ impl AuditPolicyTask {
             "[bold]Status[/]",
         ]);
 
-        for (key, (path, name, value, description)) in SECURITY_SETTINGS {
-            match registry_ops::set_dword(path, name, *value as u32).await {
+        // Through `apply_setting`, so each row is written as its own type and
+        // proved by a typed read-back.
+        for (key, setting) in SECURITY_SETTINGS {
+            let (name, description) = (setting.name, setting.description);
+            match registry_ops::apply_setting(setting).await {
                 Ok(()) => {
                     table.add_row([
                         key.to_string(),
@@ -731,5 +739,69 @@ impl Task for AuditPolicyTask {
             }
         }
         all_good
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::knowledge::{RegValue, registry_row_problems};
+    use std::collections::HashSet;
+
+    const NULL_SESSION_KEYS: [&str; 2] = ["NullSessionPipes", "NullSessionShares"];
+
+    fn row(key: &str) -> &'static RegistrySetting {
+        &SECURITY_SETTINGS
+            .iter()
+            .find(|(k, _)| *k == key)
+            .unwrap_or_else(|| panic!("no row {key}"))
+            .1
+    }
+
+    #[test]
+    fn null_session_pipes_and_shares_are_cleared_as_empty_multi_strings() {
+        for key in NULL_SESSION_KEYS {
+            let s = row(key);
+            assert!(
+                s.path.eq_ignore_ascii_case(
+                    r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters"
+                ),
+                "{key}: {}",
+                s.path
+            );
+            assert_eq!(s.name, key);
+            assert_eq!(s.value, RegValue::MultiSz(&[]), "{key}");
+        }
+    }
+
+    #[test]
+    fn an_earlier_dword_zero_is_not_mistaken_for_a_cleared_list() {
+        for key in NULL_SESSION_KEYS {
+            assert_ne!(
+                crate::registry_ops::RegState::from(row(key).value),
+                crate::registry_ops::RegState::Dword(0),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_security_setting_can_actually_be_applied() {
+        let mut seen = HashSet::new();
+        for (key, setting) in SECURITY_SETTINGS {
+            let problems = registry_row_problems(setting);
+            assert!(problems.is_empty(), "{key}: {problems:?}");
+            assert!(seen.insert(*key), "duplicate key {key}");
+        }
+    }
+
+    #[test]
+    fn only_the_null_session_lists_are_not_dwords() {
+        assert_eq!(SECURITY_SETTINGS.len(), 20);
+        for (key, setting) in SECURITY_SETTINGS {
+            if !NULL_SESSION_KEYS.contains(key) {
+                assert!(matches!(setting.value, RegValue::Dword(_)), "{key}");
+            }
+        }
     }
 }

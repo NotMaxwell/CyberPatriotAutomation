@@ -15,6 +15,7 @@ use pinnacle_core::remediation;
 use crate::knowledge::{RegValue, RegistrySetting};
 use std::fmt;
 use std::future::Future;
+use std::sync::{Mutex, PoisonError};
 
 /// Write a REG_DWORD, creating the key if needed, and prove the result.
 ///
@@ -47,10 +48,18 @@ pub async fn set_dword(key: &str, name: &str, value: u32) -> Result<(), String> 
 }
 
 /// Write a typed value through `remediation::apply`, proved by reading it
-/// back with its type. Compliant means the read-back's text equals the
-/// wanted text, so a value of the wrong type (a REG_DWORD 0 where a
+/// back with its type. Compliant means the decoded read-back equals the
+/// wanted state, so a value of the wrong type (a REG_DWORD 0 where a
 /// REG_MULTI_SZ belongs) is rewritten, and an absent value is written
 /// rather than treated as unreadable.
+///
+/// The comparison is structural, not on display text: `RegState`'s Display
+/// does not escape quotes, so a planted item `a", "b` would print the same as
+/// `["a", "b"]`. The text stays as the ledger evidence. `is_compliant` only
+/// receives that text, so the read closure records the decoded state (in a
+/// `Mutex`, because task futures must be `Send` and `&RefCell` is not). The
+/// text-equality check makes a read/check mismatch fail safe: the value is
+/// treated as non-compliant, then written and proved.
 async fn prove_typed<R, RFut, W, WFut>(
     key: &str,
     name: &str,
@@ -73,11 +82,22 @@ where
     // A reference, copied into the async block, so the future does not borrow
     // the closure's upvar (that fails with "lifetime may not live long enough").
     let read = &read;
+    let last: Mutex<Option<RegState>> = Mutex::new(None);
+    let last = &last;
     remediation::apply(
         &format!("{key}\\{name}"),
         &intent,
-        || async move { read().await.map(|s| s.to_string()) },
-        |state| state == wanted_text,
+        || async move {
+            let state = read().await;
+            *last.lock().unwrap_or_else(PoisonError::into_inner) = state.clone();
+            state.map(|s| s.to_string())
+        },
+        |text| {
+            last.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|state| state == wanted && state.to_string() == text)
+        },
         &format!("wrote {wanted_text}"),
         write,
     )
@@ -416,8 +436,9 @@ pub enum RegState {
     Other(String),
 }
 
-/// Must match `impl Display for RegValue` exactly: read-backs are compared to
-/// the intent by text.
+/// Must match `impl Display for RegValue` exactly, because the ledger shows
+/// both side by side. Compliance does not rely on it; `prove_typed` compares
+/// decoded values.
 impl fmt::Display for RegState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -652,6 +673,15 @@ mod tests {
     }
 
     #[test]
+    fn a_non_empty_multi_string_ends_in_two_nuls_byte_for_byte() {
+        assert_eq!(encode_multi_sz(&["a"]), vec![0x61, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            encode_multi_sz(&["a", "b"]),
+            vec![0x61, 0, 0, 0, 0x62, 0, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
     fn a_multi_string_round_trips_and_stops_at_its_terminator() {
         assert_eq!(
             decode_multi_sz(&encode_multi_sz(&["netlogon", "b c"])),
@@ -817,6 +847,17 @@ mod tests {
         let m = RegState::MultiSz(vec![]);
         let (r, writes) =
             run_prove(m.clone(), vec![Some(RegState::Dword(0)), Some(m)], Ok(())).await;
+        assert_eq!(r, Ok(()));
+        assert_eq!(writes, 1);
+    }
+
+    #[tokio::test]
+    async fn a_planted_read_back_with_quotes_is_not_taken_for_the_wanted_list() {
+        let wanted = RegState::MultiSz(vec!["a".into(), "b".into()]);
+        let planted = RegState::MultiSz(vec!["a\", \"b".into()]);
+        assert_eq!(planted.to_string(), wanted.to_string());
+        let (r, writes) =
+            run_prove(wanted.clone(), vec![Some(planted), Some(wanted)], Ok(())).await;
         assert_eq!(r, Ok(()));
         assert_eq!(writes, 1);
     }
