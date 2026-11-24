@@ -118,6 +118,9 @@ pub fn everyone_rule_verdict(
     shadow: Option<&[(String, String)]>,
     invoking: Option<&str>,
 ) -> Result<Vec<String>, String> {
+    if let Some(why) = sudo_ops::untrusted_reason(after) {
+        return Err(format!("{why}, so who keeps sudo can't be confirmed"));
+    }
     let principals: Vec<String> = sudo_ops::full_sudo_principals(after)
         .into_iter()
         .filter(|p| p != "ALL")
@@ -716,7 +719,7 @@ impl Task for AccountPermissionsTask {
                         Ok(n) => {
                             if n > 0 {
                                 result.items_succeeded += 1;
-                                everyone_fixed += 1;
+                                everyone_fixed += n;
                                 ui::markup_line(&format!(
                                     "[green]✓ Disabled the rule that gave every account full sudo: {} [dim](sudo stays with {})[/][/]",
                                     ui::escape(path),
@@ -1075,5 +1078,49 @@ AutomaticLogin=perry
             None,
         );
         assert!(r.is_err());
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn usable_alice() -> (
+        Vec<Account>,
+        Vec<(String, u32, Vec<String>)>,
+        Vec<(String, String)>,
+    ) {
+        (
+            vec![person("alice", 1000, 1000, "/bin/bash")],
+            sudo_group(27, &["alice"]),
+            shadow(&[("alice", "set")]),
+        )
+    }
+
+    #[test]
+    fn the_everyone_rule_is_kept_when_sudoers_cannot_be_fully_read() {
+        let (a, g, sh) = usable_alice();
+        let cases = [
+            // a continued rule
+            "alice, \\\nbob ALL=(ALL) ALL\n%sudo ALL=(ALL:ALL) ALL\n",
+            // a negation that denies an admin (last match wins)
+            "%sudo ALL=(ALL:ALL) ALL\nalice ALL=(ALL) !ALL\n",
+            // an alias
+            "User_Alias ADMINS = alice\n%sudo ALL=(ALL:ALL) ALL\n",
+            "Cmnd_Alias SU = /bin/su\n%sudo ALL=(ALL:ALL) ALL\n",
+        ];
+        for c in cases {
+            assert!(verdict(c, &a, &g, Some(&sh), None).is_err(), "{c}");
+        }
+        // the reviewer's three-file example, as the guard sees it
+        let after = [
+            "%sudo ALL=(ALL:ALL) ALL\n".to_string(),
+            "alice ALL=(ALL) !ALL\n".to_string(),
+            "# disabled\n".to_string(),
+        ];
+        assert!(everyone_rule_verdict(&after, &a, &g, Some(&sh), Some("alice")).is_err());
+    }
+
+    #[test]
+    fn a_defaults_negation_does_not_block_the_removal() {
+        let (a, g, sh) = usable_alice();
+        let text = format!("Defaults !lecture\n{STOCK_SUDOERS}");
+        assert!(verdict(&text, &a, &g, Some(&sh), None).is_ok());
     }
 }

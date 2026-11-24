@@ -141,6 +141,51 @@ fn full_rule(line: &str) -> Option<&str> {
 }
 
 // STIG: UBTU-22-654224
+/// The lines that can start a rule: a line that follows one ending in `\` is
+/// the tail of that rule, never a rule of its own. Editing it would leave the
+/// first half of the rule dangling.
+fn rule_starts(text: &str) -> impl Iterator<Item = &str> {
+    let mut continued = false;
+    text.lines().filter(move |l| {
+        let start = !continued;
+        continued = l.trim_end().ends_with('\\');
+        start
+    })
+}
+
+/// Why the set of sudoers texts can't be fully understood, if it can't: a
+/// continued line, an alias definition or a `!` in a rule. Any of them can
+/// change who really has sudo (last match wins), so the caller must not
+/// remove anything on the strength of its own reading.
+pub fn untrusted_reason(texts: &[String]) -> Option<String> {
+    const ALIASES: [&str; 5] = [
+        "User_Alias",
+        "Runas_Alias",
+        "Host_Alias",
+        "Cmnd_Alias",
+        "Cmd_Alias",
+    ];
+    for line in texts.iter().flat_map(|t| t.lines()) {
+        if !file_ops::is_active(line) {
+            continue;
+        }
+        let t = line.trim();
+        if t.ends_with('\\') {
+            return Some("a sudoers rule continues over several lines".to_string());
+        }
+        if t.starts_with("Defaults") {
+            continue;
+        }
+        if ALIASES.iter().any(|k| t.starts_with(k)) {
+            return Some("sudoers defines an alias".to_string());
+        }
+        if t.contains('!') {
+            return Some("a sudoers rule uses '!'".to_string());
+        }
+    }
+    None
+}
+
 /// `ALL ALL=(ALL) ALL` / `ALL ALL=(ALL:ALL) ALL`, tags and spacing ignored.
 pub fn is_everyone_rule(line: &str) -> bool {
     full_rule(line) == Some("ALL")
@@ -148,7 +193,7 @@ pub fn is_everyone_rule(line: &str) -> bool {
 
 /// Every rule that gives all accounts full sudo, trimmed.
 pub fn everyone_rules(text: &str) -> Vec<String> {
-    text.lines()
+    rule_starts(text)
         .filter(|l| is_everyone_rule(l))
         .map(|l| l.trim().to_string())
         .collect()
@@ -157,12 +202,14 @@ pub fn everyone_rules(text: &str) -> Vec<String> {
 /// The file with those rules commented out. Pure.
 pub fn without_everyone_rules(original: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
+    let mut continued = false;
     for line in original.lines() {
-        out.push(if is_everyone_rule(line) {
+        out.push(if !continued && is_everyone_rule(line) {
             EVERYONE_NOTE
         } else {
             line
         });
+        continued = line.trim_end().ends_with('\\');
     }
     let mut text = out.join("\n");
     text.push('\n');
@@ -173,7 +220,7 @@ pub fn without_everyone_rules(original: &str) -> String {
 pub fn full_sudo_principals(texts: &[String]) -> Vec<String> {
     texts
         .iter()
-        .flat_map(|t| t.lines())
+        .flat_map(|t| rule_starts(t))
         .filter_map(full_rule)
         .map(str::to_string)
         .collect()
@@ -609,5 +656,29 @@ root\tALL=(ALL:ALL) ALL
             full_sudo_principals(&[stock, extra]),
             ["root", "%admin", "%sudo", "bob"]
         );
+    }
+
+    #[test]
+    fn the_tail_of_a_continued_rule_is_never_an_everyone_rule() {
+        let text = "alice, \\\nALL ALL=(ALL) ALL\n";
+        assert!(everyone_rules(text).is_empty());
+        assert_eq!(without_everyone_rules(text), text);
+        assert!(full_sudo_principals(&["bob, \\\nalice ALL=(ALL) ALL\n".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn untrusted_reason_names_what_cannot_be_understood() {
+        let t = |s: &str| untrusted_reason(&[s.to_string()]);
+        assert!(t(STOCK).is_none());
+        assert!(t("Defaults !lecture\n").is_none());
+        assert!(t("# alice ALL=(ALL) !ALL\n").is_none());
+        assert!(
+            t("alice, \\\nbob ALL=(ALL) ALL\n")
+                .unwrap()
+                .contains("continues")
+        );
+        assert!(t("alice ALL=(ALL) !ALL\n").unwrap().contains('!'));
+        assert!(t("User_Alias ADMINS = alice\n").unwrap().contains("alias"));
+        assert!(t("Cmnd_Alias SU = /bin/su\n").unwrap().contains("alias"));
     }
 }
