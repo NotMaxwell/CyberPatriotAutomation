@@ -350,7 +350,8 @@ sudo away from every administrator. Every edit is checked with `visudo -c` and
 reverted if it fails, and a configuration that already fails is not touched.
 The comments it leaves in place of a changed line spell neither `NOPASSWD` nor
 `!authenticate`, and the backup of each original goes to
-`/var/backups/pinnacle-cypat/sudoers.d` (0700/0600) rather than beside the file,
+`/var/backups/pinnacle-cypat/<original path>` (0700/0600, written once, kept across
+runs) rather than beside the file,
 because the STIG's check (`egrep -iR` over `/etc/sudoers.d`) also matches
 comments and backup files.
 
@@ -384,7 +385,7 @@ Writes are atomic — a temporary file in the same directory, renamed over the
 original, with the original's mode preserved. The naive path leaves a
 zero-length `/etc/shadow` or `sshd_config` if it is interrupted, which locks the
 machine out of the very thing being hardened. The pre-change contents are kept
-once per file as `<path>.pinnacle.bak`.
+once per file as `<path>.pinnacle.bak` (sudoers files excepted; see above).
 
 **`systemd_ops` — what `service_ops` is on Windows.** `systemctl` is the whole
 interface; unlike `net` and `sc` its query subcommands answer in stable,
