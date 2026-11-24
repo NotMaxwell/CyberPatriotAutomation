@@ -41,8 +41,11 @@ that section and the CSV rows; the queue holds only order and dependencies.
 | id | lane | deps | status | brief |
 |----|------|------|--------|-------|
 | WG03 | win | F2 | merged `dccd34c` | See `docs/stig/win11-gaps.md` § WG03. secedit `[System Access]` writer, including the AC-000045 reversible-encryption **fix** (CAT I; the answer keys score it, so the git agent bumps the patch version). |
-| P1 | win | WG03 | todo | Prerequisite (roadmap S2, step 1): convert the Windows registry 5-tuple table to a struct and add REG_SZ/REG_MULTI_SZ values, extending `every_registry_row_can_actually_be_applied`. This unblocks SO-000167, CC-000007/050/052/210 and SO-000085, and the NullSession REG_MULTI_SZ fix. |
-| WG01 | win | P1 | todo | See `docs/stig/win11-gaps.md` § WG01.  |
+| P1 | win | WG03 | split | Split by the planner into P1a/P1b/P1c (~900 lines). |
+| P1a | win | WG03 | todo | Turn the REGISTRY_SETTINGS 5-tuple into a `RegistrySetting` struct with a `RegValue` enum (Dword/Sz/MultiSz) and const-fn constructors. No behaviour change: an insta snapshot of every row, taken before conversion, must not change. No `stig` field yet (S2). |
+| P1b | win | P1a | todo | REG_SZ/REG_MULTI_SZ through registry_ops with read-back proof: a typed `read_value` (Absent is readable), native `get_raw`/`set_multi_string`, `apply_setting` dispatcher; bound native `get_string` to its buffer (reads past end today); extend `every_registry_row_can_actually_be_applied`. |
+| P1c | win | P1b | todo | NullSessionPipes/NullSessionShares written as REG_MULTI_SZ (empty), not REG_DWORD 0; existing DWORD values are repaired. Empty everywhere (CyberPatriot images aren't DCs). Patch bump. |
+| WG01 | win | P1c | todo | See `docs/stig/win11-gaps.md` § WG01.  |
 | WG02 | win | WG01 | todo | See `docs/stig/win11-gaps.md` § WG02.  |
 | WG04 | win | WG02 | todo | See `docs/stig/win11-gaps.md` § WG04.  |
 | WG05 | win | WG04 | todo | See `docs/stig/win11-gaps.md` § WG05.  |
