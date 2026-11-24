@@ -2,7 +2,7 @@
 source: crates/windows/src/knowledge.rs
 expression: rendered
 ---
-46 rows
+56 rows
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\EnableLUA = REG_DWORD 1 | Enable UAC
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\ConsentPromptBehaviorAdmin = REG_DWORD 5 | UAC prompt for admins
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\PromptOnSecureDesktop = REG_DWORD 1 | UAC on secure desktop
@@ -31,6 +31,16 @@ HKLM\SYSTEM\CurrentControlSet\Control\Lsa\everyoneincludesanonymous = REG_DWORD 
 HKLM\SYSTEM\CurrentControlSet\Control\Lsa\disabledomaincreds = REG_DWORD 1 | Disable domain credential storage
 HKLM\SYSTEM\CurrentControlSet\Control\Lsa\auditbaseobjects = REG_DWORD 1 | Audit global system objects
 HKLM\SYSTEM\CurrentControlSet\Control\Lsa\fullprivilegeauditing = REG_DWORD 1 | Audit backup/restore
+HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters\RestrictNullSessAccess = REG_DWORD 1 | Restrict anonymous access to named pipes and shares
+HKLM\SYSTEM\CurrentControlSet\Control\Lsa\RestrictRemoteSAM = REG_SZ "O:BAG:BAD:(A;;RC;;;BA)" | Restrict remote SAM calls to Administrators
+HKLM\SYSTEM\CurrentControlSet\Control\Lsa\NoLMHash = REG_DWORD 1 | Do not store LAN Manager password hashes
+HKLM\SYSTEM\CurrentControlSet\Control\Lsa\LmCompatibilityLevel = REG_DWORD 5 | Send NTLMv2 only; refuse LM and NTLM
+HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0\allownullsessionfallback = REG_DWORD 0 | No NTLM fallback to a null session
+HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0\NTLMMinClientSec = REG_DWORD 537395200 | NTLM clients require NTLMv2 session security and 128-bit encryption
+HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0\NTLMMinServerSec = REG_DWORD 537395200 | NTLM servers require NTLMv2 session security and 128-bit encryption
+HKLM\SYSTEM\CurrentControlSet\Control\Lsa\pku2u\AllowOnlineID = REG_DWORD 0 | Refuse PKU2U authentication with online identities
+HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters\RequireStrongKey = REG_DWORD 1 | Require a strong Netlogon session key
+HKLM\SYSTEM\CurrentControlSet\Services\LDAP\LDAPClientIntegrity = REG_DWORD 1 | LDAP client negotiates signing
 HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\LSASS.exe\AuditLevel = REG_DWORD 8 | LSASS audit level
 HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\ClearPageFileAtShutdown = REG_DWORD 1 | Clear page file at shutdown
 HKLM\SYSTEM\CurrentControlSet\Control\CrashControl\CrashDumpEnabled = REG_DWORD 0 | Disable crash dumps

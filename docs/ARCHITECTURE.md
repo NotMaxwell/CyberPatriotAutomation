@@ -294,7 +294,7 @@ in the same shape, and the parser already recognised `ubuntu`, `debian`,
 
 | Table | Linux | Windows |
 |---|--:|--:|
-| Hardening settings | 72 | 46 |
+| Hardening settings | 72 | 56 |
 | Prohibited services | 60 | 55 |
 | Audit rules | 34 | 9 categories |
 | Kernel modules blocked | 14 | n/a |
@@ -855,7 +855,7 @@ connections not logged. `netsh advfirewall` is the fallback.
 
 **Why.** The long tail of individually-scored registry settings.
 
-**46 registry values**, applied under a progress bar:
+**56 registry values**, applied under a progress bar:
 
 | Area | Values |
 |---|---|
@@ -866,6 +866,8 @@ connections not logged. `netsh advfirewall` is the fallback.
 | Defender | `DisableAntiSpyware=0`, `ServiceKeepAlive=1`, `DisableRealtimeMonitoring=0`, `DisableIOAVProtection=0` |
 | Windows Update | `NoAutoUpdate=0`, `AUOptions=4`, `AutoInstallMinorUpdates=1` |
 | LSA | `RunAsPPL=1`, `LimitBlankPasswordUse=1`, `restrictanonymous=1`, `restrictanonymoussam=1`, `everyoneincludesanonymous=0`, `disabledomaincreds=1`, `auditbaseobjects=1`, `fullprivilegeauditing=1`, LSASS `AuditLevel=8` |
+| Anonymous / LM / NTLM (STIG) | `RestrictNullSessAccess=1`, `RestrictRemoteSAM="O:BAG:BAD:(A;;RC;;;BA)"` (REG_SZ), `NoLMHash=1`, `LmCompatibilityLevel=5`, `allownullsessionfallback=0`, `NTLMMinClientSec=0x20080000`, `NTLMMinServerSec=0x20080000`, pku2u `AllowOnlineID=0` |
+| Domain protocols (STIG) | Netlogon `RequireStrongKey=1`, `LDAPClientIntegrity=1` |
 | Memory | `ClearPageFileAtShutdown=1`, `CrashDumpEnabled=0` |
 | Removable media | `AllocateCDRoms=1`, `AllocateFloppies=1` |
 | SMB | `EnablePlainTextPassword=0` |
@@ -875,6 +877,20 @@ connections not logged. `netsh advfirewall` is the fallback.
 
 Several overlap with the audit-policy task deliberately. Both are idempotent, and
 running either alone should leave the machine in the hardened state.
+
+**Not README-gated.** The anonymous-access, LM/NTLM and domain-protocol rows
+apply whatever the README says:
+
+- Most are already the Windows 11 defaults and only undo a weakened value.
+- `LmCompatibilityLevel=5` only adds refusing LM/NTLMv1 replies (Windows 11
+  already sends only NTLMv2), which no client since Vista, and no Samba or
+  FreeRDP at its defaults, sends.
+- The NTLM minimums add NTLMv2 session security to the 128-bit default.
+- None of them stops SMB or RDP, and CyberPatriot scores locally.
+- SMB signing is already required ungated by Audit Policy and Group Policy
+  (§4.15).
+- Kerberos AES-only (WN11-SO-000190) is deferred: a domain controller may
+  hold RC4-only accounts, so it needs domain-controller detection first.
 
 **Windows features disabled:** Telnet client and server, TFTP, all three SMB1
 features, and PowerShell v2 (`MicrosoftWindowsPowerShellV2`,
@@ -1755,7 +1771,7 @@ and nothing else, so there is no banner to skip and no localised text to match.
 
 `rust/crates/windows/src/knowledge.rs`
 
-Everything the tool knows about Windows as *data* rather than logic: the 46
+Everything the tool knows about Windows as *data* rather than logic: the 56
 hardening registry settings (`RegistrySetting` rows with a typed `RegValue`), the Windows features worth disabling, the display
 names a README might use for a service, the Chocolatey package for a given
 program, the software prohibited by default, and the registry values that turn
