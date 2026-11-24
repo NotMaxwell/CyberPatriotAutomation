@@ -840,19 +840,36 @@ fn has_arg<'a>(tokens: impl Iterator<Item = &'a str>, name: &str, value: &str) -
     found
 }
 
+/// Does `line` name `key` as a whole shell word?
+fn mentions_key(line: &str, key: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    line.match_indices(key).any(|(i, _)| {
+        !line[..i].chars().next_back().is_some_and(word)
+            && !line[i + key.len()..].chars().next().is_some_and(word)
+    })
+}
+
 fn parse_cmdline_line<'a>(line: &'a str, key: &str) -> CmdlineLine<'a> {
     if !file_ops::is_active(line) {
         return CmdlineLine::Other;
     }
-    // `GRUB_CMDLINE_LINUX_DEFAULT=` does not match the key `GRUB_CMDLINE_LINUX`:
-    // the next char is `_`, not `=`. `export KEY=` reads as absent and gets an
-    // appended line, which is last and so wins.
-    let Some(value) = line
-        .trim_start()
-        .strip_prefix(key)
-        .and_then(|r| r.strip_prefix('='))
-    else {
+    // Any mention of the key as a whole word counts, not just `KEY=`: `export
+    // KEY=`, `KEY+=`, `if ...; then KEY=` and `$KEY` all change what the shell
+    // ends up with, and appending a line after one of them would silently
+    // replace the existing arguments. `GRUB_CMDLINE_LINUX_DEFAULT` is not a
+    // mention of `GRUB_CMDLINE_LINUX`: the next char is `_`.
+    if !mentions_key(line, key) {
         return CmdlineLine::Other;
+    }
+    // `export KEY=...` is a plain assignment that is also exported, so it is
+    // edited in place like any other.
+    let body = line.trim_start();
+    let body = match body.strip_prefix("export") {
+        Some(r) if r.starts_with(char::is_whitespace) => r.trim_start(),
+        _ => body,
+    };
+    let Some(value) = body.strip_prefix(key).and_then(|r| r.strip_prefix('=')) else {
+        return CmdlineLine::Unsupported;
     };
     let head = &line[..line.len() - value.len()];
     let (quote, inner, tail) = match value.chars().next() {
@@ -872,7 +889,7 @@ fn parse_cmdline_line<'a>(line: &'a str, key: &str) -> CmdlineLine<'a> {
             (None, inner, &value[end..])
         }
     };
-    if inner.contains(['\\', '`']) || inner.contains("$(") {
+    if inner.contains(['\\', '`', '$']) {
         return CmdlineLine::Unsupported;
     }
     let t = tail.trim_start();
@@ -930,7 +947,7 @@ fn boot_arg_problems(text: &str, args: &[(&str, &str, &str)]) -> Vec<String> {
             problems.push(format!("{key} is absent"));
             continue;
         }
-        if parses.contains(&CmdlineLine::Unsupported) {
+        if parses.len() > 1 || parses.contains(&CmdlineLine::Unsupported) {
             problems.push(format!("{key} has a value this tool will not edit"));
             continue;
         }
@@ -950,6 +967,22 @@ fn boot_arg_problems(text: &str, args: &[(&str, &str, &str)]) -> Vec<String> {
 /// `/etc/default/grub` with the arguments on both command lines. Anything it
 /// cannot parse safely is refused rather than guessed at.
 fn with_boot_args(text: &str, args: &[(&str, &str, &str)]) -> Result<String, String> {
+    // One plain assignment per key, or nothing is written: a second assignment
+    // or a form this tool does not understand needs a human.
+    for key in GRUB_CMDLINE_KEYS {
+        let parses: Vec<_> = text
+            .lines()
+            .map(|l| parse_cmdline_line(l, key))
+            .filter(|p| *p != CmdlineLine::Other)
+            .collect();
+        if parses.len() > 1 || parses.contains(&CmdlineLine::Unsupported) {
+            return Err(format!(
+                "{key} in {GRUB_DEFAULT} is assigned in a form this tool will not rewrite \
+                 (more than one assignment, export, +=, $ expansion, command substitution, \
+                 a conditional or a multi-line value); it needs a manual edit"
+            ));
+        }
+    }
     let mut out: Vec<String> = Vec::new();
     let mut seen = [false; GRUB_CMDLINE_KEYS.len()];
     for line in text.lines() {
@@ -957,12 +990,7 @@ fn with_boot_args(text: &str, args: &[(&str, &str, &str)]) -> Result<String, Str
         for (i, key) in GRUB_CMDLINE_KEYS.iter().enumerate() {
             match parse_cmdline_line(line, key) {
                 CmdlineLine::Other => {}
-                CmdlineLine::Unsupported => {
-                    return Err(format!(
-                        "{key} in {GRUB_DEFAULT} is written in a form this tool will not \
-                         rewrite; left as it was"
-                    ));
-                }
+                CmdlineLine::Unsupported => unreachable!("refused above"),
                 CmdlineLine::Value {
                     head,
                     quote,
@@ -1078,6 +1106,16 @@ async fn enable_boot_audit() -> Result<(), String> {
         .await
         .map_err(|e| format!("could not read {GRUB_DEFAULT}: {e}"))?;
     let updated = with_boot_args(&original, KERNEL_BOOT_ARGS);
+    if let Err(why) = &updated {
+        // Leave the file untouched and say so, in the ledger as well as on screen.
+        remediation::record_finding(
+            GRUB_DEFAULT,
+            &intent,
+            false,
+            &format!("needs a manual edit: {why}"),
+        );
+        return Err(why.clone());
+    }
     let (original_ref, updated_ref) = (&original, &updated);
     remediation::apply(
         GRUB_DEFAULT,
@@ -1097,6 +1135,8 @@ async fn enable_boot_audit() -> Result<(), String> {
 
     // The setting does nothing until it is in the generated menu. Only
     // regenerated when an entry lacks it, so a compliant menu is never rebuilt.
+    let update_grub_failed = std::sync::atomic::AtomicBool::new(false);
+    let update_grub_failed_ref = &update_grub_failed;
     let regenerated = remediation::apply(
         GRUB_CFG,
         &format!("every kernel entry in the boot menu carries {args}"),
@@ -1107,8 +1147,12 @@ async fn enable_boot_audit() -> Result<(), String> {
             let mode_before = file_ops::file_mode(GRUB_CFG).await;
             let (ok, _out, err) = pinnacle_core::command::execute(update_grub, None).await;
             if !ok {
+                update_grub_failed_ref.store(true, std::sync::atomic::Ordering::Relaxed);
+                // grub-mkconfig narrates every image it finds; the error is last.
                 return Err(err
-                    .filter(|e| !e.trim().is_empty())
+                    .as_deref()
+                    .and_then(|e| e.lines().rev().find(|l| !l.trim().is_empty()))
+                    .map(|l| l.trim().to_string())
                     .unwrap_or_else(|| "update-grub failed".to_string()));
             }
             // grub-mkconfig leaves grub.cfg 0444; File Permissions keeps it 0600
@@ -1129,24 +1173,65 @@ async fn enable_boot_audit() -> Result<(), String> {
         },
     )
     .await;
-    if regenerated.is_err() && changed_default {
+    if let (Err(e), true, true) = (
+        &regenerated,
+        changed_default,
+        update_grub_failed.load(std::sync::atomic::Ordering::Relaxed),
+    ) {
         // Leave the two files agreeing, so the next kernel update's
         // update-grub is not the first to meet the edit.
-        let _ = file_ops::write_atomically(GRUB_DEFAULT, &original).await;
-        ui::markup_line(
-            "[yellow]⚠ update-grub failed; /etc/default/grub was put back as it was.[/]",
+        let rolled_back = file_ops::write_atomically(GRUB_DEFAULT, &original).await;
+        let now = grub_default_state()
+            .await
+            .unwrap_or_else(|| "unreadable".into());
+        let (outcome_text, line) = match &rolled_back {
+            Ok(()) => (
+                format!("rolled back after update-grub failed ({e}); reads: {now}"),
+                "[yellow]⚠ update-grub failed; /etc/default/grub was put back as it was.[/]"
+                    .to_string(),
+            ),
+            Err(re) => (
+                format!(
+                    "update-grub failed ({e}) and the rollback also failed ({re}); reads: {now}"
+                ),
+                format!(
+                    "[red]✗ update-grub failed and /etc/default/grub could not be put back \
+                     ({}). The edit is still in place; the original is at \
+                     /etc/default/grub.pinnacle.bak[/]",
+                    ui::escape(re)
+                ),
+            ),
+        };
+        ui::markup_line(&line);
+        // The earlier Fixed record no longer describes the disk.
+        pinnacle_core::run_log::record_fix(
+            GRUB_DEFAULT,
+            &intent,
+            Some(original.clone()),
+            "restored the original contents",
+            pinnacle_core::models::FixOutcome::Failed,
+            &outcome_text,
         );
+        if let Err(re) = rolled_back {
+            return Err(format!("{e}; rollback of {GRUB_DEFAULT} failed: {re}"));
+        }
     } else if regenerated.is_ok()
         && !pinnacle_core::run_log::dry_run()
-        && !grub_cfg_state()
-            .await
-            .is_some_and(|s| s.starts_with("all "))
+        && let Some(state) = grub_cfg_state().await
+        && !state.starts_with("all ")
     {
-        ui::markup_line(&format!(
-            "[yellow]⚠ {GRUB_CFG} still has kernel entries without {}; a file in \
-             /etc/default/grub.d/ may replace the command line.[/]",
-            ui::escape(&args)
-        ));
+        if state.contains(" lack ") {
+            ui::markup_line(&format!(
+                "[yellow]⚠ {GRUB_CFG} still has kernel entries without {}; a file in \
+                 /etc/default/grub.d/ may replace the command line.[/]",
+                ui::escape(&args)
+            ));
+        } else {
+            ui::markup_line(&format!(
+                "[yellow]⚠ {GRUB_CFG} has no kernel entries to check ({}).[/]",
+                ui::escape(&state)
+            ));
+        }
     }
     regenerated
 }
@@ -1374,10 +1459,48 @@ GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"\nGRUB_CMDLINE_LINUX=\"\"\n";
     }
 
     #[test]
-    fn a_variable_reference_is_kept() {
-        let out = boot_out("GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT splash\"\n");
+    fn a_variable_reference_is_refused_not_rewritten() {
+        let text = "GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT splash\"\n";
+        assert!(with_boot_args(text, KERNEL_BOOT_ARGS).is_err());
+    }
+
+    #[test]
+    fn an_exported_command_line_is_edited_in_place_not_overridden() {
+        let out = boot_out("export GRUB_CMDLINE_LINUX=\"nomodeset resume=UUID=x\"\n");
         assert!(
-            out.contains("\"$GRUB_CMDLINE_LINUX_DEFAULT splash audit=1\""),
+            out.contains("export GRUB_CMDLINE_LINUX=\"nomodeset resume=UUID=x audit=1\"\n"),
+            "{out}"
+        );
+        assert_eq!(out.matches("GRUB_CMDLINE_LINUX=").count(), 1);
+    }
+
+    #[test]
+    fn forms_the_parser_does_not_fully_understand_are_never_written() {
+        let cases = [
+            "GRUB_CMDLINE_LINUX+=\" nomodeset\"",
+            "GRUB_CMDLINE_LINUX=\"$(cat /x)\"",
+            "GRUB_CMDLINE_LINUX=\"quiet $EXTRA\"",
+            "GRUB_CMDLINE_LINUX=\"quiet\nsplash\"",
+            "if true; then GRUB_CMDLINE_LINUX=\"quiet\"; fi",
+            "GRUB_CMDLINE_LINUX=\"a\"\nGRUB_CMDLINE_LINUX=\"b audit=0\"",
+            "readonly GRUB_CMDLINE_LINUX=\"quiet\"",
+            "X=1; GRUB_CMDLINE_LINUX=\"quiet\"",
+        ];
+        for bad in cases {
+            let text = format!("{bad}\n");
+            assert!(with_boot_args(&text, KERNEL_BOOT_ARGS).is_err(), "{bad}");
+            assert!(
+                problems(&text).iter().any(|p| p.contains("will not edit")),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn leading_whitespace_is_edited_in_place_keeping_the_arguments() {
+        let out = boot_out("  GRUB_CMDLINE_LINUX=\"nomodeset resume=UUID=x\"\n");
+        assert!(
+            out.contains("  GRUB_CMDLINE_LINUX=\"nomodeset resume=UUID=x audit=1\"\n"),
             "{out}"
         );
     }

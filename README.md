@@ -193,7 +193,7 @@ more likely to break the image than help it. Group Policy has no Linux
 equivalent, so there is no such task there.
 
 The tables are CIS Ubuntu 22.04 derived and now match the Windows ones in size:
-72 hardening settings against Windows' 46, 58 prohibited services against 55.
+72 hardening settings against Windows' 46, 60 prohibited services against 55.
 
 **Full detail on every one — why it exists, what it changes, how, and what it
 refuses to touch — is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).**
