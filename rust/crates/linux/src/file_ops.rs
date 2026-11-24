@@ -328,25 +328,25 @@ pub(crate) async fn write_atomically(path: &str, contents: &str) -> Result<(), S
 }
 
 #[cfg(unix)]
-async fn file_mode(path: &str) -> Option<u32> {
+pub(crate) async fn file_mode(path: &str) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt;
     let meta = tokio::fs::metadata(path).await.ok()?;
     Some(meta.permissions().mode())
 }
 
 #[cfg(unix)]
-async fn set_file_mode(path: &str, mode: u32) -> std::io::Result<()> {
+pub(crate) async fn set_file_mode(path: &str, mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).await
 }
 
 #[cfg(not(unix))]
-async fn file_mode(_path: &str) -> Option<u32> {
+pub(crate) async fn file_mode(_path: &str) -> Option<u32> {
     None
 }
 
 #[cfg(not(unix))]
-async fn set_file_mode(_path: &str, _mode: u32) -> std::io::Result<()> {
+pub(crate) async fn set_file_mode(_path: &str, _mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 

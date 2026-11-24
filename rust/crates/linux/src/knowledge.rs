@@ -577,7 +577,9 @@ pub const HARDENING_SETTINGS: &[Setting] = &[
 /// Each is a unit name and the reason, which lands in the run log. Every one of
 /// these either sends credentials in clear text, accepts unauthenticated
 /// connections, or exists only to serve files off a machine that is not
-/// supposed to be a server.
+/// supposed to be a server. One entry is a target, not a service: masking
+/// `ctrl-alt-del.target` only stops the console key from rebooting, and must
+/// never grow into masking reboot itself or the GUI login.
 pub const PROHIBITED_SERVICES: &[(&str, &str)] = &[
     // --- clear-text remote access -------------------------------------------
     ("telnet.socket", "sends the password in clear text"),
@@ -755,6 +757,17 @@ pub const PROHIBITED_SERVICES: &[(&str, &str)] = &[
         "zeitgeist-fts.service",
         "activity logger frequently repurposed as a keylogger",
     ),
+    // --- boot and crash handling --------------------------------------------
+    // STIG: UBTU-22-211015
+    (
+        "ctrl-alt-del.target",
+        "Ctrl-Alt-Del on a text console reboots with no login; reboot.target itself is untouched",
+    ),
+    // STIG: UBTU-22-213015
+    (
+        "kdump-tools.service",
+        "a crash dump copies all of memory, keys and password hashes included, to /var/crash",
+    ),
 ];
 
 /// Services that must keep running whatever else is disabled.
@@ -828,6 +841,22 @@ pub const MODULES_TO_BLOCK: &[(&str, &str)] = &[
     (
         "bluetooth",
         "a wireless attack surface on a virtual machine",
+    ),
+];
+
+/// Arguments every kernel entry must boot with, as `(name, value, why)`.
+///
+/// Security Hardening writes them into both `GRUB_CMDLINE_LINUX` (every entry,
+/// recovery included) and `GRUB_CMDLINE_LINUX_DEFAULT` in `/etc/default/grub`,
+/// keeping whatever arguments are already there, then runs `update-grub` if
+/// `grub.cfg` lacks them. Each must be one shell-safe token: the value sits
+/// inside a quoted shell string.
+pub const KERNEL_BOOT_ARGS: &[(&str, &str, &str)] = &[
+    // STIG: UBTU-22-212015
+    (
+        "audit",
+        "1",
+        "processes that start before auditd are audited too, so early boot leaves a record",
     ),
 ];
 
@@ -1300,6 +1329,53 @@ mod tests {
             );
             assert!(!why.is_empty(), "{unit} has no reason recorded");
             assert!(seen.insert(*unit), "{unit} is listed twice");
+        }
+    }
+
+    #[test]
+    fn the_kernel_audits_from_boot() {
+        assert!(
+            KERNEL_BOOT_ARGS
+                .iter()
+                .any(|(n, v, _)| *n == "audit" && *v == "1")
+        );
+    }
+
+    #[test]
+    fn kernel_boot_args_are_single_shell_safe_tokens() {
+        for (name, value, why) in KERNEL_BOOT_ARGS {
+            for text in [name, value] {
+                assert!(!text.is_empty(), "{name}={value} has an empty part");
+                assert!(
+                    !text
+                        .contains(|c: char| c.is_whitespace()
+                            || matches!(c, '"' | '\'' | '$' | '`' | '\\')),
+                    "{name}={value} would break the quoted shell string"
+                );
+            }
+            assert!(!name.contains('='), "{name} must not contain '='");
+            assert!(!why.is_empty(), "{name} has no reason recorded");
+        }
+    }
+
+    /// Masking `ctrl-alt-del.target` must not become masking reboot itself or
+    /// the GUI login (Mint is LightDM, Ubuntu is GDM).
+    #[test]
+    fn the_units_that_reboot_or_log_in_are_never_masked() {
+        let never = [
+            "reboot.target",
+            "poweroff.target",
+            "halt.target",
+            "systemd-reboot.service",
+            "systemd-poweroff.service",
+            "systemd-logind.service",
+            "display-manager.service",
+            "lightdm.service",
+            "gdm.service",
+            "gdm3.service",
+        ];
+        for (unit, _) in PROHIBITED_SERVICES {
+            assert!(!never.contains(unit), "{unit} must never be masked");
         }
     }
 

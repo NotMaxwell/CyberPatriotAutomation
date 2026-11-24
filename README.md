@@ -172,10 +172,10 @@ so `--help` and a run log read the same way on either.
 | Password Policy | `-p` | `pam_pwquality` complexity (installed if missing), `PASS_MIN_LEN`; `faillock` lockout and `pwhistory` password history via `pam-auth-update`, rolled back if the order is unsafe; strips `nullok`; puts `minlen` and `remember` on the PAM lines; reports PAM lines that skip the password check |
 | Account Permissions | `-a` | Locks passwordless accounts (root included), applies ageing, removes sudo `NOPASSWD` (keeping the rule), turns off LightDM guest sessions; reports duplicate uid 0, service accounts with shells and display-manager auto-login |
 | User Management | `-u` | Deletes unauthorised accounts (keeping home directories), including people hidden below uid 1000; fixes `sudo` membership (never on an empty README roster); creates required users and groups and adds the README's group members |
-| Service Management | `-s` | Masks 58 insecure units, protects the README's critical ones and the scoring engine |
+| Service Management | `-s` | Masks 60 insecure units (including the console Ctrl-Alt-Del reboot and kdump), protects the README's critical ones and the scoring engine |
 | Audit Policy | `-t` | Installs and enables `auditd` and `rsyslog`, writes 34 audit rules and tunes retention |
 | Firewall | `-f` | Enables `ufw` with default-deny inbound, opening only what the README needs |
-| Security Hardening | `-H` | 72 settings across `sysctl.d`, `sshd_config.d` and `login.defs`, overriding contrary values in `sysctl.conf` and `sshd_config`; 14 kernel modules blocked, login banners, Apache banner hardening |
+| Security Hardening | `-H` | 72 settings across `sysctl.d`, `sshd_config.d` and `login.defs`, overriding contrary values in `sysctl.conf` and `sshd_config`; 14 kernel modules blocked, login banners, Apache banner hardening; `audit=1` on the GRUB kernel command line (`update-grub` only when `grub.cfg` lacks it) |
 | Prohibited Media | `-m` | Finds media under `/home`, `/root` and other user-writable roots, deleting only if the README prohibits it; deletes hacking-tool archives and scripts; never deletes from a critical service's data directory |
 | File Permissions Audit | `--file-permissions` | Corrects 16 scored file modes; reports world-writable, unowned, setuid and `.rhosts` findings |
 | Shared Folders Audit | `--shared-folders` | Reports Samba shares and NFS exports, grading their options |
@@ -193,7 +193,7 @@ more likely to break the image than help it. Group Policy has no Linux
 equivalent, so there is no such task there.
 
 The tables are CIS Ubuntu 22.04 derived and now match the Windows ones in size:
-72 hardening settings against Windows' 46, 58 prohibited services against 55.
+72 hardening settings against Windows' 46, 60 prohibited services against 55.
 
 **Full detail on every one — why it exists, what it changes, how, and what it
 refuses to touch — is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).**

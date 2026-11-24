@@ -147,6 +147,9 @@ supplied, so README-driven items are tested against synthetic README data.
 - [x] **Mint: Update Manager applies updates automatically** (Mint 21 T2, 3 pts).
 - [x] **Apache: `ServerSignature Off`, `ServerTokens Prod`** when Apache is
   installed (the same item is scored on Windows 11 T2).
+- [x] **STIG UG01: boot.** Mask `ctrl-alt-del.target` and `kdump-tools.service`;
+  `audit=1` on both GRUB command lines, `update-grub` only when `grub.cfg` lacks
+  it (UBTU-22-211015, 212015, 213015).
 
 ### Linux: backdoors and prohibited files
 - [x] **Backdoor listeners.** Ubuntu 22 T2: `nc.traditional` listening on 1337,
