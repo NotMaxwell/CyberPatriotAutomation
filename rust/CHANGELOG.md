@@ -10,6 +10,17 @@ pinnacle-cypat.exe --version
 **Bump the version in `Cargo.toml` with every behavioural change and add an
 entry here.** Patch for fixes, minor for new behaviour or tasks.
 
+## Unreleased
+
+### Added
+
+- `scripts/stig_import.py`: a dev-only, stdlib-only importer that reads a DISA
+  STIG zip (or a bare `*_Manual-xccdf.xml`) and writes `docs/stig/<os>.csv`.
+  Re-runs keep the hand-written triage columns and mark dropped rules
+  `Removed`. Ships with `docs/stig/win11.csv` (Windows 11 V2R11) and
+  `docs/stig/ubuntu2204.csv` (Ubuntu 22.04 V2R10). No behaviour change to the
+  binary.
+
 ## 1.24.0
 
 The gaps exposed by the four CP18 Training Round 2 answer keys (Ubuntu 22,
