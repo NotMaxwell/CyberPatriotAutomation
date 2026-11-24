@@ -158,6 +158,7 @@ only root sees a dry run that writes:
 ```bash
 sudo -E env "PATH=$PATH" cargo test --workspace --manifest-path rust/Cargo.toml
 sudo find /etc -name '*.pinnacle.bak'      # must print nothing
+sudo test ! -e /var/backups/pinnacle-cypat # sudoers backups; must succeed
 ```
 
 ### 3. No Linux run log for the current version — skipped by the maintainer's decision
