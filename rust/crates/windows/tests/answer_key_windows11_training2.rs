@@ -26,7 +26,8 @@
 //! and `admin_changes`, plus the `knowledge` tables and `readme_services`. The
 //! exceptions, pinned at the task row and listed in [`PRIVATE_DECISION`], are
 //! the decisions that live inside `execute()` or in async methods that also
-//! change the machine (account creation, the Guest and password-expiry steps, SMB signing and firewall profiles).
+//! change the machine (account creation, the Guest and password-expiry steps,
+//! SMB signing and firewall profiles).
 
 use pinnacle_core::Task;
 use pinnacle_core::models::{
@@ -225,7 +226,7 @@ fn assert_unauthorised(name: &str) {
     assert!(!build("--user-management").name().is_empty());
 
     // The decision itself: of the listed accounts plus `name`, only `name` goes.
-    let admin = |n: &str| AccountInfo {
+    let enabled = |n: &str| AccountInfo {
         username: n.to_string(),
         is_enabled: true,
         ..Default::default()
@@ -234,9 +235,9 @@ fn assert_unauthorised(name: &str) {
         .administrators
         .iter()
         .chain(&data.users)
-        .map(|u| admin(&u.username))
+        .map(|u| enabled(&u.username))
         .collect();
-    accounts.push(admin(name));
+    accounts.push(enabled(name));
     let admins: std::collections::HashSet<String> = data
         .administrators
         .iter()

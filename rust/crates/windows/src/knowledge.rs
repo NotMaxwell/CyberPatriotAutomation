@@ -420,6 +420,13 @@ pub const PACKAGE_IDS: &[(&str, &str)] = &[
     ("Nmap", "nmap"),
 ];
 
+/// Services a protected service cannot run without. When the README marks the
+/// key critical, its prerequisites are protected too. Without this, a README
+/// that requires IIS got W3SVC started and then `WAS` stopped with
+/// `Stop-Service -Force` (which stops W3SVC as a dependent) and disabled, so IIS
+/// could not run again after a reboot.
+pub const SERVICE_DEPENDENCIES: &[(&str, &[&str])] = &[("W3SVC", &["WAS"])];
+
 /// Display names a README might use, mapped to the Windows service name.
 ///
 /// A README writes display names ("Remote Desktop"), not service names

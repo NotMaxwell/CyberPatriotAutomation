@@ -238,6 +238,8 @@ fn a_readme_that_requires_file_sharing_or_iis_keeps_them_off_the_disable_list() 
     let protected = task.services_to_disable();
     assert!(!has(&protected, "LanmanServer"));
     assert!(!has(&protected, "W3SVC"));
+    // IIS cannot run without WAS; stopping WAS would stop W3SVC with it.
+    assert!(!has(&protected, "WAS"));
 }
 
 #[test]
