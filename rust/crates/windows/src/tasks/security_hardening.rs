@@ -1,7 +1,7 @@
 //! Apply additional security hardening settings via registry and system config.
 
 use crate::knowledge::{
-    FEATURES_TO_DISABLE, REGISTRY_SETTINGS, REMOTE_DESKTOP_VALUES, RegValue, RegistrySetting,
+    FEATURES_TO_DISABLE, REGISTRY_SETTINGS, REMOTE_DESKTOP_VALUES, RegistrySetting,
 };
 use crate::readme_services;
 use crate::registry_ops;
@@ -293,8 +293,8 @@ impl SecurityHardeningTask {
             let RegistrySetting {
                 path,
                 name,
-                value,
                 description,
+                ..
             } = setting;
             // Leave Remote Desktop alone when the README calls it critical.
             // Service management already protects TermService in that case;
@@ -312,21 +312,9 @@ impl SecurityHardeningTask {
                 continue;
             }
 
-            // Only REG_DWORD is written today; a REG_SZ/REG_MULTI_SZ row must not
-            // be written as a number, so it is failed loudly until registry_ops
-            // can prove those types.
-            let RegValue::Dword(parsed) = *value else {
-                issues.push(format!(
-                    "Cannot set {description} ({path}\\{name}): {value} is not handled yet"
-                ));
-                fail_count += 1;
-                bar.inc(1);
-                continue;
-            };
-
             // Through registry_ops so the write uses the API where available and
             // the run log gets the read-back that proves it landed.
-            match registry_ops::set_dword_because(path, name, parsed, Some(description)).await {
+            match registry_ops::apply_setting(setting).await {
                 Ok(()) => {
                     fixes.push(format!("Set {description}"));
                     success_count += 1;

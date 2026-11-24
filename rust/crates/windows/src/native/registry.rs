@@ -11,8 +11,9 @@ use super::to_wide;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ,
-    KEY_WOW64_64KEY, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    KEY_WOW64_64KEY, KEY_WRITE, REG_DWORD, REG_MULTI_SZ, REG_OPTION_NON_VOLATILE, REG_SZ,
+    REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
+    RegSetValueExW,
 };
 use windows::core::PCWSTR;
 
@@ -182,11 +183,21 @@ pub fn set_dword(path: &str, name: &str, value: u32) -> Result<(), String> {
     set_raw(path, name, REG_DWORD, &value.to_ne_bytes())
 }
 
-/// Write a REG_SZ, creating the key if needed.
+/// Write a REG_SZ, creating the key if needed. The bytes come from
+/// `registry_ops::encode_sz`, the encoder the Linux tests round-trip.
 pub fn set_string(path: &str, name: &str, value: &str) -> Result<(), String> {
-    let wide = to_wide(value);
-    let bytes: Vec<u8> = wide.iter().flat_map(|c| c.to_ne_bytes()).collect();
-    set_raw(path, name, REG_SZ, &bytes)
+    set_raw(path, name, REG_SZ, &crate::registry_ops::encode_sz(value))
+}
+
+/// Write a REG_MULTI_SZ, creating the key if needed. The bytes come from
+/// `registry_ops::encode_multi_sz`, the encoder the Linux tests round-trip.
+pub fn set_multi_string(path: &str, name: &str, items: &[&str]) -> Result<(), String> {
+    set_raw(
+        path,
+        name,
+        REG_MULTI_SZ,
+        &crate::registry_ops::encode_multi_sz(items),
+    )
 }
 
 /// Read a REG_DWORD, or `None` when the key or value is absent.
@@ -254,6 +265,7 @@ pub fn get_string(path: &str, name: &str) -> Option<String> {
             .then(|| crate::registry_ops::decode_sz(&data[..(size as usize).min(data.len())]))
     }
 }
+
 /// A value's type code and raw bytes. `Ok(None)` when the key or the value
 /// does not exist (ERROR_FILE_NOT_FOUND), which is an answer; `Err` when
 /// the read failed for any other reason (access denied, unknown hive).
@@ -313,6 +325,11 @@ pub fn get_raw(path: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>, String>
                 Some(data.as_mut_ptr()),
                 Some(&mut size),
             );
+            // Deleted between the size query and this read: that is "absent", an
+            // answer, not a failed read (P1b review r1 minor 3).
+            if status == ERROR_FILE_NOT_FOUND {
+                return Ok(None);
+            }
             if status != ERROR_SUCCESS {
                 return Err(format!(
                     "could not read {path}\\{name} (Win32 {})",

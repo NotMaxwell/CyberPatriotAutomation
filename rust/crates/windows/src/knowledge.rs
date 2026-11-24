@@ -559,6 +559,38 @@ pub const ALWAYS_PROHIBITED: &[&str] = &[
     "Wireshark",
 ];
 
+/// Why a registry row could not be written and proved, or nothing if it can.
+/// Shared by the table tests here and in `tasks::audit_policy`. The proof
+/// compares the read-back's text with the row's text, so a row that cannot
+/// round-trip, or that reg.exe's fallback cannot carry, could never be proved.
+#[cfg(test)]
+pub(crate) fn registry_row_problems(s: &RegistrySetting) -> Vec<String> {
+    let mut problems = Vec::new();
+    if !(s.path.starts_with("HKLM\\") || s.path.starts_with("HKCU\\")) {
+        problems.push("path must name a hive".to_string());
+    }
+    if s.description.trim().is_empty() {
+        problems.push("the ledger prints this, so the description cannot be blank".to_string());
+    }
+    match s.value {
+        RegValue::Sz(v) if v.contains('"') => {
+            problems.push("reg.exe's fallback quotes /d with double quotes".to_string())
+        }
+        RegValue::MultiSz(items) => {
+            if let Err(e) = crate::registry_ops::reg_add_multi_sz_data(items) {
+                problems.push(e);
+            }
+        }
+        _ => {}
+    }
+    let (kind, data) = crate::registry_ops::encode_value(&s.value);
+    let decoded = crate::registry_ops::decode_value(kind, &data).to_string();
+    if decoded != s.value.to_string() {
+        problems.push(format!("would read back as {decoded}, not as written"));
+    }
+    problems
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,30 +630,44 @@ mod tests {
         }
     }
 
-    /// The apply loop fails any non-DWORD row loudly, and the type system now
-    /// guarantees that a value parses. A row that can never apply should not be
-    /// in the table.
+    /// Every row must be writable on both paths and read back as exactly what
+    /// the table says, because the proof compares the read-back text with the
+    /// row's text. A row that can never be proved should not be in the table.
     #[test]
     fn every_registry_row_can_actually_be_applied() {
         for s in REGISTRY_SETTINGS {
-            assert!(
-                s.path.starts_with("HKLM\\") || s.path.starts_with("HKCU\\"),
-                "{}\\{}: path must name a hive",
-                s.path,
-                s.name
-            );
-            assert!(
-                !s.description.trim().is_empty(),
-                "{}\\{}: the ledger prints this, so it cannot be blank",
-                s.path,
-                s.name
-            );
-            assert!(
-                matches!(s.value, RegValue::Dword(_)),
-                "{}\\{}: only REG_DWORD is applied today; REG_SZ/REG_MULTI_SZ land in P1b",
-                s.path,
-                s.name
-            );
+            let p = registry_row_problems(s);
+            assert!(p.is_empty(), "{}\\{}: {}", s.path, s.name, p.join("; "));
+        }
+    }
+
+    #[test]
+    fn the_row_check_catches_rows_that_could_not_be_written() {
+        let good = [
+            RegistrySetting::sz(
+                r"HKLM\K",
+                "RestrictRemoteSAM",
+                "O:BAG:BAD:(A;;RC;;;BA)",
+                "d",
+            ),
+            RegistrySetting::multi_sz(r"HKLM\K", "NullSessionPipes", &[], "d"),
+            RegistrySetting::multi_sz(r"HKLM\K", "M", &["netlogon", "samr"], "d"),
+            RegistrySetting::sz(r"HKLM\K", "S", "", "d"),
+            RegistrySetting::dword(r"HKCU\K", "D", 1, "d"),
+        ];
+        for s in &good {
+            assert!(registry_row_problems(s).is_empty(), "{}", s.name);
+        }
+        let bad = [
+            RegistrySetting::sz(r"HKLM\K", "Q", "say \"hi\"", "d"),
+            RegistrySetting::sz(r"HKLM\K", "Nul", "a\0b", "d"),
+            RegistrySetting::multi_sz(r"HKLM\K", "E", &["a", ""], "d"),
+            RegistrySetting::multi_sz(r"HKLM\K", "Sep", &["a\\0b"], "d"),
+            RegistrySetting::dword(r"SOFTWARE\K", "D", 1, "d"),
+            RegistrySetting::dword(r"HKLM\K", "D", 1, "  "),
+        ];
+        for s in &bad {
+            assert!(!registry_row_problems(s).is_empty(), "{}", s.name);
         }
     }
 

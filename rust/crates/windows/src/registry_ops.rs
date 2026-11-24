@@ -12,8 +12,9 @@
 use pinnacle_core::command;
 use pinnacle_core::remediation;
 
-use crate::knowledge::RegValue;
+use crate::knowledge::{RegValue, RegistrySetting};
 use std::fmt;
+use std::future::Future;
 
 /// Write a REG_DWORD, creating the key if needed, and prove the result.
 ///
@@ -45,6 +46,44 @@ pub async fn set_dword(key: &str, name: &str, value: u32) -> Result<(), String> 
     set_dword_because(key, name, value, None).await
 }
 
+/// Write a typed value through `remediation::apply`, proved by reading it
+/// back with its type. Compliant means the read-back's text equals the
+/// wanted text, so a value of the wrong type (a REG_DWORD 0 where a
+/// REG_MULTI_SZ belongs) is rewritten, and an absent value is written
+/// rather than treated as unreadable.
+async fn prove_typed<R, RFut, W, WFut>(
+    key: &str,
+    name: &str,
+    wanted: &RegState,
+    why: Option<&str>,
+    read: R,
+    write: W,
+) -> Result<(), String>
+where
+    R: Fn() -> RFut,
+    RFut: Future<Output = Option<RegState>>,
+    W: FnOnce() -> WFut,
+    WFut: Future<Output = Result<(), String>>,
+{
+    let wanted_text = wanted.to_string();
+    let intent = match why {
+        Some(why) => format!("{wanted_text} ({why})"),
+        None => wanted_text.clone(),
+    };
+    // A reference, copied into the async block, so the future does not borrow
+    // the closure's upvar (that fails with "lifetime may not live long enough").
+    let read = &read;
+    remediation::apply(
+        &format!("{key}\\{name}"),
+        &intent,
+        || async move { read().await.map(|s| s.to_string()) },
+        |state| state == wanted_text,
+        &format!("wrote {wanted_text}"),
+        write,
+    )
+    .await
+}
+
 async fn write_dword(key: &str, name: &str, value: u32) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -68,17 +107,60 @@ async fn write_dword(key: &str, name: &str, value: u32) -> Result<(), String> {
     }
 }
 
-/// Write a REG_SZ, creating the key if needed, and prove the result.
-pub async fn set_string(key: &str, name: &str, value: &str) -> Result<(), String> {
-    remediation::apply(
-        &format!("{key}\\{name}"),
-        &format!("REG_SZ = \"{value}\""),
-        || async { get_string(key, name).await },
-        |state| state == value,
-        &format!("wrote REG_SZ \"{value}\""),
+/// Write a REG_SZ, creating the key if needed, and prove it by reading it
+/// back with its type. `why` lands in the ledger, as for `set_dword_because`.
+pub async fn set_string_because(
+    key: &str,
+    name: &str,
+    value: &str,
+    why: Option<&str>,
+) -> Result<(), String> {
+    prove_typed(
+        key,
+        name,
+        &RegState::Sz(value.to_string()),
+        why,
+        || read_value(key, name),
         || write_string(key, name, value),
     )
     .await
+}
+
+/// Write a REG_SZ, creating the key if needed, and prove the result.
+pub async fn set_string(key: &str, name: &str, value: &str) -> Result<(), String> {
+    set_string_because(key, name, value, None).await
+}
+
+/// Write a REG_MULTI_SZ (one string per item; `&[]` for an empty list),
+/// creating the key if needed, and prove it by reading it back with its type.
+pub async fn set_multi_string_because(
+    key: &str,
+    name: &str,
+    items: &[&str],
+    why: Option<&str>,
+) -> Result<(), String> {
+    prove_typed(
+        key,
+        name,
+        &RegState::MultiSz(items.iter().map(|s| s.to_string()).collect()),
+        why,
+        || read_value(key, name),
+        || write_multi_string(key, name, items),
+    )
+    .await
+}
+
+/// Apply one table row through the proved writer for its type. DWORDs keep
+/// `set_dword_because`, so the existing rows log exactly as they did.
+pub async fn apply_setting(setting: &RegistrySetting) -> Result<(), String> {
+    let why = Some(setting.description);
+    match setting.value {
+        RegValue::Dword(v) => set_dword_because(setting.path, setting.name, v, why).await,
+        RegValue::Sz(s) => set_string_because(setting.path, setting.name, s, why).await,
+        RegValue::MultiSz(items) => {
+            set_multi_string_because(setting.path, setting.name, items, why).await
+        }
+    }
 }
 
 async fn write_string(key: &str, name: &str, value: &str) -> Result<(), String> {
@@ -89,10 +171,42 @@ async fn write_string(key: &str, name: &str, value: &str) -> Result<(), String> 
 
     #[cfg(not(windows))]
     {
+        // /d is quoted with double quotes, so a quote in the value would end
+        // the argument early and write something else.
+        if value.contains('"') {
+            return Err(format!(
+                "cannot pass a double quote to reg.exe in {key}\\{name}"
+            ));
+        }
         let (success, _o, error) = command::execute(
             "reg",
             Some(&format!(
                 "add \"{key}\" /v {name} /t REG_SZ /d \"{value}\" /f"
+            )),
+        )
+        .await;
+        if success {
+            Ok(())
+        } else {
+            Err(error.unwrap_or_else(|| "reg add failed".to_string()))
+        }
+    }
+}
+
+async fn write_multi_string(key: &str, name: &str, items: &[&str]) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        crate::native::registry::set_multi_string(key, name, items)
+    }
+
+    #[cfg(not(windows))]
+    {
+        // Refuses items reg.exe cannot carry rather than writing a wrong list.
+        let data = reg_add_multi_sz_data(items)?;
+        let (success, _o, error) = command::execute(
+            "reg",
+            Some(&format!(
+                "add \"{key}\" /v {name} /t REG_MULTI_SZ /d \"{data}\" /f"
             )),
         )
         .await;
@@ -289,6 +403,7 @@ pub fn parse_reg_string(output: &str, name: &str) -> Option<String> {
     }
     None
 }
+
 /// What a registry value reads as. `Absent` is an answer ("there is no such
 /// value"), not a failure; a read that could not be made is `None` at the
 /// call site instead.
@@ -474,6 +589,29 @@ pub fn parse_reg_query_value(output: &str, name: &str) -> Option<RegState> {
     None
 }
 
+/// The `/d` data for `reg add ... /t REG_MULTI_SZ`: reg.exe takes the list as
+/// one quoted argument, with items separated by a literal backslash-zero. An
+/// item reg.exe cannot carry (empty, which would end the list; a quote; a NUL;
+/// or the two characters backslash-zero) is an `Err` naming it, so a wrong
+/// list is never written. Also the table check's definition of "writable".
+pub fn reg_add_multi_sz_data(items: &[&str]) -> Result<String, String> {
+    for item in items {
+        let reason = if item.is_empty() {
+            "is empty, which would end the list"
+        } else if item.contains('"') {
+            "contains a double quote"
+        } else if item.contains('\0') {
+            "contains a NUL"
+        } else if item.contains("\\0") {
+            "contains a literal backslash-zero, reg.exe's item separator"
+        } else {
+            continue;
+        };
+        return Err(format!("REG_MULTI_SZ item {item:?} {reason}"));
+    }
+    Ok(items.join("\\0"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,6 +764,92 @@ mod tests {
             read("    NullSessionPipes    REG_MULTI_SZ", "nullsessionpipes"),
             Some(RegState::MultiSz(vec![]))
         );
+        assert_eq!(
+            read("    Comment    REG_SZ    ", "Comment"),
+            Some(RegState::Sz(String::new()))
+        );
+        assert_eq!(
+            read("    Comment    REG_SZ", "Comment"),
+            Some(RegState::Sz(String::new()))
+        );
         assert_eq!(read("    Other    REG_SZ    x", pipes), None);
+    }
+
+    use std::cell::Cell;
+
+    async fn run_prove(
+        wanted: RegState,
+        reads: Vec<Option<RegState>>,
+        write_result: Result<(), String>,
+    ) -> (Result<(), String>, u32) {
+        let read_n = Cell::new(0usize);
+        let writes = Cell::new(0u32);
+        let result = prove_typed(
+            "HKLM\\K",
+            "V",
+            &wanted,
+            Some("why"),
+            || {
+                let i = read_n.get();
+                read_n.set(i + 1);
+                let r = reads[i.min(reads.len() - 1)].clone();
+                async move { r }
+            },
+            || {
+                writes.set(writes.get() + 1);
+                async { write_result }
+            },
+        )
+        .await;
+        (result, writes.get())
+    }
+
+    #[tokio::test]
+    async fn a_value_already_in_the_wanted_state_is_not_written() {
+        let m = RegState::MultiSz(vec![]);
+        let (r, writes) = run_prove(m.clone(), vec![Some(m)], Ok(())).await;
+        assert_eq!(r, Ok(()));
+        assert_eq!(writes, 0);
+    }
+
+    #[tokio::test]
+    async fn a_stale_dword_is_rewritten_as_an_empty_multi_string() {
+        let m = RegState::MultiSz(vec![]);
+        let (r, writes) =
+            run_prove(m.clone(), vec![Some(RegState::Dword(0)), Some(m)], Ok(())).await;
+        assert_eq!(r, Ok(()));
+        assert_eq!(writes, 1);
+    }
+
+    #[tokio::test]
+    async fn an_absent_value_is_written_not_treated_as_unreadable() {
+        let w = RegState::Sz("O:BAG:BAD:(A;;RC;;;BA)".into());
+        let (r, writes) = run_prove(w.clone(), vec![Some(RegState::Absent), Some(w)], Ok(())).await;
+        assert_eq!(r, Ok(()));
+        assert_eq!(writes, 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_is_returned_as_the_error() {
+        let (r, _) = run_prove(
+            RegState::Sz("new".into()),
+            vec![Some(RegState::Sz("old".into()))],
+            Err("access denied".into()),
+        )
+        .await;
+        assert_eq!(r, Err("access denied".to_string()));
+    }
+
+    #[test]
+    fn reg_exe_multi_string_data_is_joined_and_unwritable_items_are_refused() {
+        assert_eq!(
+            reg_add_multi_sz_data(&["netlogon", "samr"]),
+            Ok("netlogon\\0samr".to_string())
+        );
+        assert_eq!(reg_add_multi_sz_data(&[]), Ok(String::new()));
+        assert!(reg_add_multi_sz_data(&["a", ""]).is_err());
+        assert!(reg_add_multi_sz_data(&["say \"hi\""]).is_err());
+        assert!(reg_add_multi_sz_data(&["a\\0b"]).is_err());
+        assert!(reg_add_multi_sz_data(&["a\0b"]).is_err());
     }
 }
