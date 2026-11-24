@@ -19,347 +19,403 @@
 //! contradictory mappings, malformed registry paths, values that do not parse.
 //! A table is the one kind of code where a typo compiles perfectly.
 
-/// Registry settings applied by security hardening: (path, name, type, value, description).
+use std::fmt;
+
+/// The data and type of one registry value.
 ///
-/// The description is not decoration - it rides along into the remediation
-/// ledger so a reader does not have to know what `fDenyTSConnections` means.
-pub const REGISTRY_SETTINGS: &[(&str, &str, &str, &str, &str)] = &[
+/// Typed because the old `"REG_DWORD"`/`"1"` string pair let a type and a value
+/// disagree, and the apply loop had to re-parse the value at run time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegValue {
+    /// A `REG_DWORD`.
+    Dword(u32),
+    /// A `REG_SZ`.
+    Sz(&'static str),
+    /// A `REG_MULTI_SZ`, one string per item.
+    MultiSz(&'static [&'static str]),
+}
+
+impl RegValue {
+    /// The registry's name for this value's type.
+    pub const fn type_name(&self) -> &'static str {
+        match self {
+            RegValue::Dword(_) => "REG_DWORD",
+            RegValue::Sz(_) => "REG_SZ",
+            RegValue::MultiSz(_) => "REG_MULTI_SZ",
+        }
+    }
+}
+
+impl fmt::Display for RegValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RegValue::Dword(v) => write!(f, "REG_DWORD {v}"),
+            RegValue::Sz(s) => write!(f, "REG_SZ \"{s}\""),
+            RegValue::MultiSz(items) => {
+                write!(f, "REG_MULTI_SZ [")?;
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "\"{item}\"")?;
+                }
+                write!(f, "]")
+            }
+        }
+    }
+}
+
+/// One registry value that security hardening sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegistrySetting {
+    pub path: &'static str,
+    pub name: &'static str,
+    pub value: RegValue,
+    /// The description is not decoration - it rides along into the remediation
+    /// ledger so a reader does not have to know what `fDenyTSConnections` means.
+    pub description: &'static str,
+}
+
+impl RegistrySetting {
+    /// A `REG_DWORD` row.
+    pub const fn dword(
+        path: &'static str,
+        name: &'static str,
+        value: u32,
+        description: &'static str,
+    ) -> Self {
+        Self {
+            path,
+            name,
+            value: RegValue::Dword(value),
+            description,
+        }
+    }
+
+    /// A `REG_SZ` row.
+    pub const fn sz(
+        path: &'static str,
+        name: &'static str,
+        value: &'static str,
+        description: &'static str,
+    ) -> Self {
+        Self {
+            path,
+            name,
+            value: RegValue::Sz(value),
+            description,
+        }
+    }
+
+    /// A `REG_MULTI_SZ` row.
+    pub const fn multi_sz(
+        path: &'static str,
+        name: &'static str,
+        values: &'static [&'static str],
+        description: &'static str,
+    ) -> Self {
+        Self {
+            path,
+            name,
+            value: RegValue::MultiSz(values),
+            description,
+        }
+    }
+}
+
+/// Registry settings applied by security hardening, one [`RegistrySetting`] per value.
+///
+pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
     // UAC Settings
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
         "EnableLUA",
-        "REG_DWORD",
-        "1",
+        1,
         "Enable UAC",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
         "ConsentPromptBehaviorAdmin",
-        "REG_DWORD",
-        "5",
+        5,
         "UAC prompt for admins",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
         "PromptOnSecureDesktop",
-        "REG_DWORD",
-        "1",
+        1,
         "UAC on secure desktop",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
         "EnableInstallerDetection",
-        "REG_DWORD",
-        "1",
+        1,
         "Enable installer detection",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
         "DisableCAD",
-        "REG_DWORD",
-        "0",
+        0,
         "Require Ctrl+Alt+Del",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
         "dontdisplaylastusername",
-        "REG_DWORD",
-        "1",
+        1,
         "Don't display last username",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
         "undockwithoutlogon",
-        "REG_DWORD",
-        "0",
+        0,
         "Disable undocking without logon",
     ),
     // AutoRun/AutoPlay
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer",
         "NoAutorun",
-        "REG_DWORD",
-        "1",
+        1,
         "Disable AutoRun",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer",
         "NoDriveTypeAutoRun",
-        "REG_DWORD",
-        "255",
+        255,
         "Disable AutoRun for all drives",
     ),
     // Remote Desktop Disable
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server",
         "fDenyTSConnections",
-        "REG_DWORD",
-        "1",
+        1,
         "Deny RDP connections",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server",
         "fAllowToGetHelp",
-        "REG_DWORD",
-        "0",
+        0,
         "Disable Remote Assistance",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server",
         "AllowTSConnections",
-        "REG_DWORD",
-        "0",
+        0,
         "Disable TS connections",
     ),
     // Auto Admin Logon Disable
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon",
         "AutoAdminLogon",
-        "REG_DWORD",
-        "0",
+        0,
         "Disable auto admin logon",
     ),
     // Windows Defender
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender",
         "DisableAntiSpyware",
-        "REG_DWORD",
-        "0",
+        0,
         "Enable Windows Defender",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender",
         "ServiceKeepAlive",
-        "REG_DWORD",
-        "1",
+        1,
         "Keep Defender alive",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection",
         "DisableRealtimeMonitoring",
-        "REG_DWORD",
-        "0",
+        0,
         "Enable real-time monitoring",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection",
         "DisableIOAVProtection",
-        "REG_DWORD",
-        "0",
+        0,
         "Enable IOAV protection",
     ),
     // Windows Update
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU",
         "NoAutoUpdate",
-        "REG_DWORD",
-        "0",
+        0,
         "Enable auto update",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU",
         "AUOptions",
-        "REG_DWORD",
-        "4",
+        4,
         "Auto download and install",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU",
         "AutoInstallMinorUpdates",
-        "REG_DWORD",
-        "1",
+        1,
         "Auto install minor updates",
     ),
     // LSA Protection
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
         "RunAsPPL",
-        "REG_DWORD",
-        "1",
+        1,
         "Enable LSA protection",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
         "LimitBlankPasswordUse",
-        "REG_DWORD",
-        "1",
+        1,
         "Limit blank password use",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
         "restrictanonymous",
-        "REG_DWORD",
-        "1",
+        1,
         "Restrict anonymous enumeration",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
         "restrictanonymoussam",
-        "REG_DWORD",
-        "1",
+        1,
         "Restrict anonymous SAM",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
         "everyoneincludesanonymous",
-        "REG_DWORD",
-        "0",
+        0,
         "Anonymous not in Everyone",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
         "disabledomaincreds",
-        "REG_DWORD",
-        "1",
+        1,
         "Disable domain credential storage",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
         "auditbaseobjects",
-        "REG_DWORD",
-        "1",
+        1,
         "Audit global system objects",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
         "fullprivilegeauditing",
-        "REG_DWORD",
-        "1",
+        1,
         "Audit backup/restore",
     ),
     // LSASS Auditing
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\LSASS.exe",
         "AuditLevel",
-        "REG_DWORD",
-        "8",
+        8,
         "LSASS audit level",
     ),
     // Memory Protection
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management",
         "ClearPageFileAtShutdown",
-        "REG_DWORD",
-        "1",
+        1,
         "Clear page file at shutdown",
     ),
     // Crash Dump Disable
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\CrashControl",
         "CrashDumpEnabled",
-        "REG_DWORD",
-        "0",
+        0,
         "Disable crash dumps",
     ),
     // CD/Floppy Access
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon",
         "AllocateCDRoms",
-        "REG_DWORD",
-        "1",
+        1,
         "Restrict CD-ROM access",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon",
         "AllocateFloppies",
-        "REG_DWORD",
-        "1",
+        1,
         "Restrict floppy access",
     ),
     // SMB Security
-    (
+    RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters",
         "EnablePlainTextPassword",
-        "REG_DWORD",
-        "0",
+        0,
         "Disable plain text passwords",
     ),
     // Explorer Settings
-    (
+    RegistrySetting::dword(
         r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
         "Hidden",
-        "REG_DWORD",
-        "1",
+        1,
         "Show hidden files",
     ),
-    (
+    RegistrySetting::dword(
         r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
         "ShowSuperHidden",
-        "REG_DWORD",
-        "1",
+        1,
         "Show super hidden files",
     ),
     // IE/Edge Security
-    (
+    RegistrySetting::dword(
         r"HKCU\Software\Microsoft\Internet Explorer\PhishingFilter",
         "EnabledV9",
-        "REG_DWORD",
-        "1",
+        1,
         "Enable SmartScreen",
     ),
-    (
+    RegistrySetting::dword(
         r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
         "DisablePasswordCaching",
-        "REG_DWORD",
-        "1",
+        1,
         "Disable password caching",
     ),
-    (
+    RegistrySetting::dword(
         r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
         "WarnonBadCertRecving",
-        "REG_DWORD",
-        "1",
+        1,
         "Warn on bad certificates",
     ),
-    (
+    RegistrySetting::dword(
         r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
         "WarnOnPostRedirect",
-        "REG_DWORD",
-        "1",
+        1,
         "Warn on POST redirect",
     ),
-    (
+    RegistrySetting::dword(
         r"HKCU\Software\Microsoft\Internet Explorer\Main",
         "DoNotTrack",
-        "REG_DWORD",
-        "1",
+        1,
         "Enable Do Not Track",
     ),
     // Disable Remote Shell
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service\WinRS",
         "AllowRemoteShellAccess",
-        "REG_DWORD",
-        "0",
+        0,
         "Disable remote shell",
     ),
     // WinRM: no cleartext, no Basic auth, on either side of the connection
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service",
         "AllowUnencryptedTraffic",
-        "REG_DWORD",
-        "0",
+        0,
         "Disallow unencrypted WinRM traffic (service)",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service",
         "AllowBasic",
-        "REG_DWORD",
-        "0",
+        0,
         "Disallow Basic authentication (service)",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Client",
         "AllowUnencryptedTraffic",
-        "REG_DWORD",
-        "0",
+        0,
         "Disallow unencrypted WinRM traffic (client)",
     ),
-    (
+    RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Client",
         "AllowBasic",
-        "REG_DWORD",
-        "0",
+        0,
         "Disallow Basic authentication (client)",
     ),
 ];
@@ -508,45 +564,94 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    /// Every row, rendered. A row added, removed or changed shows up as a
+    /// snapshot diff, so a table edit is reviewed as data rather than lost in
+    /// a large hunk. Taken before the tuple-to-struct conversion, and
+    /// unchanged by it.
+    #[test]
+    fn every_registry_row_is_pinned_by_the_snapshot() {
+        let mut rendered = format!("{} rows\n", REGISTRY_SETTINGS.len());
+        for s in REGISTRY_SETTINGS {
+            rendered.push_str(&format!(
+                "{}\\{} = {} | {}\n",
+                s.path, s.name, s.value, s.description
+            ));
+        }
+        insta::assert_snapshot!("registry_settings", rendered);
+    }
+
     /// Two rows writing the same value are a merge artefact, and the loser is
     /// silently dead.
     #[test]
     fn no_registry_value_is_set_twice() {
-        let mut seen: HashMap<(String, String), &str> = HashMap::new();
-        for (path, name, _ty, value, _desc) in REGISTRY_SETTINGS {
-            let key = (path.to_lowercase(), name.to_lowercase());
-            if let Some(previous) = seen.insert(key, value) {
+        let mut seen: HashMap<(String, String), RegValue> = HashMap::new();
+        for s in REGISTRY_SETTINGS {
+            let key = (s.path.to_lowercase(), s.name.to_lowercase());
+            if let Some(previous) = seen.insert(key, s.value) {
                 assert_eq!(
-                    previous, *value,
-                    "{path}\\{name} is set twice, to {previous} and {value}"
+                    previous, s.value,
+                    "{}\\{} is set twice, to {previous} and {}",
+                    s.path, s.name, s.value
                 );
-                panic!("{path}\\{name} appears twice");
+                panic!("{}\\{} appears twice", s.path, s.name);
             }
         }
     }
 
-    /// The apply loop parses the value as a `u32` and fails the row loudly when
-    /// it cannot. A row that can never apply should not be in the table.
+    /// The apply loop fails any non-DWORD row loudly, and the type system now
+    /// guarantees that a value parses. A row that can never apply should not be
+    /// in the table.
     #[test]
     fn every_registry_row_can_actually_be_applied() {
-        for (path, name, ty, value, description) in REGISTRY_SETTINGS {
+        for s in REGISTRY_SETTINGS {
             assert!(
-                path.starts_with("HKLM\\") || path.starts_with("HKCU\\"),
-                "{path}\\{name}: path must name a hive"
+                s.path.starts_with("HKLM\\") || s.path.starts_with("HKCU\\"),
+                "{}\\{}: path must name a hive",
+                s.path,
+                s.name
             );
             assert!(
-                !description.trim().is_empty(),
-                "{path}\\{name}: the ledger prints this, so it cannot be blank"
-            );
-            assert_eq!(
-                *ty, "REG_DWORD",
-                "{path}\\{name}: only REG_DWORD is handled; add REG_SZ support first"
+                !s.description.trim().is_empty(),
+                "{}\\{}: the ledger prints this, so it cannot be blank",
+                s.path,
+                s.name
             );
             assert!(
-                value.parse::<u32>().is_ok(),
-                "{path}\\{name}: {value} does not parse as a DWORD"
+                matches!(s.value, RegValue::Dword(_)),
+                "{}\\{}: only REG_DWORD is applied today; REG_SZ/REG_MULTI_SZ land in P1b",
+                s.path,
+                s.name
             );
         }
+    }
+
+    /// The display text is what the snapshot and the ledger's read-back show.
+    #[test]
+    fn reg_value_renders_its_type_and_data() {
+        assert_eq!(RegValue::Dword(255).to_string(), "REG_DWORD 255");
+        assert_eq!(
+            RegValue::Sz("O:BAG:BAD:(A;;RC;;;BA)").to_string(),
+            r#"REG_SZ "O:BAG:BAD:(A;;RC;;;BA)""#
+        );
+        assert_eq!(
+            RegValue::MultiSz(&["a", "b c"]).to_string(),
+            r#"REG_MULTI_SZ ["a", "b c"]"#
+        );
+        assert_eq!(RegValue::MultiSz(&[]).to_string(), "REG_MULTI_SZ []");
+        assert_eq!(RegValue::Dword(0).type_name(), "REG_DWORD");
+        assert_eq!(RegValue::Sz("").type_name(), "REG_SZ");
+        assert_eq!(RegValue::MultiSz(&[]).type_name(), "REG_MULTI_SZ");
+
+        let sz = RegistrySetting::sz("HKLM\\K", "N", "v", "d");
+        assert_eq!(
+            (sz.path, sz.name, sz.value, sz.description),
+            ("HKLM\\K", "N", RegValue::Sz("v"), "d")
+        );
+        let multi = RegistrySetting::multi_sz("HKLM\\K", "M", &["x", "y"], "e");
+        assert_eq!(
+            (multi.path, multi.name, multi.value, multi.description),
+            ("HKLM\\K", "M", RegValue::MultiSz(&["x", "y"]), "e")
+        );
     }
 
     /// The skip list is matched against the table by value name, so a typo in
@@ -556,7 +661,7 @@ mod tests {
     fn every_remote_desktop_value_exists_in_the_table() {
         for wanted in REMOTE_DESKTOP_VALUES {
             assert!(
-                REGISTRY_SETTINGS.iter().any(|(_, name, ..)| name == wanted),
+                REGISTRY_SETTINGS.iter().any(|s| s.name == *wanted),
                 "{wanted} is in the skip list but nothing in the table sets it"
             );
         }
