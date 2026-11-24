@@ -20,6 +20,10 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   `Removed`. Ships with `docs/stig/win11.csv` (Windows 11 V2R11) and
   `docs/stig/ubuntu2204.csv` (Ubuntu 22.04 V2R10). No behaviour change to the
   binary.
+- `docs/stig/win11.csv` triaged against the Windows crate (A2): every rule has
+  a status and, where Covered, a `covered_by`. `docs/stig/win11-gaps.md` groups
+  the Gap rows into chunks. CSV and docs only, no behaviour change to the
+  binary.
 - `docs/stig/ubuntu2204.csv` triaged against the Linux crate (A3): every rule
   has a status and, where Covered, a `covered_by`. `docs/stig/ubuntu2204-gaps.md`
   groups the Gap rows into chunks with Mint 21 (Cinnamon/LightDM) notes. CSV
