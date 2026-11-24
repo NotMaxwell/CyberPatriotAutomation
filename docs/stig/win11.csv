@@ -1,258 +1,258 @@
 vuln_id,rule_id,stig_id,severity,title,status,covered_by,issue,note
-V-253254,SV-253254r1268251_rule,WN11-00-000005,CAT II,Domain-joined systems must use Windows 11 Enterprise Edition 64-bit version.,,,,
-V-253255,SV-253255r1210279_rule,WN11-00-000010,CAT II,Windows 11 systems must have a Trusted Platform Module (TPM) enabled.,,,,
-V-253256,SV-253256r1210280_rule,WN11-00-000015,CAT II,"Windows 11 systems must have Unified Extensible Firmware Interface (UEFI) firmware and be configured to run in UEFI mode, not Legacy BIOS.",,,,
-V-253257,SV-253257r1210281_rule,WN11-00-000020,CAT II,Secure Boot must be enabled on Windows 11 systems.,,,,
-V-253259,SV-253259r1210282_rule,WN11-00-000030,CAT I,Windows 11 information systems must use BitLocker to encrypt all disks to protect the confidentiality and integrity of all information at rest.,,,,
-V-253260,SV-253260r1210283_rule,WN11-00-000031,CAT I,Windows 11 systems must use a BitLocker PIN for pre-boot authentication.,,,,
-V-253261,SV-253261r1210284_rule,WN11-00-000032,CAT II,Windows 11 systems must use a BitLocker PIN with a minimum length of six digits for pre-boot authentication.,,,,
-V-253262,SV-253262r958808_rule,WN11-00-000035,CAT II,"The operating system must employ a deny-all, permit-by-exception policy to allow the execution of authorized software programs.",,,,
-V-253263,SV-253263r1268251_rule,WN11-00-000040,CAT I,Windows 11 systems must be maintained at a supported servicing level.,,,,
-V-253264,SV-253264r1268251_rule,WN11-00-000045,CAT I,The Windows 11 system must use an antivirus program.,,,,
-V-253265,SV-253265r1268226_rule,WN11-00-000050,CAT I,Local volumes must be formatted using NTFS.,,,,
-V-253266,SV-253266r1268251_rule,WN11-00-000055,CAT II,Alternate operating systems must not be permitted on the same system.,,,,
-V-253267,SV-253267r1268233_rule,WN11-00-000060,CAT II,Non-system-created file shares on a system must limit access to groups that require it.,,,,
-V-288812,SV-288812r1260011_rule,WN11-00-000065,CAT III,Unused accounts must be disabled or removed from the system after 35 days of inactivity.,,,,
-V-253269,SV-253269r958702_rule,WN11-00-000070,CAT I,Only accounts responsible for the administration of a system must have Administrator rights on the system.,,,,
-V-253270,SV-253270r1268251_rule,WN11-00-000075,CAT II,Only accounts responsible for the backup operations must be members of the Backup Operators group.,,,,
-V-253271,SV-253271r958702_rule,WN11-00-000080,CAT II,Only authorized user accounts must be allowed to create or run virtual machines on Windows 11 systems.,,,,
-V-253272,SV-253272r1268251_rule,WN11-00-000085,CAT III,Standard local user accounts must not exist on a system in a domain.,,,,
-V-253273,SV-253273r1268211_rule,WN11-00-000090,CAT II,Accounts must be configured to require password expiration.,,,,
-V-253274,SV-253274r1016661_rule,WN11-00-000095,CAT II,Permissions for system files and directories must conform to minimum requirements.,,,,
-V-253275,SV-253275r958478_rule,WN11-00-000100,CAT I,Internet Information System (IIS) or its subcomponents must not be installed on a workstation.,,,,
-V-253276,SV-253276r958480_rule,WN11-00-000105,CAT II,Simple Network Management Protocol (SNMP) must not be installed on the system.,,,,
-V-253277,SV-253277r958478_rule,WN11-00-000110,CAT II,Simple TCP/IP Services must not be installed on the system.,,,,
-V-253278,SV-253278r958480_rule,WN11-00-000115,CAT II,The Telnet Client must not be installed on the system.,,,,
-V-253279,SV-253279r958480_rule,WN11-00-000120,CAT II,The TFTP Client must not be installed on the system.,,,,
-V-268317,SV-268317r1260009_rule,WN11-00-000125,CAT II,Copilot must be disabled for Windows 11.,,,,
-V-279688,SV-279688r1256671_rule,WN11-00-000126,CAT II,Windows 11 systems must block consumer account user authentication.,,,,
-V-253280,SV-253280r1268251_rule,WN11-00-000130,CAT II,Software certificate installation files must be removed from Windows 11.,,,,
-V-253281,SV-253281r1268251_rule,WN11-00-000135,CAT II,A host-based firewall must be installed and enabled on the system.,,,,
-V-253282,SV-253282r991593_rule,WN11-00-000140,CAT II,Inbound exceptions to the firewall on Windows 11 domain workstations must only allow authorized remote management hosts.,,,,
-V-253284,SV-253284r958928_rule,WN11-00-000150,CAT I,Structured Exception Handling Overwrite Protection (SEHOP) must be enabled.,,,,
-V-253285,SV-253285r1153425_rule,WN11-00-000155,CAT II,The Windows PowerShell 2.0 feature must be disabled on the system.,,,,
-V-253286,SV-253286r958478_rule,WN11-00-000160,CAT II,The Server Message Block (SMB) v1 protocol must be disabled on the system.,,,,
-V-253287,SV-253287r958478_rule,WN11-00-000165,CAT II,The Server Message Block (SMB) v1 protocol must be disabled on the SMB server.,,,,
-V-253288,SV-253288r958478_rule,WN11-00-000170,CAT II,The Server Message Block (SMB) v1 protocol must be disabled on the SMB client.,,,,
-V-253289,SV-253289r958478_rule,WN11-00-000175,CAT II,The Secondary Logon service must be disabled on Windows 11.,,,,
-V-253290,SV-253290r1268251_rule,WN11-00-000190,CAT II,Orphaned security identifiers (SIDs) must be removed from user rights on Windows 11.,,,,
-V-253291,SV-253291r1259983_rule,WN11-00-000210,CAT II,Bluetooth must be turned off unless approved by the organization.,,,,
-V-253293,SV-253293r1268251_rule,WN11-00-000230,CAT II,The system must notify the user when a Bluetooth device attempts to connect.,,,,
-V-253294,SV-253294r1268251_rule,WN11-00-000240,CAT I,"Administrative accounts must not be used with applications that access the internet, such as web browsers, or with potential internet sources, such as email.",,,,
-V-253296,SV-253296r1256651_rule,WN11-00-000260,CAT III,The Windows 11 time service must synchronize with an appropriate DoW time source.,,,,
-V-257592,SV-257592r1268251_rule,WN11-00-000395,CAT II,Windows 11 must not have portproxy enabled or in use.,,,,
-V-288475,SV-288475r1256669_rule,WN11-00-000400,CAT II,All Wi-Fi Direct adapters must be disabled on the system.,,,,
-V-253297,SV-253297r958736_rule,WN11-AC-000005,CAT II,Windows 11 account lockout duration must be configured to 15 minutes or greater.,,,,
-V-253298,SV-253298r958388_rule,WN11-AC-000010,CAT II,The number of allowed bad logon attempts must be configured to three or less.,,,,
-V-253299,SV-253299r958388_rule,WN11-AC-000015,CAT II,The period of time before the bad logon counter is reset must be configured to 15 minutes.,,,,
-V-253300,SV-253300r1256653_rule,WN11-AC-000020,CAT II,The password history must be configured to 24 passwords remembered.,,,,
-V-253301,SV-253301r1268211_rule,WN11-AC-000025,CAT II,The maximum password age must be configured to 180 days or less.,,,,
-V-253302,SV-253302r1051043_rule,WN11-AC-000030,CAT II,The minimum password age must be configured to at least 1 day.,,,,
-V-253303,SV-253303r1051044_rule,WN11-AC-000035,CAT II,"Passwords must, at a minimum, be 14 characters.",,,,
-V-253304,SV-253304r1051045_rule,WN11-AC-000040,CAT II,The built-in Microsoft password complexity filter must be enabled.,,,,
-V-253305,SV-253305r1051046_rule,WN11-AC-000045,CAT I,Reversible password encryption must be disabled.,,,,
-V-253306,SV-253306r991570_rule,WN11-AU-000005,CAT II,The system must be configured to audit Account Logon - Credential Validation failures.,,,,
-V-253307,SV-253307r991570_rule,WN11-AU-000010,CAT II,The system must be configured to audit Account Logon - Credential Validation successes.,,,,
-V-253308,SV-253308r971541_rule,WN11-AU-000030,CAT II,The system must be configured to audit Account Management - Security Group Management successes.,,,,
-V-253309,SV-253309r958566_rule,WN11-AU-000035,CAT II,The system must be configured to audit Account Management - User Account Management failures.,,,,
-V-253310,SV-253310r991551_rule,WN11-AU-000040,CAT II,The system must be configured to audit Account Management - User Account Management successes.,,,,
-V-253311,SV-253311r1051047_rule,WN11-AU-000045,CAT II,The system must be configured to audit Detailed Tracking - PNP Activity successes.,,,,
-V-253312,SV-253312r1051048_rule,WN11-AU-000050,CAT II,The system must be configured to audit Detailed Tracking - Process Creation successes.,,,,
-V-253313,SV-253313r991578_rule,WN11-AU-000054,CAT II,The system must be configured to audit Logon/Logoff - Account Lockout failures.,,,,
-V-253314,SV-253314r991570_rule,WN11-AU-000060,CAT II,The system must be configured to audit Logon/Logoff - Group Membership successes.,,,,
-V-253315,SV-253315r1268219_rule,WN11-AU-000065,CAT II,The system must be configured to audit Logon/Logoff - Logoff successes.,,,,
-V-253316,SV-253316r991581_rule,WN11-AU-000070,CAT II,The system must be configured to audit Logon/Logoff - Logon failures.,,,,
-V-253317,SV-253317r991581_rule,WN11-AU-000075,CAT II,The system must be configured to audit Logon/Logoff - Logon successes.,,,,
-V-253318,SV-253318r991578_rule,WN11-AU-000080,CAT II,The system must be configured to audit Logon/Logoff - Special Logon successes.,,,,
-V-253319,SV-253319r991572_rule,WN11-AU-000081,CAT II,Windows 11 must be configured to audit Object Access - File Share failures.,,,,
-V-253320,SV-253320r991572_rule,WN11-AU-000082,CAT II,Windows 11 must be configured to audit Object Access - File Share successes.,,,,
-V-253321,SV-253321r991572_rule,WN11-AU-000083,CAT II,Windows 11 must be configured to audit Object Access - Other Object Access Events successes.,,,,
-V-253322,SV-253322r991572_rule,WN11-AU-000084,CAT II,Windows 11 must be configured to audit Object Access - Other Object Access Events failures.,,,,
-V-253323,SV-253323r991583_rule,WN11-AU-000085,CAT II,The system must be configured to audit Object Access - Removable Storage failures.,,,,
-V-253324,SV-253324r991583_rule,WN11-AU-000090,CAT II,The system must be configured to audit Object Access - Removable Storage successes.,,,,
-V-253325,SV-253325r991572_rule,WN11-AU-000100,CAT II,The system must be configured to audit Policy Change - Audit Policy Change successes.,,,,
-V-253326,SV-253326r991572_rule,WN11-AU-000105,CAT II,The system must be configured to audit Policy Change - Authentication Policy Change successes.,,,,
-V-253327,SV-253327r991572_rule,WN11-AU-000107,CAT II,The system must be configured to audit Policy Change - Authorization Policy Change successes.,,,,
-V-253328,SV-253328r958732_rule,WN11-AU-000110,CAT II,The system must be configured to audit Privilege Use - Sensitive Privilege Use failures.,,,,
-V-253329,SV-253329r991575_rule,WN11-AU-000115,CAT II,The system must be configured to audit Privilege Use - Sensitive Privilege Use successes.,,,,
-V-253330,SV-253330r991586_rule,WN11-AU-000120,CAT II,The system must be configured to audit System - IPsec Driver failures.,,,,
-V-253331,SV-253331r991579_rule,WN11-AU-000130,CAT II,The system must be configured to audit System - Other System Events successes.,,,,
-V-253332,SV-253332r991579_rule,WN11-AU-000135,CAT II,The system must be configured to audit System - Other System Events failures.,,,,
-V-253333,SV-253333r991575_rule,WN11-AU-000140,CAT II,The system must be configured to audit System - Security State Change successes.,,,,
-V-253334,SV-253334r991575_rule,WN11-AU-000150,CAT II,The system must be configured to audit System - Security System Extension successes.,,,,
-V-253335,SV-253335r991573_rule,WN11-AU-000155,CAT II,The system must be configured to audit System - System Integrity failures.,,,,
-V-253336,SV-253336r991573_rule,WN11-AU-000160,CAT II,The system must be configured to audit System - System Integrity successes.,,,,
-V-253337,SV-253337r958752_rule,WN11-AU-000500,CAT II,The Application event log size must be configured to 32768 KB or greater.,,,,
-V-253338,SV-253338r1186375_rule,WN11-AU-000505,CAT II,The security event log size must be configured to a value that holds at least one week's worth of audit records.,,,,
-V-253339,SV-253339r958752_rule,WN11-AU-000510,CAT II,The System event log size must be configured to 32768 KB or greater.,,,,
-V-253340,SV-253340r958434_rule,WN11-AU-000515,CAT II,Windows 11 permissions for the Application event log must prevent access by non-privileged accounts.,,,,
-V-253341,SV-253341r958434_rule,WN11-AU-000520,CAT II,Windows 11 permissions for the Security event log must prevent access by non-privileged accounts.,,,,
-V-253342,SV-253342r958434_rule,WN11-AU-000525,CAT II,Windows 11 permissions for the System event log must prevent access by non-privileged accounts.,,,,
-V-253344,SV-253344r958412_rule,WN11-AU-000555,CAT II,Windows 11 must be configured to audit Other Policy Change Events Failures.,,,,
-V-253345,SV-253345r958412_rule,WN11-AU-000560,CAT II,Windows 11 must be configured to audit other Logon/Logoff Events Successes.,,,,
-V-253346,SV-253346r958412_rule,WN11-AU-000565,CAT II,Windows 11 must be configured to audit other Logon/Logoff Events Failures.,,,,
-V-253347,SV-253347r958412_rule,WN11-AU-000570,CAT II,Windows 11 must be configured to audit Detailed File Share Failures.,,,,
-V-253348,SV-253348r958412_rule,WN11-AU-000575,CAT II,Windows 11 must be configured to audit MPSSVC Rule-Level Policy Change Successes.,,,,
-V-253349,SV-253349r958412_rule,WN11-AU-000580,CAT II,Windows 11 must be configured to audit MPSSVC Rule-Level Policy Change Failures.,,,,
-V-278928,SV-278928r1268225_rule,WN11-AU-000583,CAT II,Windows 11 must be configured to audit handle manipulation failures.,,,,
-V-257770,SV-257770r958412_rule,WN11-AU-000585,CAT II,Windows 11 must have command line process auditing events enabled for failures.,,,,
-V-278931,SV-278931r1268225_rule,WN11-AU-000586,CAT II,Windows 11 must be configured to audit registry successes.,,,,
-V-278932,SV-278932r1268225_rule,WN11-AU-000587,CAT II,Windows 11 must be configured to audit sensitive privilege use successes.,,,,
-V-278933,SV-278933r1268225_rule,WN11-AU-000588,CAT II,Windows 11 must be configured to audit sensitive privilege use failures.,,,,
-V-278930,SV-278930r1268225_rule,WN11-AU-000589,CAT II,Windows 11 must be configured to audit registry failures.,,,,
-V-253350,SV-253350r958478_rule,WN11-CC-000005,CAT II,Camera access from the lock screen must be disabled.,,,,
-V-253351,SV-253351r1106508_rule,WN11-CC-000007,CAT II,Windows 11 must cover or disable the built-in or attached camera when not in use.,,,,
-V-253352,SV-253352r958478_rule,WN11-CC-000010,CAT II,The display of slide shows on the lock screen must be disabled.,,,,
-V-253353,SV-253353r1268251_rule,WN11-CC-000020,CAT II,IPv6 source routing must be configured to highest protection.,,,,
-V-253354,SV-253354r1268251_rule,WN11-CC-000025,CAT II,The system must be configured to prevent IP source routing.,,,,
-V-253355,SV-253355r1268251_rule,WN11-CC-000030,CAT III,The system must be configured to prevent Internet Control Message Protocol (ICMP) redirects from overriding Open Shortest Path First (OSPF) generated routes.,,,,
-V-253356,SV-253356r958902_rule,WN11-CC-000035,CAT III,The system must be configured to ignore NetBIOS name release requests except from WINS servers.,,,,
-V-253357,SV-253357r958518_rule,WN11-CC-000037,CAT II,Local administrator accounts must have their privileged token filtered to prevent elevated privileges from being used over the network on domain systems.,,,,
-V-253358,SV-253358r958478_rule,WN11-CC-000038,CAT II,WDigest Authentication must be disabled.,,,,
-V-253359,SV-253359r958478_rule,WN11-CC-000039,CAT II,Run as different user must be removed from context menus.,,,,
-V-253360,SV-253360r1268251_rule,WN11-CC-000040,CAT II,Insecure logons to an SMB server must be disabled.,,,,
-V-253361,SV-253361r958478_rule,WN11-CC-000044,CAT II,Internet connection sharing must be disabled.,,,,
-V-253362,SV-253362r1268251_rule,WN11-CC-000050,CAT II,Hardened UNC Paths must be defined to require mutual authentication and integrity for at least the \\*\SYSVOL and \\*\NETLOGON shares.,,,,
-V-253363,SV-253363r1268232_rule,WN11-CC-000052,CAT II,Windows 11 must be configured to prioritize ECC Curves with longer key lengths first.,,,,
-V-253364,SV-253364r1268254_rule,WN11-CC-000055,CAT II,Simultaneous connections to the internet or a Windows domain must be limited.,,,,
-V-253365,SV-253365r1268251_rule,WN11-CC-000060,CAT II,Connections to non-domain networks when connected to a domain authenticated network must be blocked.,,,,
-V-268318,SV-268318r1268251_rule,WN11-CC-000063,CAT II,Windows 11 systems must use either Group Policy or an approved Mobile Device Management (MDM) product to enforce STIG compliance.,,,,
-V-253367,SV-253367r958422_rule,WN11-CC-000066,CAT II,Command line data must be included in process creation events.,,,,
-V-253368,SV-253368r1268251_rule,WN11-CC-000068,CAT II,Windows 11 must be configured to enable Remote host allows delegation of non-exportable credentials.,,,,
-V-253369,SV-253369r1268251_rule,WN11-CC-000070,CAT II,Virtualization-Based Security (VBS) must be enabled on Windows 11 with the platform security level configured to Secure Boot or Secure Boot with DMA Protection.,,,,
-V-253370,SV-253370r1268251_rule,WN11-CC-000075,CAT I,Credential Guard must be running on Windows 11 systems.,,,,
-V-253371,SV-253371r1268251_rule,WN11-CC-000080,CAT II,Virtualization-based protection of code integrity must be enabled.,,,,
-V-253372,SV-253372r1268251_rule,WN11-CC-000085,CAT II,"Early Launch Antimalware, Boot-Start Driver Initialization Policy must prevent boot drivers.",,,,
-V-253373,SV-253373r1268251_rule,WN11-CC-000090,CAT II,Group Policy objects must be reprocessed even if they have not changed.,,,,
-V-253374,SV-253374r958478_rule,WN11-CC-000100,CAT II,Downloading print driver packages over HTTP must be prevented.,,,,
-V-253375,SV-253375r958478_rule,WN11-CC-000105,CAT II,Web publishing and online ordering wizards must be prevented from downloading a list of providers.,,,,
-V-253376,SV-253376r958478_rule,WN11-CC-000110,CAT II,Printing over HTTP must be prevented.,,,,
-V-253377,SV-253377r1268251_rule,WN11-CC-000115,CAT II,Systems must at least attempt device authentication using certificates.,,,,
-V-253378,SV-253378r958478_rule,WN11-CC-000120,CAT II,The network selection user interface (UI) must not be displayed on the logon screen.,,,,
-V-253379,SV-253379r958478_rule,WN11-CC-000130,CAT II,Local users on domain-joined computers must not be enumerated.,,,,
-V-253380,SV-253380r1051049_rule,WN11-CC-000145,CAT II,Users must be prompted for a password on resume from sleep (on battery).,,,,
-V-253381,SV-253381r1051050_rule,WN11-CC-000150,CAT II,The user must be prompted for a password on resume from sleep (plugged in).,,,,
-V-253382,SV-253382r1268233_rule,WN11-CC-000155,CAT I,Solicited Remote Assistance must not be allowed.,,,,
-V-253383,SV-253383r971545_rule,WN11-CC-000165,CAT II,Unauthenticated RPC clients must be restricted from connecting to the RPC server.,,,,
-V-253384,SV-253384r1268251_rule,WN11-CC-000170,CAT III,The setting to allow Microsoft accounts to be optional for modern style apps must be enabled.,,,,
-V-253385,SV-253385r958478_rule,WN11-CC-000175,CAT III,The Application Compatibility Program Inventory must be prevented from collecting data and sending the information to Microsoft.,,,,
-V-253386,SV-253386r958804_rule,WN11-CC-000180,CAT I,Autoplay must be turned off for non-volume devices.,,,,
-V-253387,SV-253387r958804_rule,WN11-CC-000185,CAT I,The default autorun behavior must be configured to prevent autorun commands.,,,,
-V-253388,SV-253388r958804_rule,WN11-CC-000190,CAT I,Autoplay must be disabled for all drives.,,,,
-V-253389,SV-253389r1268251_rule,WN11-CC-000195,CAT II,Enhanced anti-spoofing for facial recognition must be enabled on Windows 11.,,,,
-V-253391,SV-253391r958518_rule,WN11-CC-000200,CAT II,Administrator accounts must not be enumerated during elevation.,,,,
-V-253392,SV-253392r1268251_rule,WN11-CC-000204,CAT II,Enhanced diagnostic data must be limited to the minimum required to support Windows Analytics.,,,,
-V-253393,SV-253393r1256676_rule,WN11-CC-000205,CAT II,Windows Telemetry must not be configured to Full.,,,,
-V-253394,SV-253394r1268251_rule,WN11-CC-000206,CAT III,Windows Update must not obtain updates from other PCs on the internet.,,,,
-V-253395,SV-253395r958478_rule,WN11-CC-000210,CAT II,The Microsoft Defender SmartScreen for Explorer must be enabled.,,,,
-V-253396,SV-253396r958928_rule,WN11-CC-000215,CAT II,Explorer Data Execution Prevention must be enabled.,,,,
-V-253397,SV-253397r958902_rule,WN11-CC-000220,CAT III,File Explorer heap termination on corruption must be disabled.,,,,
-V-253398,SV-253398r1268251_rule,WN11-CC-000225,CAT II,File Explorer shell protocol must run in protected mode.,,,,
-V-253399,SV-253399r1259989_rule,WN11-CC-000252,CAT II,Windows 11 must be configured to disable Windows Game Recording and Broadcasting.,,,,
-V-253400,SV-253400r1268251_rule,WN11-CC-000255,CAT II,The use of a hardware security device with Windows Hello for Business must be enabled.,,,,
-V-253401,SV-253401r1268251_rule,WN11-CC-000260,CAT II,Windows 11 must be configured to require a minimum PIN length of six characters or greater.,,,,
-V-253402,SV-253402r1051051_rule,WN11-CC-000270,CAT II,Passwords must not be saved in the Remote Desktop Client.,,,,
-V-253403,SV-253403r1268233_rule,WN11-CC-000275,CAT II,Local drives must be prevented from sharing with Remote Desktop Session Hosts.,,,,
-V-253404,SV-253404r1051052_rule,WN11-CC-000280,CAT II,Remote Desktop Services must always prompt a client for passwords upon connection.,,,,
-V-253405,SV-253405r1268237_rule,WN11-CC-000285,CAT II,The Remote Desktop Session Host must require secure RPC communications.,,,,
-V-253406,SV-253406r1268222_rule,WN11-CC-000290,CAT II,Remote Desktop Services must be configured with the client connection encryption set to the required level.,,,,
-V-253407,SV-253407r1268251_rule,WN11-CC-000295,CAT II,Attachments must be prevented from being downloaded from RSS feeds.,,,,
-V-253408,SV-253408r958478_rule,WN11-CC-000300,CAT II,Basic authentication for RSS feeds over HTTP must not be used.,,,,
-V-253409,SV-253409r1210297_rule,WN11-CC-000305,CAT II,Indexing of encrypted files must be turned off.,,,,
-V-253410,SV-253410r1051053_rule,WN11-CC-000310,CAT II,Users must be prevented from changing installation options.,,,,
-V-253411,SV-253411r1051054_rule,WN11-CC-000315,CAT I,"The Windows Installer feature ""Always install with elevated privileges"" must be disabled.",,,,
-V-253412,SV-253412r1268251_rule,WN11-CC-000320,CAT II,Users must be notified if a web-based program attempts to install software.,,,,
-V-253413,SV-253413r991591_rule,WN11-CC-000325,CAT II,Automatically signing in the last interactive user after a system-initiated restart must be disabled.,,,,
-V-253414,SV-253414r958422_rule,WN11-CC-000326,CAT II,PowerShell script block logging must be enabled on Windows 11.,,,,
-V-253415,SV-253415r1259992_rule,WN11-CC-000327,CAT II,PowerShell Transcription must be enabled on Windows 11.,,,,
-V-253416,SV-253416r958510_rule,WN11-CC-000330,CAT I,The Windows Remote Management (WinRM) client must not use Basic authentication.,,,,
-V-253417,SV-253417r958848_rule,WN11-CC-000335,CAT II,The Windows Remote Management (WinRM) client must not allow unencrypted traffic.,,,,
-V-253418,SV-253418r958510_rule,WN11-CC-000345,CAT I,The Windows Remote Management (WinRM) service must not use Basic authentication.,,,,
-V-253419,SV-253419r958850_rule,WN11-CC-000350,CAT II,The Windows Remote Management (WinRM) service must not allow unencrypted traffic.,,,,
-V-253420,SV-253420r1051055_rule,WN11-CC-000355,CAT II,The Windows Remote Management (WinRM) service must not store RunAs credentials.,,,,
-V-253421,SV-253421r958510_rule,WN11-CC-000360,CAT II,The Windows Remote Management (WinRM) client must not use Digest authentication.,,,,
-V-253422,SV-253422r1270952_rule,WN11-CC-000365,CAT II,Windows 11 must be configured to prevent Windows apps from being activated by voice while the system is locked.,,,,
-V-289260,SV-289260r1270955_rule,WN11-CC-000366,CAT II,Windows 11 must be configured to prevent Windows apps from being activated by voice.,,,,
-V-253423,SV-253423r958478_rule,WN11-CC-000370,CAT II,The convenience PIN for Windows 11 must be disabled.,,,,
-V-253424,SV-253424r1210299_rule,WN11-CC-000385,CAT II,Windows Ink Workspace must be configured to disallow access above the lock.,,,,
-V-253425,SV-253425r1259997_rule,WN11-CC-000390,CAT III,Windows 11 must be configured to prevent users from receiving suggestions for third-party or additional applications.,,,,
-V-256893,SV-256893r958552_rule,WN11-CC-000391,CAT II,Internet Explorer must be disabled for Windows 11.,,,,
-V-253426,SV-253426r991580_rule,WN11-EP-000310,CAT II,Windows 11 Kernel (Direct Memory Access) DMA Protection must be enabled.,,,,
-V-253427,SV-253427r1256656_rule,WN11-PK-000005,CAT II,The DoW Root CA certificates must be installed in the Trusted Root Store.,,,,
-V-253428,SV-253428r1256659_rule,WN11-PK-000010,CAT II,The External Root CA certificates must be installed in the Trusted Root Store on unclassified systems.,,,,
-V-253429,SV-253429r1256662_rule,WN11-PK-000015,CAT II,The DoW Interoperability Root CA cross-certificates must be installed in the Untrusted Certificates Store on unclassified systems.,,,,
-V-253430,SV-253430r1268247_rule,WN11-PK-000020,CAT II,The US DoW CCEB Interoperability Root CA cross-certificates must be installed in the Untrusted Certificates Store on unclassified systems.,,,,
-V-253431,SV-253431r958726_rule,WN11-RG-000005,CAT II,Default permissions for the HKEY_LOCAL_MACHINE registry hive must be maintained.,,,,
-V-253433,SV-253433r958504_rule,WN11-SO-000010,CAT II,The built-in guest account must be disabled.,,,,
-V-253434,SV-253434r1268251_rule,WN11-SO-000015,CAT II,Local accounts with blank passwords must be restricted to prevent access from the network.,,,,
-V-253435,SV-253435r1268251_rule,WN11-SO-000020,CAT II,The built-in administrator account must be renamed.,,,,
-V-253436,SV-253436r1268251_rule,WN11-SO-000025,CAT II,The built-in guest account must be renamed.,,,,
-V-253437,SV-253437r1268225_rule,WN11-SO-000030,CAT II,Audit policy using subcategories must be enabled.,,,,
-V-253438,SV-253438r958908_rule,WN11-SO-000035,CAT II,Outgoing secure channel traffic must be encrypted or signed.,,,,
-V-253439,SV-253439r958908_rule,WN11-SO-000040,CAT II,Outgoing secure channel traffic must be encrypted.,,,,
-V-253440,SV-253440r958908_rule,WN11-SO-000045,CAT II,Outgoing secure channel traffic must be signed.,,,,
-V-253441,SV-253441r1268251_rule,WN11-SO-000050,CAT III,The computer account password must not be prevented from being reset.,,,,
-V-253442,SV-253442r1268251_rule,WN11-SO-000055,CAT III,The maximum age for machine account passwords must be configured to 30 days or less.,,,,
-V-253443,SV-253443r958908_rule,WN11-SO-000060,CAT II,The system must be configured to require a strong session key.,,,,
-V-253444,SV-253444r958636_rule,WN11-SO-000070,CAT II,"The machine inactivity limit must be set to 15 minutes, locking the system with the screensaver.",,,,
-V-253445,SV-253445r1268218_rule,WN11-SO-000075,CAT II,The required legal notice must be configured to display before console logon.,,,,
-V-253447,SV-253447r1268251_rule,WN11-SO-000085,CAT III,Caching of logon credentials must be limited.,,,,
-V-253448,SV-253448r1268251_rule,WN11-SO-000095,CAT II,The Smart Card removal option must be configured to Force Logoff or Lock Workstation.,,,,
-V-253449,SV-253449r958908_rule,WN11-SO-000100,CAT II,The Windows SMB client must be configured to always perform SMB packet signing.,,,,
-V-253450,SV-253450r987796_rule,WN11-SO-000110,CAT II,Unencrypted passwords must not be sent to third-party SMB Servers.,,,,
-V-253451,SV-253451r958908_rule,WN11-SO-000120,CAT II,The Windows SMB server must be configured to always perform SMB packet signing.,,,,
-V-253452,SV-253452r1268251_rule,WN11-SO-000140,CAT I,Anonymous SID/Name translation must not be allowed.,,,,
-V-253453,SV-253453r1268251_rule,WN11-SO-000145,CAT I,Anonymous enumeration of SAM accounts must not be allowed.,,,,
-V-253454,SV-253454r1268233_rule,WN11-SO-000150,CAT I,Anonymous enumeration of shares must be restricted.,,,,
-V-253455,SV-253455r1268251_rule,WN11-SO-000160,CAT II,The system must be configured to prevent anonymous users from having the same rights as the Everyone group.,,,,
-V-253456,SV-253456r1268233_rule,WN11-SO-000165,CAT I,Anonymous access to Named Pipes and Shares must be restricted.,,,,
-V-253457,SV-253457r1081060_rule,WN11-SO-000167,CAT II,Remote calls to the Security Account Manager (SAM) must be restricted to Administrators.,,,,
-V-253458,SV-253458r1268251_rule,WN11-SO-000180,CAT II,NTLM must be prevented from falling back to a Null session.,,,,
-V-253459,SV-253459r1268251_rule,WN11-SO-000185,CAT II,PKU2U authentication using online identities must be prevented.,,,,
-V-253460,SV-253460r1268232_rule,WN11-SO-000190,CAT II,Kerberos encryption types must be configured to prevent the use of DES and RC4 encryption suites.,,,,
-V-253461,SV-253461r1051056_rule,WN11-SO-000195,CAT I,The system must be configured to prevent the storage of the LAN Manager hash of passwords.,,,,
-V-253462,SV-253462r1268251_rule,WN11-SO-000205,CAT I,"The LanMan authentication level must be set to send NTLMv2 response only, and to refuse LM and NTLM.",,,,
-V-253463,SV-253463r1268251_rule,WN11-SO-000210,CAT II,The system must be configured to the required LDAP client signing level.,,,,
-V-253464,SV-253464r1268251_rule,WN11-SO-000215,CAT II,The system must be configured to meet the minimum session security requirement for NTLM SSP based clients.,,,,
-V-253465,SV-253465r1268251_rule,WN11-SO-000220,CAT II,The system must be configured to meet the minimum session security requirement for NTLM SSP based servers.,,,,
-V-253466,SV-253466r1210303_rule,WN11-SO-000230,CAT II,"The system must be configured to use FIPS-compliant algorithms for encryption, hashing, and signing.",,,,
-V-253467,SV-253467r1268251_rule,WN11-SO-000240,CAT III,The default permissions of global system objects must be increased.,,,,
-V-253468,SV-253468r1051057_rule,WN11-SO-000245,CAT II,User Account Control approval mode for the built-in Administrator must be enabled.,,,,
-V-253469,SV-253469r958518_rule,WN11-SO-000250,CAT II,User Account Control must prompt administrators for consent on the secure desktop.,,,,
-V-253470,SV-253470r1268228_rule,WN11-SO-000251,CAT II,Windows 11 must use multifactor authentication for local and network access to privileged and nonprivileged accounts.,,,,
-V-253471,SV-253471r1051058_rule,WN11-SO-000255,CAT II,User Account Control must automatically deny elevation requests for standard users.,,,,
-V-253472,SV-253472r958518_rule,WN11-SO-000260,CAT II,User Account Control must be configured to detect application installations and prompt for elevation.,,,,
-V-253473,SV-253473r958518_rule,WN11-SO-000265,CAT II,User Account Control must only elevate UIAccess applications that are installed in secure locations.,,,,
-V-253474,SV-253474r1051059_rule,WN11-SO-000270,CAT II,"User Account Control must run all administrators in Admin Approval Mode, enabling UAC.",,,,
-V-253475,SV-253475r958518_rule,WN11-SO-000275,CAT II,User Account Control must virtualize file and registry write failures to per-user locations.,,,,
-V-253476,SV-253476r1268211_rule,WN11-SO-000280,CAT II,Passwords for enabled local Administrator accounts must be changed at least every 180 days.,,,,
-V-253477,SV-253477r1260004_rule,WN11-UC-000015,CAT III,Toast notifications to the lock screen must be turned off.,,,,
-V-253478,SV-253478r1268251_rule,WN11-UC-000020,CAT II,Zone information must be preserved when saving attachments.,,,,
-V-253479,SV-253479r958726_rule,WN11-UR-000005,CAT II,"The ""Access Credential Manager as a trusted caller"" user right must not be assigned to any groups or accounts.",,,,
-V-253480,SV-253480r1268226_rule,WN11-UR-000010,CAT II,"The ""Access this computer from the network"" user right must only be assigned to the Administrators and Remote Desktop Users groups.",,,,
-V-253481,SV-253481r958726_rule,WN11-UR-000015,CAT I,"The ""Act as part of the operating system"" user right must not be assigned to any groups or accounts.",,,,
-V-253482,SV-253482r1268226_rule,WN11-UR-000025,CAT II,"The ""Allow log on locally"" user right must only be assigned to the Administrators and Users groups.",,,,
-V-253483,SV-253483r958726_rule,WN11-UR-000030,CAT II,"The ""Back up files and directories"" user right must only be assigned to the Administrators group.",,,,
-V-253484,SV-253484r958726_rule,WN11-UR-000035,CAT II,"The ""Change the system time"" user right must only be assigned to Administrators and Local Service.",,,,
-V-253485,SV-253485r958726_rule,WN11-UR-000040,CAT II,"The ""Create a pagefile"" user right must only be assigned to the Administrators group.",,,,
-V-253486,SV-253486r958726_rule,WN11-UR-000045,CAT I,"The ""Create a token object"" user right must not be assigned to any groups or accounts.",,,,
-V-253487,SV-253487r958726_rule,WN11-UR-000050,CAT II,"The ""Create global objects"" user right must only be assigned to Administrators, Service, Local Service, and Network Service.",,,,
-V-253488,SV-253488r958726_rule,WN11-UR-000055,CAT II,"The ""Create permanent shared objects"" user right must not be assigned to any groups or accounts.",,,,
-V-253489,SV-253489r958726_rule,WN11-UR-000060,CAT II,"The ""Create symbolic links"" user right must only be assigned to the Administrators group.",,,,
-V-253490,SV-253490r958726_rule,WN11-UR-000065,CAT I,"The ""Debug programs"" user right must only be assigned to the Administrators group.",,,,
-V-253491,SV-253491r1268226_rule,WN11-UR-000070,CAT II,"The ""Deny access to this computer from the network"" user right on workstations must be configured to prevent access from highly privileged domain accounts and local accounts on domain systems and unauthenticated access on all systems.",,,,
-V-253492,SV-253492r1268226_rule,WN11-UR-000075,CAT II,"The ""Deny log on as a batch job"" user right on domain-joined workstations must be configured to prevent access from highly privileged domain accounts.",,,,
-V-253493,SV-253493r1268226_rule,WN11-UR-000080,CAT II,"The ""Deny log on as a service"" user right on Windows 11 domain-joined workstations must be configured to prevent access from highly privileged domain accounts.",,,,
-V-253494,SV-253494r1268226_rule,WN11-UR-000085,CAT II,"The ""Deny log on locally"" user right on workstations must be configured to prevent access from highly privileged domain accounts on domain systems and unauthenticated access on all systems.",,,,
-V-253495,SV-253495r1268226_rule,WN11-UR-000090,CAT II,"The ""Deny log on through Remote Desktop Services"" user right on Windows 11 workstations must be configured to prevent access from highly privileged domain accounts and local accounts on domain systems and unauthenticated access on all systems.",,,,
-V-253496,SV-253496r958726_rule,WN11-UR-000095,CAT II,"The ""Enable computer and user accounts to be trusted for delegation"" user right must not be assigned to any groups or accounts.",,,,
-V-253497,SV-253497r958726_rule,WN11-UR-000100,CAT II,"The ""Force shutdown from a remote system"" user right must only be assigned to the Administrators group.",,,,
-V-253498,SV-253498r1138526_rule,WN11-UR-000110,CAT II,"The ""Impersonate a client after authentication"" user right must only be assigned to Administrators, Service, Local Service, and Network Service.",,,,
-V-253499,SV-253499r958726_rule,WN11-UR-000120,CAT II,"The ""Load and unload device drivers"" user right must only be assigned to the Administrators group.",,,,
-V-253500,SV-253500r958726_rule,WN11-UR-000125,CAT II,"The ""Lock pages in memory"" user right must not be assigned to any groups or accounts.",,,,
-V-253501,SV-253501r958434_rule,WN11-UR-000130,CAT II,"The ""Manage auditing and security log"" user right must only be assigned to the Administrators group.",,,,
-V-253502,SV-253502r958726_rule,WN11-UR-000140,CAT II,"The ""Modify firmware environment values"" user right must only be assigned to the Administrators group.",,,,
-V-253503,SV-253503r958726_rule,WN11-UR-000145,CAT II,"The ""Perform volume maintenance tasks"" user right must only be assigned to the Administrators group.",,,,
-V-253504,SV-253504r958726_rule,WN11-UR-000150,CAT II,"The ""Profile single process"" user right must only be assigned to the Administrators group.",,,,
-V-253505,SV-253505r958726_rule,WN11-UR-000160,CAT II,"The ""Restore files and directories"" user right must only be assigned to the Administrators group.",,,,
-V-253506,SV-253506r958726_rule,WN11-UR-000165,CAT II,"The ""Take ownership of files or other objects"" user right must only be assigned to the Administrators group.",,,,
+V-253254,SV-253254r1268251_rule,WN11-00-000005,CAT II,Domain-joined systems must use Windows 11 Enterprise Edition 64-bit version.,SkipDoD,,,Domain-only: edition for domain-joined systems; fixed by the image.
+V-253255,SV-253255r1210279_rule,WN11-00-000010,CAT II,Windows 11 systems must have a Trusted Platform Module (TPM) enabled.,Manual,,,Manual: TPM is a firmware or hypervisor setting.
+V-253256,SV-253256r1210280_rule,WN11-00-000015,CAT II,"Windows 11 systems must have Unified Extensible Firmware Interface (UEFI) firmware and be configured to run in UEFI mode, not Legacy BIOS.",Manual,,,Manual: UEFI is a firmware or hypervisor setting.
+V-253257,SV-253257r1210281_rule,WN11-00-000020,CAT II,Secure Boot must be enabled on Windows 11 systems.,Manual,,,Manual: Secure Boot is a firmware or hypervisor setting.
+V-253259,SV-253259r1210282_rule,WN11-00-000030,CAT I,Windows 11 information systems must use BitLocker to encrypt all disks to protect the confidentiality and integrity of all information at rest.,SkipRisky,,,Risky: BitLocker needs TPM and recovery-key handling and can leave the VM unbootable; BitLocker is SkipRisky in .claude/assembly-line.md.
+V-253260,SV-253260r1210283_rule,WN11-00-000031,CAT I,Windows 11 systems must use a BitLocker PIN for pre-boot authentication.,SkipRisky,,,Risky: a BitLocker pre-boot PIN stops the image booting unattended; BitLocker is SkipRisky in .claude/assembly-line.md.
+V-253261,SV-253261r1210284_rule,WN11-00-000032,CAT II,Windows 11 systems must use a BitLocker PIN with a minimum length of six digits for pre-boot authentication.,SkipRisky,,,Risky: BitLocker PIN length; BitLocker is SkipRisky in .claude/assembly-line.md.
+V-253262,SV-253262r958808_rule,WN11-00-000035,CAT II,"The operating system must employ a deny-all, permit-by-exception policy to allow the execution of authorized software programs.",SkipRisky,,,Risky: a deny-all AppLocker/WDAC policy can block the CCS Client and README programs.
+V-253263,SV-253263r1268251_rule,WN11-00-000040,CAT I,Windows 11 systems must be maintained at a supported servicing level.,Manual,,,Manual: the fix is a Windows feature update (hours and a reboot). The tool keeps Windows Update on (REGISTRY_SETTINGS[AUOptions]) but cannot change the servicing level. Compare winver with Microsoft's release-health table.
+V-253264,SV-253264r1268251_rule,WN11-00-000045,CAT I,The Windows 11 system must use an antivirus program.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[DisableAntiSpyware]; pinnacle_windows::knowledge::REGISTRY_SETTINGS[DisableRealtimeMonitoring]; pinnacle_windows::tasks::security_hardening::SecurityHardeningTask::configure_system_settings,,Defender is the AV; WinDefend is in CRITICAL_SERVICES so it is never disabled.
+V-253265,SV-253265r1268226_rule,WN11-00-000050,CAT I,Local volumes must be formatted using NTFS.,Manual,,,"Manual: converting a volume to NTFS is a one-way, image-level change; every CyberPatriot image seen so far is NTFS."
+V-253266,SV-253266r1268251_rule,WN11-00-000055,CAT II,Alternate operating systems must not be permitted on the same system.,Manual,,,Manual: removing another OS is a disk-level decision.
+V-253267,SV-253267r1268233_rule,WN11-00-000060,CAT II,Non-system-created file shares on a system must limit access to groups that require it.,ReadmeGated,pinnacle_windows::tasks::shared_folders_audit::remove_share,,"Gate: readme_services::is_critical(readme, ""LanmanServer""). Implemented but ungated: the task removes every share beyond ADMIN$, C$ and IPC$ whatever the README says. WG16."
+V-288812,SV-288812r1260011_rule,WN11-00-000065,CAT III,Unused accounts must be disabled or removed from the system after 35 days of inactivity.,SkipRisky,,,"Risky: README-authorised users on a fresh image often have no recent logon, so disabling them loses points; account_permissions.rs:279 only reports."
+V-253269,SV-253269r958702_rule,WN11-00-000070,CAT I,Only accounts responsible for the administration of a system must have Administrator rights on the system.,Covered,pinnacle_windows::tasks::user_management::UserManagementTask::fix_user_permissions,,"Removes Administrators membership from enabled accounts the README does not list as administrators. Caution: unlike deletion (user_management.rs:140), fix_user_permissions has no empty-set guard, so an empty parsed administrator list demotes every enabled admin. Built-in Administrator is exempt (see SO-000020)."
+V-253270,SV-253270r1268251_rule,WN11-00-000075,CAT II,Only accounts responsible for the backup operations must be members of the Backup Operators group.,Gap,,#12,WG08. Follow user_management.rs:140's empty-set guard; never act when the authorised set is empty.
+V-253271,SV-253271r958702_rule,WN11-00-000080,CAT II,Only authorized user accounts must be allowed to create or run virtual machines on Windows 11 systems.,Gap,,#12,WG08. Follow user_management.rs:140's empty-set guard; never act when the authorised set is empty.
+V-253272,SV-253272r1268251_rule,WN11-00-000085,CAT III,Standard local user accounts must not exist on a system in a domain.,SkipRisky,,,Risky: on a domain image it would delete README-authorised local users; NA standalone.
+V-253273,SV-253273r1268211_rule,WN11-00-000090,CAT II,Accounts must be configured to require password expiration.,Covered,pinnacle_windows::tasks::account_permissions::AccountPermissionsTask::check_password_expiration; pinnacle_windows::tasks::user_management::UserManagementTask::update_insecure_passwords,,"Both skip the built-in Administrator (account_permissions.rs:185, user_management.rs:333); the STIG makes no exception for an active account, so Covered holds only while Administrator stays disabled (the Windows 11 default)."
+V-253274,SV-253274r1016661_rule,WN11-00-000095,CAT II,Permissions for system files and directories must conform to minimum requirements.,Manual,,,"Manual: reviewing ACLs on C:\, Program Files and Windows needs a human, and resetting them can break the image; the check passes on default ACLs with SO-000160 Covered."
+V-253275,SV-253275r958478_rule,WN11-00-000100,CAT I,Internet Information System (IIS) or its subcomponents must not be installed on a workstation.,ReadmeGated,,,"Gate: readme_services::is_critical(readme, ""W3SVC""). Partial: W3SVC, IISADMIN and WAS are disabled through SERVICES_TO_DISABLE unless the README marks them critical, but the IIS features (IIS-WebServerRole, IIS-HostableWebCore) stay installed; SERVICE_NAME_MAP has no IIS/web spelling yet. WG05."
+V-253276,SV-253276r958480_rule,WN11-00-000105,CAT II,Simple Network Management Protocol (SNMP) must not be installed on the system.,Gap,,#12,"WG05. Partial: SNMP and SNMPTRAP services are disabled through SERVICES_TO_DISABLE, but the SNMP capability stays installed."
+V-253277,SV-253277r958478_rule,WN11-00-000110,CAT II,Simple TCP/IP Services must not be installed on the system.,Gap,,#12,"WG05. Partial: simptcp is disabled through SERVICES_TO_DISABLE, but the SimpleTCP feature stays installed."
+V-253278,SV-253278r958480_rule,WN11-00-000115,CAT II,The Telnet Client must not be installed on the system.,Covered,pinnacle_windows::knowledge::FEATURES_TO_DISABLE[TelnetClient],,
+V-253279,SV-253279r958480_rule,WN11-00-000120,CAT II,The TFTP Client must not be installed on the system.,Covered,pinnacle_windows::knowledge::FEATURES_TO_DISABLE[TFTP],,
+V-268317,SV-268317r1260009_rule,WN11-00-000125,CAT II,Copilot must be disabled for Windows 11.,Gap,,#12,WG05.
+V-279688,SV-279688r1256671_rule,WN11-00-000126,CAT II,Windows 11 systems must block consumer account user authentication.,Gap,,#12,WG14. Blocks Microsoft-account sign-in; check the README does not authorise a Microsoft-account user first.
+V-253280,SV-253280r1268251_rule,WN11-00-000130,CAT II,Software certificate installation files must be removed from Windows 11.,Gap,,#12,WG15. prohibited_media.rs:12 MEDIA_EXTENSIONS has no .p12/.pfx.
+V-253281,SV-253281r1268251_rule,WN11-00-000135,CAT II,A host-based firewall must be installed and enabled on the system.,Covered,pinnacle_windows::tasks::firewall::FirewallConfigurationTask::enable_firewall_profiles,,
+V-253282,SV-253282r991593_rule,WN11-00-000140,CAT II,Inbound exceptions to the firewall on Windows 11 domain workstations must only allow authorized remote management hosts.,SkipDoD,,,Domain-only: inbound scopes to the domain's authorised management hosts.
+V-253284,SV-253284r958928_rule,WN11-00-000150,CAT I,Structured Exception Handling Overwrite Protection (SEHOP) must be enabled.,Gap,,#12,WG02. No row for HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel\DisableExceptionChainValidation = 0.
+V-253285,SV-253285r1153425_rule,WN11-00-000155,CAT II,The Windows PowerShell 2.0 feature must be disabled on the system.,Covered,pinnacle_windows::knowledge::FEATURES_TO_DISABLE[MicrosoftWindowsPowerShellV2]; pinnacle_windows::knowledge::FEATURES_TO_DISABLE[MicrosoftWindowsPowerShellV2Root],,NA on 24H2+ per the check.
+V-253286,SV-253286r958478_rule,WN11-00-000160,CAT II,The Server Message Block (SMB) v1 protocol must be disabled on the system.,Covered,pinnacle_windows::knowledge::FEATURES_TO_DISABLE[SMB1Protocol],,
+V-253287,SV-253287r958478_rule,WN11-00-000165,CAT II,The Server Message Block (SMB) v1 protocol must be disabled on the SMB server.,Covered,pinnacle_windows::knowledge::FEATURES_TO_DISABLE[SMB1Protocol-Server]; pinnacle_windows::tasks::security_hardening::SecurityHardeningTask::disable_insecure_features,,NA per the check when WN11-00-000160 is configured.
+V-253288,SV-253288r958478_rule,WN11-00-000170,CAT II,The Server Message Block (SMB) v1 protocol must be disabled on the SMB client.,Covered,pinnacle_windows::knowledge::FEATURES_TO_DISABLE[SMB1Protocol-Client],,NA per the check when WN11-00-000160 is configured.
+V-253289,SV-253289r958478_rule,WN11-00-000175,CAT II,The Secondary Logon service must be disabled on Windows 11.,Covered,pinnacle_windows::tasks::service_management::SERVICES_TO_DISABLE[seclogon],,
+V-253290,SV-253290r1268251_rule,WN11-00-000190,CAT II,Orphaned security identifiers (SIDs) must be removed from user rights on Windows 11.,Gap,,#12,WG06.
+V-253291,SV-253291r1259983_rule,WN11-00-000210,CAT II,Bluetooth must be turned off unless approved by the organization.,SkipRisky,,,Risky: disabling wireless radios (Bluetooth) can cut off a README-required device or the VM's network.
+V-253293,SV-253293r1268251_rule,WN11-00-000230,CAT II,The system must notify the user when a Bluetooth device attempts to connect.,Manual,,,Manual: per-user Bluetooth UI checkbox; NA without Bluetooth.
+V-253294,SV-253294r1268251_rule,WN11-00-000240,CAT I,"Administrative accounts must not be used with applications that access the internet, such as web browsers, or with potential internet sources, such as email.",Manual,,,Manual: a usage policy (administrators must not browse or read mail); nothing on the machine enforces it.
+V-253296,SV-253296r1256651_rule,WN11-00-000260,CAT III,The Windows 11 time service must synchronize with an appropriate DoW time source.,SkipDoD,,,DoD-only: DoW time source.
+V-257592,SV-257592r1268251_rule,WN11-00-000395,CAT II,Windows 11 must not have portproxy enabled or in use.,Gap,,#12,WG05.
+V-288475,SV-288475r1256669_rule,WN11-00-000400,CAT II,All Wi-Fi Direct adapters must be disabled on the system.,SkipRisky,,,Risky: disabling Wi-Fi Direct adapters can cut off the VM's network.
+V-253297,SV-253297r958736_rule,WN11-AC-000005,CAT II,Windows 11 account lockout duration must be configured to 15 minutes or greater.,Covered,pinnacle_windows::tasks::password_policy::PasswordPolicyTask::apply_lockout_policy,,Sets 30; STIG needs >=15.
+V-253298,SV-253298r958388_rule,WN11-AC-000010,CAT II,The number of allowed bad logon attempts must be configured to three or less.,SkipRisky,,,"Risky: STIG wants <=3, but CyberPatriot penalises a lockout threshold below 5; the tool sets 5 on purpose (answer_key_windows11_training2.rs and answer_key_server2019_training2.rs penalty_01_a_lockout_threshold_below_five_is_not_left_in_place; password_policy.rs:11-20)."
+V-253299,SV-253299r958388_rule,WN11-AC-000015,CAT II,The period of time before the bad logon counter is reset must be configured to 15 minutes.,Covered,pinnacle_windows::tasks::password_policy::PasswordPolicyTask::apply_lockout_policy,,Sets 30; STIG needs >=15.
+V-253300,SV-253300r1256653_rule,WN11-AC-000020,CAT II,The password history must be configured to 24 passwords remembered.,Covered,pinnacle_windows::tasks::password_policy::PasswordPolicyTask::apply_password_policy,,Sets history 24.
+V-253301,SV-253301r1268211_rule,WN11-AC-000025,CAT II,The maximum password age must be configured to 180 days or less.,Covered,pinnacle_windows::tasks::password_policy::PasswordPolicyTask::apply_password_policy,,Sets max age 60; STIG needs <=180.
+V-253302,SV-253302r1051043_rule,WN11-AC-000030,CAT II,The minimum password age must be configured to at least 1 day.,Covered,pinnacle_windows::tasks::password_policy::PasswordPolicyTask::apply_password_policy,,Sets min age 1.
+V-253303,SV-253303r1051044_rule,WN11-AC-000035,CAT II,"Passwords must, at a minimum, be 14 characters.",Covered,pinnacle_windows::tasks::password_policy::PasswordPolicyTask::apply_password_policy,,Sets min length 14.
+V-253304,SV-253304r1051045_rule,WN11-AC-000040,CAT II,The built-in Microsoft password complexity filter must be enabled.,Covered,pinnacle_windows::tasks::password_policy::enable_password_complexity,,
+V-253305,SV-253305r1051046_rule,WN11-AC-000045,CAT I,Reversible password encryption must be disabled.,Gap,,#12,"WG03. Partial: password_policy.rs:408 clears ClearTextPassword only inside enable_password_complexity, which runs only when complexity is off (password_policy.rs:264), so an image with complexity on and reversible encryption on stays non-compliant. Both answer keys score it (windows11 item_11, server2019 item_08), and those tests only assert a constant."
+V-253306,SV-253306r991570_rule,WN11-AU-000005,CAT II,The system must be configured to audit Account Logon - Credential Validation failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Credential Validation],,
+V-253307,SV-253307r991570_rule,WN11-AU-000010,CAT II,The system must be configured to audit Account Logon - Credential Validation successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Credential Validation],,
+V-253308,SV-253308r971541_rule,WN11-AU-000030,CAT II,The system must be configured to audit Account Management - Security Group Management successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Security Group Management],,
+V-253309,SV-253309r958566_rule,WN11-AU-000035,CAT II,The system must be configured to audit Account Management - User Account Management failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[User Account Management],,
+V-253310,SV-253310r991551_rule,WN11-AU-000040,CAT II,The system must be configured to audit Account Management - User Account Management successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[User Account Management],,
+V-253311,SV-253311r1051047_rule,WN11-AU-000045,CAT II,The system must be configured to audit Detailed Tracking - PNP Activity successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[PNP Activity],,
+V-253312,SV-253312r1051048_rule,WN11-AU-000050,CAT II,The system must be configured to audit Detailed Tracking - Process Creation successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Process Creation],,
+V-253313,SV-253313r991578_rule,WN11-AU-000054,CAT II,The system must be configured to audit Logon/Logoff - Account Lockout failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Account Lockout],,
+V-253314,SV-253314r991570_rule,WN11-AU-000060,CAT II,The system must be configured to audit Logon/Logoff - Group Membership successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Group Membership],,
+V-253315,SV-253315r1268219_rule,WN11-AU-000065,CAT II,The system must be configured to audit Logon/Logoff - Logoff successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Logoff],,
+V-253316,SV-253316r991581_rule,WN11-AU-000070,CAT II,The system must be configured to audit Logon/Logoff - Logon failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Logon],,
+V-253317,SV-253317r991581_rule,WN11-AU-000075,CAT II,The system must be configured to audit Logon/Logoff - Logon successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Logon],,
+V-253318,SV-253318r991578_rule,WN11-AU-000080,CAT II,The system must be configured to audit Logon/Logoff - Special Logon successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Special Logon],,
+V-253319,SV-253319r991572_rule,WN11-AU-000081,CAT II,Windows 11 must be configured to audit Object Access - File Share failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[File Share],,
+V-253320,SV-253320r991572_rule,WN11-AU-000082,CAT II,Windows 11 must be configured to audit Object Access - File Share successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[File Share],,
+V-253321,SV-253321r991572_rule,WN11-AU-000083,CAT II,Windows 11 must be configured to audit Object Access - Other Object Access Events successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Other Object Access Events],,
+V-253322,SV-253322r991572_rule,WN11-AU-000084,CAT II,Windows 11 must be configured to audit Object Access - Other Object Access Events failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Other Object Access Events],,
+V-253323,SV-253323r991583_rule,WN11-AU-000085,CAT II,The system must be configured to audit Object Access - Removable Storage failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Removable Storage],,
+V-253324,SV-253324r991583_rule,WN11-AU-000090,CAT II,The system must be configured to audit Object Access - Removable Storage successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Removable Storage],,
+V-253325,SV-253325r991572_rule,WN11-AU-000100,CAT II,The system must be configured to audit Policy Change - Audit Policy Change successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Audit Policy Change],,
+V-253326,SV-253326r991572_rule,WN11-AU-000105,CAT II,The system must be configured to audit Policy Change - Authentication Policy Change successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Authentication Policy Change],,
+V-253327,SV-253327r991572_rule,WN11-AU-000107,CAT II,The system must be configured to audit Policy Change - Authorization Policy Change successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Authorization Policy Change],,
+V-253328,SV-253328r958732_rule,WN11-AU-000110,CAT II,The system must be configured to audit Privilege Use - Sensitive Privilege Use failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Sensitive Privilege Use],,
+V-253329,SV-253329r991575_rule,WN11-AU-000115,CAT II,The system must be configured to audit Privilege Use - Sensitive Privilege Use successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Sensitive Privilege Use],,
+V-253330,SV-253330r991586_rule,WN11-AU-000120,CAT II,The system must be configured to audit System - IPsec Driver failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[IPsec Driver],,
+V-253331,SV-253331r991579_rule,WN11-AU-000130,CAT II,The system must be configured to audit System - Other System Events successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Other System Events],,
+V-253332,SV-253332r991579_rule,WN11-AU-000135,CAT II,The system must be configured to audit System - Other System Events failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Other System Events],,
+V-253333,SV-253333r991575_rule,WN11-AU-000140,CAT II,The system must be configured to audit System - Security State Change successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Security State Change],,
+V-253334,SV-253334r991575_rule,WN11-AU-000150,CAT II,The system must be configured to audit System - Security System Extension successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Security System Extension],,
+V-253335,SV-253335r991573_rule,WN11-AU-000155,CAT II,The system must be configured to audit System - System Integrity failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[System Integrity],,
+V-253336,SV-253336r991573_rule,WN11-AU-000160,CAT II,The system must be configured to audit System - System Integrity successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[System Integrity],,
+V-253337,SV-253337r958752_rule,WN11-AU-000500,CAT II,The Application event log size must be configured to 32768 KB or greater.,Gap,,#12,WG07. Partial: Limit-EventLog sets 32768 KB on the service key (audit_policy.rs:513-520); the STIG reads HKLM\SOFTWARE\Policies\Microsoft\Windows\EventLog\Application\MaxSize.
+V-253338,SV-253338r1186375_rule,WN11-AU-000505,CAT II,The security event log size must be configured to a value that holds at least one week's worth of audit records.,Gap,,#12,"WG07. Partial: Limit-EventLog sets 196608 KB on the service key (audit_policy.rs:513-520); the STIG reads HKLM\SOFTWARE\Policies\Microsoft\Windows\EventLog\Security\MaxSize (its example is 5120000 KB, one week)."
+V-253339,SV-253339r958752_rule,WN11-AU-000510,CAT II,The System event log size must be configured to 32768 KB or greater.,Gap,,#12,WG07. Partial: Limit-EventLog sets 32768 KB on the service key (audit_policy.rs:513-520); the STIG reads HKLM\SOFTWARE\Policies\Microsoft\Windows\EventLog\System\MaxSize.
+V-253340,SV-253340r958434_rule,WN11-AU-000515,CAT II,Windows 11 permissions for the Application event log must prevent access by non-privileged accounts.,Gap,,#12,WG07.
+V-253341,SV-253341r958434_rule,WN11-AU-000520,CAT II,Windows 11 permissions for the Security event log must prevent access by non-privileged accounts.,Gap,,#12,WG07.
+V-253342,SV-253342r958434_rule,WN11-AU-000525,CAT II,Windows 11 permissions for the System event log must prevent access by non-privileged accounts.,Gap,,#12,WG07.
+V-253344,SV-253344r958412_rule,WN11-AU-000555,CAT II,Windows 11 must be configured to audit Other Policy Change Events Failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Other Policy Change Events],,
+V-253345,SV-253345r958412_rule,WN11-AU-000560,CAT II,Windows 11 must be configured to audit other Logon/Logoff Events Successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Other Logon/Logoff Events],,
+V-253346,SV-253346r958412_rule,WN11-AU-000565,CAT II,Windows 11 must be configured to audit other Logon/Logoff Events Failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Other Logon/Logoff Events],,
+V-253347,SV-253347r958412_rule,WN11-AU-000570,CAT II,Windows 11 must be configured to audit Detailed File Share Failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Detailed File Share],,
+V-253348,SV-253348r958412_rule,WN11-AU-000575,CAT II,Windows 11 must be configured to audit MPSSVC Rule-Level Policy Change Successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[MPSSVC Rule-Level Policy Change],,
+V-253349,SV-253349r958412_rule,WN11-AU-000580,CAT II,Windows 11 must be configured to audit MPSSVC Rule-Level Policy Change Failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[MPSSVC Rule-Level Policy Change],,
+V-278928,SV-278928r1268225_rule,WN11-AU-000583,CAT II,Windows 11 must be configured to audit handle manipulation failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Handle Manipulation],,
+V-257770,SV-257770r958412_rule,WN11-AU-000585,CAT II,Windows 11 must have command line process auditing events enabled for failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Process Creation],,
+V-278931,SV-278931r1268225_rule,WN11-AU-000586,CAT II,Windows 11 must be configured to audit registry successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Registry],,
+V-278932,SV-278932r1268225_rule,WN11-AU-000587,CAT II,Windows 11 must be configured to audit sensitive privilege use successes.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Sensitive Privilege Use],,
+V-278933,SV-278933r1268225_rule,WN11-AU-000588,CAT II,Windows 11 must be configured to audit sensitive privilege use failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Sensitive Privilege Use],,
+V-278930,SV-278930r1268225_rule,WN11-AU-000589,CAT II,Windows 11 must be configured to audit registry failures.,Covered,pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES[Registry],,
+V-253350,SV-253350r958478_rule,WN11-CC-000005,CAT II,Camera access from the lock screen must be disabled.,Gap,,#12,WG12.
+V-253351,SV-253351r1106508_rule,WN11-CC-000007,CAT II,Windows 11 must cover or disable the built-in or attached camera when not in use.,Gap,,#12,WG12. Needs REG_SZ support.
+V-253352,SV-253352r958478_rule,WN11-CC-000010,CAT II,The display of slide shows on the lock screen must be disabled.,Gap,,#12,WG12.
+V-253353,SV-253353r1268251_rule,WN11-CC-000020,CAT II,IPv6 source routing must be configured to highest protection.,Gap,,#12,WG10.
+V-253354,SV-253354r1268251_rule,WN11-CC-000025,CAT II,The system must be configured to prevent IP source routing.,Gap,,#12,WG10.
+V-253355,SV-253355r1268251_rule,WN11-CC-000030,CAT III,The system must be configured to prevent Internet Control Message Protocol (ICMP) redirects from overriding Open Shortest Path First (OSPF) generated routes.,Gap,,#12,WG10.
+V-253356,SV-253356r958902_rule,WN11-CC-000035,CAT III,The system must be configured to ignore NetBIOS name release requests except from WINS servers.,Gap,,#12,WG10.
+V-253357,SV-253357r958518_rule,WN11-CC-000037,CAT II,Local administrator accounts must have their privileged token filtered to prevent elevated privileges from being used over the network on domain systems.,Gap,,#12,WG09. Domain-only; harmless on standalone.
+V-253358,SV-253358r958478_rule,WN11-CC-000038,CAT II,WDigest Authentication must be disabled.,Gap,,#12,WG02.
+V-253359,SV-253359r958478_rule,WN11-CC-000039,CAT II,Run as different user must be removed from context menus.,Gap,,#12,WG13.
+V-253360,SV-253360r1268251_rule,WN11-CC-000040,CAT II,Insecure logons to an SMB server must be disabled.,Gap,,#12,WG10.
+V-253361,SV-253361r958478_rule,WN11-CC-000044,CAT II,Internet connection sharing must be disabled.,Gap,,#12,"WG10. Partial: group_policy disables the SharedAccess service (group_policy.rs:128), but NC_ShowSharedAccessUI is not set."
+V-253362,SV-253362r1268251_rule,WN11-CC-000050,CAT II,Hardened UNC Paths must be defined to require mutual authentication and integrity for at least the \\*\SYSVOL and \\*\NETLOGON shares.,Gap,,#12,WG10. Needs REG_SZ support. Domain-only; harmless on standalone.
+V-253363,SV-253363r1268232_rule,WN11-CC-000052,CAT II,Windows 11 must be configured to prioritize ECC Curves with longer key lengths first.,Gap,,#12,WG10. Needs REG_MULTI_SZ support.
+V-253364,SV-253364r1268254_rule,WN11-CC-000055,CAT II,Simultaneous connections to the internet or a Windows domain must be limited.,Gap,,#12,WG10.
+V-253365,SV-253365r1268251_rule,WN11-CC-000060,CAT II,Connections to non-domain networks when connected to a domain authenticated network must be blocked.,Gap,,#12,WG10. Domain-only; harmless on standalone.
+V-268318,SV-268318r1268251_rule,WN11-CC-000063,CAT II,Windows 11 systems must use either Group Policy or an approved Mobile Device Management (MDM) product to enforce STIG compliance.,SkipDoD,,,Domain-only: central GPO/MDM management.
+V-253367,SV-253367r958422_rule,WN11-CC-000066,CAT II,Command line data must be included in process creation events.,Covered,pinnacle_windows::tasks::audit_policy::AuditPolicyTask::configure_event_log_settings[ProcessCreationIncludeCmdLine_Enabled],,
+V-253368,SV-253368r1268251_rule,WN11-CC-000068,CAT II,Windows 11 must be configured to enable Remote host allows delegation of non-exportable credentials.,Gap,,#12,WG11. Domain-only; harmless on standalone.
+V-253369,SV-253369r1268251_rule,WN11-CC-000070,CAT II,Virtualization-Based Security (VBS) must be enabled on Windows 11 with the platform security level configured to Secure Boot or Secure Boot with DMA Protection.,SkipRisky,,,Risky: VBS needs hardware virtualisation and can leave a VM unbootable; Credential Guard/VBS is SkipRisky in .claude/assembly-line.md.
+V-253370,SV-253370r1268251_rule,WN11-CC-000075,CAT I,Credential Guard must be running on Windows 11 systems.,SkipRisky,,,Risky: Credential Guard needs VBS and Secure Boot and uses a UEFI lock that cannot be undone from the OS; Credential Guard/VBS is SkipRisky in .claude/assembly-line.md.
+V-253371,SV-253371r1268251_rule,WN11-CC-000080,CAT II,Virtualization-based protection of code integrity must be enabled.,SkipRisky,,,Risky: HVCI is in the VBS family and can block drivers; Credential Guard/VBS is SkipRisky in .claude/assembly-line.md.
+V-253372,SV-253372r1268251_rule,WN11-CC-000085,CAT II,"Early Launch Antimalware, Boot-Start Driver Initialization Policy must prevent boot drivers.",Gap,,#12,WG13.
+V-253373,SV-253373r1268251_rule,WN11-CC-000090,CAT II,Group Policy objects must be reprocessed even if they have not changed.,Gap,,#12,WG13.
+V-253374,SV-253374r958478_rule,WN11-CC-000100,CAT II,Downloading print driver packages over HTTP must be prevented.,Gap,,#12,WG13.
+V-253375,SV-253375r958478_rule,WN11-CC-000105,CAT II,Web publishing and online ordering wizards must be prevented from downloading a list of providers.,Gap,,#12,WG13.
+V-253376,SV-253376r958478_rule,WN11-CC-000110,CAT II,Printing over HTTP must be prevented.,Gap,,#12,WG13.
+V-253377,SV-253377r1268251_rule,WN11-CC-000115,CAT II,Systems must at least attempt device authentication using certificates.,Gap,,#12,WG11. Domain-only; harmless on standalone.
+V-253378,SV-253378r958478_rule,WN11-CC-000120,CAT II,The network selection user interface (UI) must not be displayed on the logon screen.,Gap,,#12,WG12.
+V-253379,SV-253379r958478_rule,WN11-CC-000130,CAT II,Local users on domain-joined computers must not be enumerated.,Gap,,#12,WG12. Domain-only; harmless on standalone.
+V-253380,SV-253380r1051049_rule,WN11-CC-000145,CAT II,Users must be prompted for a password on resume from sleep (on battery).,Gap,,#12,WG12.
+V-253381,SV-253381r1051050_rule,WN11-CC-000150,CAT II,The user must be prompted for a password on resume from sleep (plugged in).,Gap,,#12,WG12.
+V-253382,SV-253382r1268233_rule,WN11-CC-000155,CAT I,Solicited Remote Assistance must not be allowed.,Gap,,#12,"WG02. Partial: REGISTRY_SETTINGS sets fAllowToGetHelp = 0 under HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server (knowledge.rs:100-106), but the STIG reads the policy key HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services. Not gated: Remote Assistance is not RDP (knowledge.rs:449-453)."
+V-253383,SV-253383r971545_rule,WN11-CC-000165,CAT II,Unauthenticated RPC clients must be restricted from connecting to the RPC server.,Gap,,#12,WG10.
+V-253384,SV-253384r1268251_rule,WN11-CC-000170,CAT III,The setting to allow Microsoft accounts to be optional for modern style apps must be enabled.,Gap,,#12,WG09.
+V-253385,SV-253385r958478_rule,WN11-CC-000175,CAT III,The Application Compatibility Program Inventory must be prevented from collecting data and sending the information to Microsoft.,Gap,,#12,WG13.
+V-253386,SV-253386r958804_rule,WN11-CC-000180,CAT I,Autoplay must be turned off for non-volume devices.,Gap,,#12,WG02. No row for HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer\NoAutoplayfornonVolume = 1.
+V-253387,SV-253387r958804_rule,WN11-CC-000185,CAT I,The default autorun behavior must be configured to prevent autorun commands.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[NoAutorun],,
+V-253388,SV-253388r958804_rule,WN11-CC-000190,CAT I,Autoplay must be disabled for all drives.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[NoDriveTypeAutoRun],,
+V-253389,SV-253389r1268251_rule,WN11-CC-000195,CAT II,Enhanced anti-spoofing for facial recognition must be enabled on Windows 11.,Gap,,#12,WG12.
+V-253391,SV-253391r958518_rule,WN11-CC-000200,CAT II,Administrator accounts must not be enumerated during elevation.,Gap,,#12,WG09.
+V-253392,SV-253392r1268251_rule,WN11-CC-000204,CAT II,Enhanced diagnostic data must be limited to the minimum required to support Windows Analytics.,Gap,,#12,WG13.
+V-253393,SV-253393r1256676_rule,WN11-CC-000205,CAT II,Windows Telemetry must not be configured to Full.,Gap,,#12,"WG13. Partial: DiagTrack is disabled, but AllowTelemetry is not set."
+V-253394,SV-253394r1268251_rule,WN11-CC-000206,CAT III,Windows Update must not obtain updates from other PCs on the internet.,Gap,,#12,WG13.
+V-253395,SV-253395r958478_rule,WN11-CC-000210,CAT II,The Microsoft Defender SmartScreen for Explorer must be enabled.,Gap,,#12,WG13. Needs REG_SZ support for the ShellSmartScreenLevel half.
+V-253396,SV-253396r958928_rule,WN11-CC-000215,CAT II,Explorer Data Execution Prevention must be enabled.,Gap,,#12,WG13.
+V-253397,SV-253397r958902_rule,WN11-CC-000220,CAT III,File Explorer heap termination on corruption must be disabled.,Gap,,#12,WG13.
+V-253398,SV-253398r1268251_rule,WN11-CC-000225,CAT II,File Explorer shell protocol must run in protected mode.,Gap,,#12,WG13.
+V-253399,SV-253399r1259989_rule,WN11-CC-000252,CAT II,Windows 11 must be configured to disable Windows Game Recording and Broadcasting.,Gap,,#12,WG13.
+V-253400,SV-253400r1268251_rule,WN11-CC-000255,CAT II,The use of a hardware security device with Windows Hello for Business must be enabled.,SkipDoD,,,Domain-only: Windows Hello for Business is an AD/Entra deployment.
+V-253401,SV-253401r1268251_rule,WN11-CC-000260,CAT II,Windows 11 must be configured to require a minimum PIN length of six characters or greater.,SkipDoD,,,Domain-only: Windows Hello for Business is an AD/Entra deployment.
+V-253402,SV-253402r1051051_rule,WN11-CC-000270,CAT II,Passwords must not be saved in the Remote Desktop Client.,Gap,,#12,WG14.
+V-253403,SV-253403r1268233_rule,WN11-CC-000275,CAT II,Local drives must be prevented from sharing with Remote Desktop Session Hosts.,Gap,,#12,WG14.
+V-253404,SV-253404r1051052_rule,WN11-CC-000280,CAT II,Remote Desktop Services must always prompt a client for passwords upon connection.,Gap,,#12,WG14.
+V-253405,SV-253405r1268237_rule,WN11-CC-000285,CAT II,The Remote Desktop Session Host must require secure RPC communications.,Gap,,#12,WG14.
+V-253406,SV-253406r1268222_rule,WN11-CC-000290,CAT II,Remote Desktop Services must be configured with the client connection encryption set to the required level.,Gap,,#12,WG14.
+V-253407,SV-253407r1268251_rule,WN11-CC-000295,CAT II,Attachments must be prevented from being downloaded from RSS feeds.,Gap,,#12,WG14.
+V-253408,SV-253408r958478_rule,WN11-CC-000300,CAT II,Basic authentication for RSS feeds over HTTP must not be used.,Gap,,#12,WG14.
+V-253409,SV-253409r1210297_rule,WN11-CC-000305,CAT II,Indexing of encrypted files must be turned off.,Gap,,#12,WG14.
+V-253410,SV-253410r1051053_rule,WN11-CC-000310,CAT II,Users must be prevented from changing installation options.,Gap,,#12,WG02.
+V-253411,SV-253411r1051054_rule,WN11-CC-000315,CAT I,"The Windows Installer feature ""Always install with elevated privileges"" must be disabled.",Gap,,#12,WG02. No row for HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer\AlwaysInstallElevated = 0.
+V-253412,SV-253412r1268251_rule,WN11-CC-000320,CAT II,Users must be notified if a web-based program attempts to install software.,Gap,,#12,WG02.
+V-253413,SV-253413r991591_rule,WN11-CC-000325,CAT II,Automatically signing in the last interactive user after a system-initiated restart must be disabled.,Gap,,#12,WG09.
+V-253414,SV-253414r958422_rule,WN11-CC-000326,CAT II,PowerShell script block logging must be enabled on Windows 11.,Covered,pinnacle_windows::tasks::audit_policy::AuditPolicyTask::configure_event_log_settings[EnableScriptBlockLogging],,
+V-253415,SV-253415r1259992_rule,WN11-CC-000327,CAT II,PowerShell Transcription must be enabled on Windows 11.,Gap,,#12,"WG07. Partial: configure_event_log_settings sets EnableTranscripting = 1 (audit_policy.rs:552) but no OutputDirectory, so transcripts land in each user's Documents folder, which that user can read and modify; the STIG needs an output directory that is Full Control for SYSTEM/Administrators and write-only for users."
+V-253416,SV-253416r958510_rule,WN11-CC-000330,CAT I,The Windows Remote Management (WinRM) client must not use Basic authentication.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[Client\AllowBasic],,
+V-253417,SV-253417r958848_rule,WN11-CC-000335,CAT II,The Windows Remote Management (WinRM) client must not allow unencrypted traffic.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[Client\AllowUnencryptedTraffic],,
+V-253418,SV-253418r958510_rule,WN11-CC-000345,CAT I,The Windows Remote Management (WinRM) service must not use Basic authentication.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[Service\AllowBasic],,
+V-253419,SV-253419r958850_rule,WN11-CC-000350,CAT II,The Windows Remote Management (WinRM) service must not allow unencrypted traffic.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[Service\AllowUnencryptedTraffic],,
+V-253420,SV-253420r1051055_rule,WN11-CC-000355,CAT II,The Windows Remote Management (WinRM) service must not store RunAs credentials.,Gap,,#12,WG02.
+V-253421,SV-253421r958510_rule,WN11-CC-000360,CAT II,The Windows Remote Management (WinRM) client must not use Digest authentication.,Gap,,#12,WG02.
+V-253422,SV-253422r1270952_rule,WN11-CC-000365,CAT II,Windows 11 must be configured to prevent Windows apps from being activated by voice while the system is locked.,Gap,,#12,WG12.
+V-289260,SV-289260r1270955_rule,WN11-CC-000366,CAT II,Windows 11 must be configured to prevent Windows apps from being activated by voice.,Gap,,#12,WG12.
+V-253423,SV-253423r958478_rule,WN11-CC-000370,CAT II,The convenience PIN for Windows 11 must be disabled.,Gap,,#12,WG12.
+V-253424,SV-253424r1210299_rule,WN11-CC-000385,CAT II,Windows Ink Workspace must be configured to disallow access above the lock.,Gap,,#12,WG12.
+V-253425,SV-253425r1259997_rule,WN11-CC-000390,CAT III,Windows 11 must be configured to prevent users from receiving suggestions for third-party or additional applications.,Gap,,#12,WG14. HKCU: current user only.
+V-256893,SV-256893r958552_rule,WN11-CC-000391,CAT II,Internet Explorer must be disabled for Windows 11.,Gap,,#12,WG05.
+V-253426,SV-253426r991580_rule,WN11-EP-000310,CAT II,Windows 11 Kernel (Direct Memory Access) DMA Protection must be enabled.,Gap,,#12,WG14.
+V-253427,SV-253427r1256656_rule,WN11-PK-000005,CAT II,The DoW Root CA certificates must be installed in the Trusted Root Store.,SkipDoD,,,DoD-only: DoW root CA certificates.
+V-253428,SV-253428r1256659_rule,WN11-PK-000010,CAT II,The External Root CA certificates must be installed in the Trusted Root Store on unclassified systems.,SkipDoD,,,DoD-only: ECA root CA certificates.
+V-253429,SV-253429r1256662_rule,WN11-PK-000015,CAT II,The DoW Interoperability Root CA cross-certificates must be installed in the Untrusted Certificates Store on unclassified systems.,SkipDoD,,,DoD-only: DoW interoperability root CA cross-certificates.
+V-253430,SV-253430r1268247_rule,WN11-PK-000020,CAT II,The US DoW CCEB Interoperability Root CA cross-certificates must be installed in the Untrusted Certificates Store on unclassified systems.,SkipDoD,,,DoD-only: DoW CCEB interoperability root CA cross-certificates.
+V-253431,SV-253431r958726_rule,WN11-RG-000005,CAT II,Default permissions for the HKEY_LOCAL_MACHINE registry hive must be maintained.,Manual,,,Manual: HKLM ACL review; resetting it can break the image.
+V-253433,SV-253433r958504_rule,WN11-SO-000010,CAT II,The built-in guest account must be disabled.,Covered,pinnacle_windows::tasks::account_permissions::AccountPermissionsTask::check_guest_account,,
+V-253434,SV-253434r1268251_rule,WN11-SO-000015,CAT II,Local accounts with blank passwords must be restricted to prevent access from the network.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[LimitBlankPasswordUse]; pinnacle_windows::tasks::audit_policy::SECURITY_SETTINGS[LimitBlankPasswordUse],,
+V-253435,SV-253435r1268251_rule,WN11-SO-000020,CAT II,The built-in administrator account must be renamed.,Gap,,#12,WG08. Partial: account_permissions.rs:239 only reports the default name.
+V-253436,SV-253436r1268251_rule,WN11-SO-000025,CAT II,The built-in guest account must be renamed.,Gap,,#12,WG08.
+V-253437,SV-253437r1268225_rule,WN11-SO-000030,CAT II,Audit policy using subcategories must be enabled.,Gap,,#12,WG07.
+V-253438,SV-253438r958908_rule,WN11-SO-000035,CAT II,Outgoing secure channel traffic must be encrypted or signed.,Gap,,#12,WG11. Domain-only; harmless on standalone.
+V-253439,SV-253439r958908_rule,WN11-SO-000040,CAT II,Outgoing secure channel traffic must be encrypted.,Gap,,#12,WG11. Domain-only; harmless on standalone.
+V-253440,SV-253440r958908_rule,WN11-SO-000045,CAT II,Outgoing secure channel traffic must be signed.,Gap,,#12,WG11. Domain-only; harmless on standalone.
+V-253441,SV-253441r1268251_rule,WN11-SO-000050,CAT III,The computer account password must not be prevented from being reset.,Gap,,#12,WG11. Domain-only; harmless on standalone.
+V-253442,SV-253442r1268251_rule,WN11-SO-000055,CAT III,The maximum age for machine account passwords must be configured to 30 days or less.,Gap,,#12,WG11. Domain-only; harmless on standalone.
+V-253443,SV-253443r958908_rule,WN11-SO-000060,CAT II,The system must be configured to require a strong session key.,Gap,,#12,WG01.
+V-253444,SV-253444r958636_rule,WN11-SO-000070,CAT II,"The machine inactivity limit must be set to 15 minutes, locking the system with the screensaver.",Gap,,#12,WG09.
+V-253445,SV-253445r1268218_rule,WN11-SO-000075,CAT II,The required legal notice must be configured to display before console logon.,SkipDoD,,,DoD-only: USG legal notice text.
+V-253447,SV-253447r1268251_rule,WN11-SO-000085,CAT III,Caching of logon credentials must be limited.,Gap,,#12,WG09. Needs REG_SZ support (CachedLogonsCount is REG_SZ).
+V-253448,SV-253448r1268251_rule,WN11-SO-000095,CAT II,The Smart Card removal option must be configured to Force Logoff or Lock Workstation.,SkipDoD,,,DoD-only: smart card/CAC removal; SCardSvr and SCPolicySvc are in SERVICES_TO_DISABLE.
+V-253449,SV-253449r958908_rule,WN11-SO-000100,CAT II,The Windows SMB client must be configured to always perform SMB packet signing.,Covered,pinnacle_windows::tasks::group_policy::GroupPolicyTask::execute[LanmanWorkstation\RequireSecuritySignature],,
+V-253450,SV-253450r987796_rule,WN11-SO-000110,CAT II,Unencrypted passwords must not be sent to third-party SMB Servers.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[EnablePlainTextPassword]; pinnacle_windows::tasks::audit_policy::SECURITY_SETTINGS[EnablePlainTextPassword],,
+V-253451,SV-253451r958908_rule,WN11-SO-000120,CAT II,The Windows SMB server must be configured to always perform SMB packet signing.,Covered,pinnacle_windows::tasks::group_policy::GroupPolicyTask::execute[LanmanServer\RequireSecuritySignature]; pinnacle_windows::tasks::audit_policy::SECURITY_SETTINGS[RequireSecuritySignature],,
+V-253452,SV-253452r1268251_rule,WN11-SO-000140,CAT I,Anonymous SID/Name translation must not be allowed.,Gap,,#12,"WG03. LSAAnonymousNameLookup = 0 is a secedit [System Access] value, not a registry value; only enable_password_complexity (password_policy.rs:380) writes [System Access] today."
+V-253453,SV-253453r1268251_rule,WN11-SO-000145,CAT I,Anonymous enumeration of SAM accounts must not be allowed.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[restrictanonymoussam]; pinnacle_windows::tasks::audit_policy::SECURITY_SETTINGS[RestrictAnonymousSAM],,
+V-253454,SV-253454r1268233_rule,WN11-SO-000150,CAT I,Anonymous enumeration of shares must be restricted.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[restrictanonymous]; pinnacle_windows::tasks::group_policy::GroupPolicyTask::execute[restrictanonymous]; pinnacle_windows::tasks::audit_policy::SECURITY_SETTINGS[RestrictAnonymous],,
+V-253455,SV-253455r1268251_rule,WN11-SO-000160,CAT II,The system must be configured to prevent anonymous users from having the same rights as the Everyone group.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[everyoneincludesanonymous]; pinnacle_windows::tasks::audit_policy::SECURITY_SETTINGS[EveryoneIncludesAnonymous],,
+V-253456,SV-253456r1268233_rule,WN11-SO-000165,CAT I,Anonymous access to Named Pipes and Shares must be restricted.,Gap,,#12,WG01. No row for HKLM\SYSTEM\CurrentControlSet\Services\LanManServer\Parameters\RestrictNullSessAccess = 1. Not gated: authenticated share access is unaffected.
+V-253457,SV-253457r1081060_rule,WN11-SO-000167,CAT II,Remote calls to the Security Account Manager (SAM) must be restricted to Administrators.,Gap,,#12,WG01. Needs REG_SZ support.
+V-253458,SV-253458r1268251_rule,WN11-SO-000180,CAT II,NTLM must be prevented from falling back to a Null session.,Gap,,#12,WG01.
+V-253459,SV-253459r1268251_rule,WN11-SO-000185,CAT II,PKU2U authentication using online identities must be prevented.,Gap,,#12,WG01.
+V-253460,SV-253460r1268232_rule,WN11-SO-000190,CAT II,Kerberos encryption types must be configured to prevent the use of DES and RC4 encryption suites.,Gap,,#12,WG01.
+V-253461,SV-253461r1051056_rule,WN11-SO-000195,CAT I,The system must be configured to prevent the storage of the LAN Manager hash of passwords.,Gap,,#12,WG01. No row for HKLM\SYSTEM\CurrentControlSet\Control\Lsa\NoLMHash = 1.
+V-253462,SV-253462r1268251_rule,WN11-SO-000205,CAT I,"The LanMan authentication level must be set to send NTLMv2 response only, and to refuse LM and NTLM.",Gap,,#12,WG01. No row for HKLM\SYSTEM\CurrentControlSet\Control\Lsa\LmCompatibilityLevel = 5.
+V-253463,SV-253463r1268251_rule,WN11-SO-000210,CAT II,The system must be configured to the required LDAP client signing level.,Gap,,#12,WG01.
+V-253464,SV-253464r1268251_rule,WN11-SO-000215,CAT II,The system must be configured to meet the minimum session security requirement for NTLM SSP based clients.,Gap,,#12,WG01.
+V-253465,SV-253465r1268251_rule,WN11-SO-000220,CAT II,The system must be configured to meet the minimum session security requirement for NTLM SSP based servers.,Gap,,#12,WG01.
+V-253466,SV-253466r1210303_rule,WN11-SO-000230,CAT II,"The system must be configured to use FIPS-compliant algorithms for encryption, hashing, and signing.",SkipRisky,,,Risky: FIPS mode breaks non-FIPS cryptography in programs the README may require; FIPS is SkipRisky in .claude/assembly-line.md.
+V-253467,SV-253467r1268251_rule,WN11-SO-000240,CAT III,The default permissions of global system objects must be increased.,Gap,,#12,WG09.
+V-253468,SV-253468r1051057_rule,WN11-SO-000245,CAT II,User Account Control approval mode for the built-in Administrator must be enabled.,Gap,,#12,WG09.
+V-253469,SV-253469r958518_rule,WN11-SO-000250,CAT II,User Account Control must prompt administrators for consent on the secure desktop.,Gap,,#12,WG09. Conflict: REGISTRY_SETTINGS sets ConsentPromptBehaviorAdmin = 5 (knowledge.rs:35-41); the STIG requires 2.
+V-253470,SV-253470r1268228_rule,WN11-SO-000251,CAT II,Windows 11 must use multifactor authentication for local and network access to privileged and nonprivileged accounts.,SkipDoD,,,DoD-only: MFA tokens/CAC.
+V-253471,SV-253471r1051058_rule,WN11-SO-000255,CAT II,User Account Control must automatically deny elevation requests for standard users.,Gap,,#12,WG09.
+V-253472,SV-253472r958518_rule,WN11-SO-000260,CAT II,User Account Control must be configured to detect application installations and prompt for elevation.,Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[EnableInstallerDetection],,
+V-253473,SV-253473r958518_rule,WN11-SO-000265,CAT II,User Account Control must only elevate UIAccess applications that are installed in secure locations.,Gap,,#12,WG09.
+V-253474,SV-253474r1051059_rule,WN11-SO-000270,CAT II,"User Account Control must run all administrators in Admin Approval Mode, enabling UAC.",Covered,pinnacle_windows::knowledge::REGISTRY_SETTINGS[EnableLUA],,
+V-253475,SV-253475r958518_rule,WN11-SO-000275,CAT II,User Account Control must virtualize file and registry write failures to per-user locations.,Gap,,#12,WG09.
+V-253476,SV-253476r1268211_rule,WN11-SO-000280,CAT II,Passwords for enabled local Administrator accounts must be changed at least every 180 days.,Manual,,,Manual: LAPS is an enterprise service and rotating the competitor's own admin password is a human decision; max age 60 is Covered under AC-000025.
+V-253477,SV-253477r1260004_rule,WN11-UC-000015,CAT III,Toast notifications to the lock screen must be turned off.,Gap,,#12,WG12. HKCU: current user only.
+V-253478,SV-253478r1268251_rule,WN11-UC-000020,CAT II,Zone information must be preserved when saving attachments.,Gap,,#12,WG14. HKCU: current user only.
+V-253479,SV-253479r958726_rule,WN11-UR-000005,CAT II,"The ""Access Credential Manager as a trusted caller"" user right must not be assigned to any groups or accounts.",Gap,,#12,WG04.
+V-253480,SV-253480r1268226_rule,WN11-UR-000010,CAT II,"The ""Access this computer from the network"" user right must only be assigned to the Administrators and Remote Desktop Users groups.",ReadmeGated,,,"Gate: readme_services::is_critical(readme, ""LanmanServer""). Not implemented: dropping Users and Everyone from SeNetworkLogonRight stops standard users reaching a README-required share. WG06."
+V-253481,SV-253481r958726_rule,WN11-UR-000015,CAT I,"The ""Act as part of the operating system"" user right must not be assigned to any groups or accounts.",Gap,,#12,WG04. Nothing implements user rights (policy_ops.rs writes only password and lockout policy). SeTcbPrivilege must be empty.
+V-253482,SV-253482r1268226_rule,WN11-UR-000025,CAT II,"The ""Allow log on locally"" user right must only be assigned to the Administrators and Users groups.",Gap,,#12,WG04.
+V-253483,SV-253483r958726_rule,WN11-UR-000030,CAT II,"The ""Back up files and directories"" user right must only be assigned to the Administrators group.",Gap,,#12,WG04.
+V-253484,SV-253484r958726_rule,WN11-UR-000035,CAT II,"The ""Change the system time"" user right must only be assigned to Administrators and Local Service.",Gap,,#12,WG04.
+V-253485,SV-253485r958726_rule,WN11-UR-000040,CAT II,"The ""Create a pagefile"" user right must only be assigned to the Administrators group.",Gap,,#12,WG04.
+V-253486,SV-253486r958726_rule,WN11-UR-000045,CAT I,"The ""Create a token object"" user right must not be assigned to any groups or accounts.",Gap,,#12,WG04. SeCreateTokenPrivilege must be empty; needs a user-rights writer in policy_ops.
+V-253487,SV-253487r958726_rule,WN11-UR-000050,CAT II,"The ""Create global objects"" user right must only be assigned to Administrators, Service, Local Service, and Network Service.",Gap,,#12,WG04.
+V-253488,SV-253488r958726_rule,WN11-UR-000055,CAT II,"The ""Create permanent shared objects"" user right must not be assigned to any groups or accounts.",Gap,,#12,WG04.
+V-253489,SV-253489r958726_rule,WN11-UR-000060,CAT II,"The ""Create symbolic links"" user right must only be assigned to the Administrators group.",Gap,,#12,WG04.
+V-253490,SV-253490r958726_rule,WN11-UR-000065,CAT I,"The ""Debug programs"" user right must only be assigned to the Administrators group.",Gap,,#12,WG04. SeDebugPrivilege must be Administrators only; needs a user-rights writer in policy_ops.
+V-253491,SV-253491r1268226_rule,WN11-UR-000070,CAT II,"The ""Deny access to this computer from the network"" user right on workstations must be configured to prevent access from highly privileged domain accounts and local accounts on domain systems and unauthenticated access on all systems.",Gap,,#12,WG04. Implement only the All Systems part (Guests group); the domain part is domain-only.
+V-253492,SV-253492r1268226_rule,WN11-UR-000075,CAT II,"The ""Deny log on as a batch job"" user right on domain-joined workstations must be configured to prevent access from highly privileged domain accounts.",SkipDoD,,,"Domain-only: deny Enterprise/Domain Admins, which don't exist standalone."
+V-253493,SV-253493r1268226_rule,WN11-UR-000080,CAT II,"The ""Deny log on as a service"" user right on Windows 11 domain-joined workstations must be configured to prevent access from highly privileged domain accounts.",SkipDoD,,,"Domain-only: deny Enterprise/Domain Admins, which don't exist standalone."
+V-253494,SV-253494r1268226_rule,WN11-UR-000085,CAT II,"The ""Deny log on locally"" user right on workstations must be configured to prevent access from highly privileged domain accounts on domain systems and unauthenticated access on all systems.",Gap,,#12,WG04. Implement only the All Systems part (Guests group); the domain part is domain-only.
+V-253495,SV-253495r1268226_rule,WN11-UR-000090,CAT II,"The ""Deny log on through Remote Desktop Services"" user right on Windows 11 workstations must be configured to prevent access from highly privileged domain accounts and local accounts on domain systems and unauthenticated access on all systems.",Gap,,#12,"WG04. Implement only the All Systems part (Guests group); the domain part is domain-only. GroupPolicyTask::execute already sets fDenyTSConnections when the README does not need RDP, which is a different control."
+V-253496,SV-253496r958726_rule,WN11-UR-000095,CAT II,"The ""Enable computer and user accounts to be trusted for delegation"" user right must not be assigned to any groups or accounts.",Gap,,#12,WG04.
+V-253497,SV-253497r958726_rule,WN11-UR-000100,CAT II,"The ""Force shutdown from a remote system"" user right must only be assigned to the Administrators group.",Gap,,#12,WG06.
+V-253498,SV-253498r1138526_rule,WN11-UR-000110,CAT II,"The ""Impersonate a client after authentication"" user right must only be assigned to Administrators, Service, Local Service, and Network Service.",Gap,,#12,WG06.
+V-253499,SV-253499r958726_rule,WN11-UR-000120,CAT II,"The ""Load and unload device drivers"" user right must only be assigned to the Administrators group.",Gap,,#12,WG06.
+V-253500,SV-253500r958726_rule,WN11-UR-000125,CAT II,"The ""Lock pages in memory"" user right must not be assigned to any groups or accounts.",Gap,,#12,WG06.
+V-253501,SV-253501r958434_rule,WN11-UR-000130,CAT II,"The ""Manage auditing and security log"" user right must only be assigned to the Administrators group.",Gap,,#12,WG06.
+V-253502,SV-253502r958726_rule,WN11-UR-000140,CAT II,"The ""Modify firmware environment values"" user right must only be assigned to the Administrators group.",Gap,,#12,WG06.
+V-253503,SV-253503r958726_rule,WN11-UR-000145,CAT II,"The ""Perform volume maintenance tasks"" user right must only be assigned to the Administrators group.",Gap,,#12,WG06.
+V-253504,SV-253504r958726_rule,WN11-UR-000150,CAT II,"The ""Profile single process"" user right must only be assigned to the Administrators group.",Gap,,#12,WG06.
+V-253505,SV-253505r958726_rule,WN11-UR-000160,CAT II,"The ""Restore files and directories"" user right must only be assigned to the Administrators group.",Gap,,#12,WG06.
+V-253506,SV-253506r958726_rule,WN11-UR-000165,CAT II,"The ""Take ownership of files or other objects"" user right must only be assigned to the Administrators group.",Gap,,#12,WG06.
