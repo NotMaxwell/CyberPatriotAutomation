@@ -14,8 +14,8 @@ key, the answer key wins.
 
 | Status | CAT I | CAT II | CAT III | Total |
 |---|---|---|---|---|
-| Covered | 8 | 72 | 0 | 80 |
-| Gap | 12 | 111 | 12 | 135 |
+| Covered | 8 | 71 | 0 | 79 |
+| Gap | 12 | 112 | 12 | 136 |
 | ReadmeGated | 1 | 2 | 0 | 3 |
 | SkipDoD | 0 | 14 | 1 | 15 |
 | SkipRisky | 3 | 8 | 2 | 13 |
@@ -32,6 +32,8 @@ key, the answer key wins.
 - `tasks/shared_folders_audit.rs` removes shares without consulting the README (WG16).
 - SO-000250 conflicts with the current ConsentPromptBehaviorAdmin = 5 row (WG09).
 - AU-000505's 5 GB example is large for a competition VM, so the WG07 planner picks the value.
+- `fix_user_permissions` (`user_management.rs:214-305`, called at :688) has no empty-set guard, unlike `delete_unauthorized_users` (:140). If the README's administrator list parses empty, the task removes every enabled, non-built-in account from Administrators, including the competitor's own. This is a live defect against the "never act on an empty authorised set" rule, for the manager to schedule; A2 does not fix it. WN11-00-000070 stays Covered on a correctly parsed README.
+- `AUDIT_CATEGORIES` lists `PNP Activity`, but auditpol calls that subcategory `Plug and Play Events`. The native category-GUID path still covers AU-000045, but the English-name per-subcategory pass (`configure_advanced_audit_policies`, audit_policy.rs:414) will report it as failed; a later audit chunk should correct the name.
 - AC-000010 (lockout threshold <= 3) is deliberately not followed: CyberPatriot penalises a threshold below 5, so it is `SkipRisky`.
 
 ## WG01: LSA, anonymous access and NTLM registry rows
@@ -157,13 +159,14 @@ key, the answer key wins.
 | WN11-AU-000515 | II | Windows 11 permissions for the Application event log must prevent access by n... | ACL on `Application.evtx` excludes non-administrative access |  |
 | WN11-AU-000520 | II | Windows 11 permissions for the Security event log must prevent access by non-... | ACL on `Security.evtx` excludes non-administrative access |  |
 | WN11-AU-000525 | II | Windows 11 permissions for the System event log must prevent access by non-pr... | ACL on `System.evtx` excludes non-administrative access |  |
+| WN11-CC-000327 | II | PowerShell Transcription must be enabled on Windows 11. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\Transcription\OutputDirectory` = an admin-only directory, `icacls` showing users (WD,AD) only | Partial: configure_event_log_settings sets EnableTranscripting = 1 (audit_policy.rs:552) but no OutputDirectory, so transcripts land in each user's Documents folder, which that user can read and modify; the STIG needs an output directory that is Full Control for SYSTEM/Administrators and write-only for users. |
 | WN11-SO-000030 | II | Audit policy using subcategories must be enabled. | `HKLM\SYSTEM\CurrentControlSet\Control\Lsa\SCENoApplyLegacyAuditPolicy` = 1 (DWORD) |  |
 
 ## WG08: Local accounts and groups
 
 - **Touches:** `rust/crates/windows/src/tasks/user_management.rs` and `account_permissions.rs`
 - **Replaces provisional brief:** W7
-- **Prerequisites / cautions:** Backup Operators and Hyper-V Administrators membership must follow `user_management.rs:140`'s empty-set guard: if the parsed authorised set is empty, do nothing. Renaming Administrator/Guest can break scripts and README references; rename only when the README does not name the default accounts.
+- **Prerequisites / cautions:** Backup Operators and Hyper-V Administrators membership must follow `user_management.rs:140`'s empty-set guard: if the parsed authorised set is empty, do nothing. `fix_user_permissions` (user_management.rs:214-305) has no such guard today (see Cross-cutting findings). Renaming Administrator/Guest can break scripts and README references; rename only when the README does not name the default accounts.
 
 | STIG ID | CAT | Title | Setting | Note |
 |---|---|---|---|---|
@@ -247,8 +250,8 @@ key, the answer key wins.
 | WN11-CC-000195 | II | Enhanced anti-spoofing for facial recognition must be enabled on Windows 11. | `HKLM\SOFTWARE\Policies\Microsoft\Biometrics\FacialFeatures\EnhancedAntiSpoofing` = 1 (DWORD) |  |
 | WN11-CC-000365 | II | Windows 11 must be configured to prevent Windows apps from being activated by... | `HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy\LetAppsActivateWithVoiceAboveLock` = 2 (DWORD) |  |
 | WN11-CC-000366 | II | Windows 11 must be configured to prevent Windows apps from being activated by... | `HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy\LetAppsActivateWithVoice` = 2 (DWORD) |  |
-| WN11-CC-000370 | II | The convenience PIN for Windows 11 must be disabled. | `HKLM\Software\Policies\Microsoft\Windows\System\AllowDomainPINLogon` =  (DWORD) |  |
-| WN11-CC-000385 | II | Windows Ink Workspace must be configured to disallow access above the lock. | `HKLM\SOFTWARE\Policies\Microsoft\WindowsInkWorkspace  (For GPO-managed systems)\AllowWindowsInkWorkspace` =  (DWORD) |  |
+| WN11-CC-000370 | II | The convenience PIN for Windows 11 must be disabled. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\System\AllowDomainPINLogon` = 0 (DWORD) |  |
+| WN11-CC-000385 | II | Windows Ink Workspace must be configured to disallow access above the lock. | `HKLM\SOFTWARE\Policies\Microsoft\WindowsInkWorkspace\AllowWindowsInkWorkspace` = 1 (DWORD), or 0 |  |
 | WN11-UC-000015 | III | Toast notifications to the lock screen must be turned off. | `HKCU\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications\NoToastApplicationNotificationOnLockScreen` = 1 (DWORD) | HKCU: current user only. |
 
 ## WG13: Explorer, printing, ELAM, telemetry and SmartScreen registry rows
@@ -270,9 +273,9 @@ key, the answer key wins.
 | WN11-CC-000210 | II | The Microsoft Defender SmartScreen for Explorer must be enabled. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\System\EnableSmartScreen` = 1 (DWORD); `ShellSmartScreenLevel` = Block (REG_SZ) | Needs REG_SZ support for the ShellSmartScreenLevel half. |
 | WN11-CC-000215 | II | Explorer Data Execution Prevention must be enabled. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer\NoDataExecutionPrevention` = 0 (or absent) (DWORD) |  |
 | WN11-CC-000225 | II | File Explorer shell protocol must run in protected mode. | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\PreXPSP2ShellProtocolBehavior` = 0 (or absent) (DWORD) |  |
-| WN11-CC-000252 | II | Windows 11 must be configured to disable Windows Game Recording and Broadcast... | `HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR\  (For GPO-managed systems)\AllowGameDVR` = 0 (DWORD) |  |
+| WN11-CC-000252 | II | Windows 11 must be configured to disable Windows Game Recording and Broadcast... | `HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR\AllowGameDVR` = 0 (DWORD); NA on LTSC |  |
 | WN11-CC-000175 | III | The Application Compatibility Program Inventory must be prevented from collec... | `HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat\DisableInventory` = 1 (DWORD) |  |
-| WN11-CC-000206 | III | Windows Update must not obtain updates from other PCs on the internet. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization\DODownloadMode` = 0 - No peering (HTTP Only) (DWORD) |  |
+| WN11-CC-000206 | III | Windows Update must not obtain updates from other PCs on the internet. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization\DODownloadMode` = 0, 1, 2, 99 or 100, not 3 (DWORD); standalone systems may use `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config\DODownloadMode` instead |  |
 | WN11-CC-000220 | III | File Explorer heap termination on corruption must be disabled. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer\NoHeapTerminationOnCorruption` = 0 (or absent) (DWORD) |  |
 
 ## WG14: RDP client/host, RSS, Search, Microsoft account and DMA registry rows
@@ -291,7 +294,7 @@ key, the answer key wins.
 | WN11-CC-000290 | II | Remote Desktop Services must be configured with the client connection encrypt... | `HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services\MinEncryptionLevel` = 3 (DWORD) |  |
 | WN11-CC-000295 | II | Attachments must be prevented from being downloaded from RSS feeds. | `HKLM\SOFTWARE\Policies\Microsoft\Internet Explorer\Feeds\DisableEnclosureDownload` = 1 (DWORD) |  |
 | WN11-CC-000300 | II | Basic authentication for RSS feeds over HTTP must not be used. | `HKLM\SOFTWARE\Policies\Microsoft\Internet Explorer\Feeds\AllowBasicAuthInClear` = 0 (or absent) (DWORD) |  |
-| WN11-CC-000305 | II | Indexing of encrypted files must be turned off. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search\  (For GPO-managed systems)\AllowIndexingEncryptedStoresOrItems` = 0 (DWORD) |  |
+| WN11-CC-000305 | II | Indexing of encrypted files must be turned off. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search\AllowIndexingEncryptedStoresOrItems` = 0 (DWORD) |  |
 | WN11-EP-000310 | II | Windows 11 Kernel (Direct Memory Access) DMA Protection must be enabled. | `HKLM\Software\Policies\Microsoft\Windows\Kernel DMA Protection\DeviceEnumerationPolicy` = 0 (DWORD) |  |
 | WN11-UC-000020 | II | Zone information must be preserved when saving attachments. | `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Attachments\SaveZoneInformation` = 2 (or absent) (DWORD) | HKCU: current user only. |
 | WN11-CC-000390 | III | Windows 11 must be configured to prevent users from receiving suggestions for... | `HKCU\SOFTWARE\Policies\Microsoft\Windows\CloudContent\DisableThirdPartySuggestions` = 1 (DWORD) | HKCU: current user only. |
