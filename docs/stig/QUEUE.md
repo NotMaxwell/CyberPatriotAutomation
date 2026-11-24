@@ -40,7 +40,7 @@ that section and the CSV rows; the queue holds only order and dependencies.
 
 | id | lane | deps | status | brief |
 |----|------|------|--------|-------|
-| WG03 | win | F2 | todo | See `docs/stig/win11-gaps.md` § WG03. secedit `[System Access]` writer, including the AC-000045 reversible-encryption **fix** (CAT I; the answer keys score it, so the git agent bumps the patch version). |
+| WG03 | win | F2 | merged `dccd34c` | See `docs/stig/win11-gaps.md` § WG03. secedit `[System Access]` writer, including the AC-000045 reversible-encryption **fix** (CAT I; the answer keys score it, so the git agent bumps the patch version). |
 | P1 | win | WG03 | todo | Prerequisite (roadmap S2, step 1): convert the Windows registry 5-tuple table to a struct and add REG_SZ/REG_MULTI_SZ values, extending `every_registry_row_can_actually_be_applied`. This unblocks SO-000167, CC-000007/050/052/210 and SO-000085, and the NullSession REG_MULTI_SZ fix. |
 | WG01 | win | P1 | todo | See `docs/stig/win11-gaps.md` § WG01.  |
 | WG02 | win | WG01 | todo | See `docs/stig/win11-gaps.md` § WG02.  |

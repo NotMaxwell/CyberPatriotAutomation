@@ -29,6 +29,35 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   groups the Gap rows into chunks with Mint 21 (Cinnamon/LightDM) notes. CSV
   and docs only, no behaviour change to the binary.
 
+## 1.25.0
+
+### Added
+
+- **Native `[System Access]` secedit writer.** `policy_ops::set_system_access`
+  writes one `[System Access]` key through a per-run template and
+  `secedit /configure /overwrite`, then reads it back. Keys that are not
+  registry values (password policy, anonymous name lookup) go through it.
+  The temporary `.inf`/`.sdb` names are per run and created with
+  `create_new`, so a planted file makes the write fail rather than merge an
+  old template.
+- **Anonymous SID/Name translation is disabled (WN11-SO-000140).** The
+  Windows 11 group-policy task sets `LSAAnonymousNameLookup = 0` through the
+  new writer, so the value is in the dry run, the real run and the ledger.
+
+### Fixed
+
+- **Reversible password encryption is disabled on every image (WN11-AC-000045,
+  CAT I).** `ClearTextPassword = 0` was written only when complexity was off,
+  so an image with complexity on kept reversible encryption on. It is now
+  decided independently of complexity. Both answer keys (Windows 11 item_11,
+  Server 2019 item_08) score it, and their tests now pin the decision rather
+  than a constant.
+- **Complexity read and UTF-16 export decode.** `secedit` exports UTF-16LE with
+  a BOM, and the complexity value was read from it without decoding, so it
+  always read as off and the complexity step ran on every image. `decode_inf`
+  now handles UTF-16LE/BE and UTF-8, with or without a BOM, and the value is
+  read from `[System Access]`.
+
 ## 1.24.3
 
 ### Fixed

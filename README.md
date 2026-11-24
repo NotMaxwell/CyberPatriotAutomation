@@ -406,7 +406,7 @@ split is two crates rather than `#[cfg]` branches in one.
 ## Building
 
 ```bash
-./scripts/check.sh      # fmt, clippy, 753 tests, and the Windows type-check
+./scripts/check.sh      # fmt, clippy, 769 tests, and the Windows type-check
 ./scripts/publish.sh    # -> publish-win-x64/pinnacle-cypat.exe
                         # -> publish-linux-x64/pinnacle-cypat
 ```
@@ -523,7 +523,7 @@ The rules that matter:
 - **The README drives decisions.** Nothing is deleted or disabled on a guess.
 
 ```bash
-./scripts/check.sh            # fmt, clippy, 753 tests, Windows type-check
+./scripts/check.sh            # fmt, clippy, 769 tests, Windows type-check
 cd rust && cargo test --workspace
 ```
 
