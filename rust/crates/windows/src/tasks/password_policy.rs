@@ -1,9 +1,8 @@
 //! Check and enforce secure password policies (NIST SP 800-63B / CIS).
 
-use crate::policy_ops;
+use crate::policy_ops::{self, SystemAccessSetting};
 use async_trait::async_trait;
 use pinnacle_core::Task;
-use pinnacle_core::command;
 use pinnacle_core::impl_task_meta;
 use pinnacle_core::models::{PasswordPolicyInfo, PasswordPolicyStandards, SystemInfo, TaskResult};
 use pinnacle_core::ui;
@@ -17,6 +16,43 @@ const MIN_SCORED_LOCKOUT_THRESHOLD: i32 = 5;
 /// not; anything above the standard is too lax.
 pub fn lockout_threshold_compliant(threshold: i32) -> bool {
     (MIN_SCORED_LOCKOUT_THRESHOLD..=PasswordPolicyStandards::LOCKOUT_THRESHOLD).contains(&threshold)
+}
+
+// STIG: WN11-AC-000040
+pub const PASSWORD_COMPLEXITY: SystemAccessSetting = SystemAccessSetting {
+    key: "PasswordComplexity",
+    value: 1,
+    label: "Password must meet complexity requirements",
+};
+
+// STIG: WN11-AC-000045
+pub const NO_REVERSIBLE_ENCRYPTION: SystemAccessSetting = SystemAccessSetting {
+    key: "ClearTextPassword",
+    value: 0,
+    label: "Store passwords using reversible encryption: Disabled",
+};
+
+/// The `[System Access]` values to write. Each is decided on its own: reversible
+/// encryption used to be cleared only inside the complexity branch, so an image
+/// with complexity already on kept it.
+pub fn system_access_writes(current: &PasswordPolicyInfo) -> Vec<SystemAccessSetting> {
+    let mut writes = Vec::new();
+    if !current.complexity_enabled {
+        writes.push(PASSWORD_COMPLEXITY);
+    }
+    if !current.reversible_encryption_disabled {
+        writes.push(NO_REVERSIBLE_ENCRYPTION);
+    }
+    writes
+}
+
+/// Fill the secedit-only fields from an exported policy. An absent key does not
+/// read as compliant, so it gets written.
+pub fn read_system_access_state(policy: &mut PasswordPolicyInfo, inf: &str) {
+    policy.complexity_enabled =
+        policy_ops::system_access_value(inf, "PasswordComplexity").as_deref() == Some("1");
+    policy.reversible_encryption_disabled =
+        policy_ops::system_access_value(inf, "ClearTextPassword").as_deref() == Some("0");
 }
 
 pub struct PasswordPolicyTask {
@@ -39,60 +75,15 @@ impl PasswordPolicyTask {
     }
 
     async fn get_current_password_policy() -> PasswordPolicyInfo {
-        let mut policy = PasswordPolicyInfo::default();
-
-        // Read the policy as data first. `net accounts` prints a localised
-        // table, and on a non-English image every line test below fails to
-        // match, leaving the policy at its zero defaults - which reads as
-        // "already compliant".
-        #[cfg(windows)]
-        if let Some(values) = crate::native::accounts::password_policy() {
-            policy.min_password_length = values.min_password_length as i32;
-            policy.max_password_age = values.max_password_age_days as i32;
-            policy.min_password_age = values.min_password_age_days as i32;
-            policy.password_history_count = values.password_history_length as i32;
-            policy.lockout_threshold = values.lockout_threshold as i32;
-            policy.lockout_duration = values.lockout_duration_minutes as i32;
-            policy.lockout_observation_window = values.lockout_observation_minutes as i32;
-            return policy;
+        // Read through `policy_ops::read_policy` (native data first, so a
+        // localised `net accounts` table cannot zero the policy), the same path
+        // the run-log evidence uses.
+        let mut policy = policy_ops::read_policy().await.unwrap_or_default();
+        // The secedit read runs on the native path too; an early return used to
+        // skip it, so complexity always read as off.
+        if let Some(inf) = policy_ops::export_security_policy().await {
+            read_system_access_state(&mut policy, &inf);
         }
-
-        // The parser lives on the model so `policy_ops` reads its evidence the
-        // same way rather than through a second one that could disagree.
-        let (success, output, _) = command::execute("net", Some("accounts")).await;
-        if success && !output.is_empty() {
-            policy = PasswordPolicyInfo::parse_net_accounts(&output);
-        }
-
-        // `secedit` is spawned directly rather than through a shell, so a
-        // literal "%TEMP%" is never expanded and the export lands in a file
-        // named "%TEMP%\secpol.cfg" relative to the working directory - while
-        // the `cmd /c type` that read it back *did* expand the variable and so
-        // looked somewhere else entirely. Complexity therefore always read as
-        // disabled. Resolve the path ourselves and read the file directly.
-        let cfg_path = std::env::temp_dir().join("cpa_secpol_export.cfg");
-        let cfg_path_str = cfg_path.to_string_lossy().into_owned();
-        let (sec_success, _o, _e) = command::execute(
-            "secedit",
-            Some(&format!("/export /cfg \"{cfg_path_str}\" /quiet")),
-        )
-        .await;
-        if sec_success {
-            if let Ok(cfg_output) = std::fs::read_to_string(&cfg_path)
-                && cfg_output.contains("PasswordComplexity")
-            {
-                // The exported value is written as "PasswordComplexity = 1";
-                // tolerate any surrounding whitespace.
-                policy.complexity_enabled = cfg_output
-                    .lines()
-                    .filter_map(|l| l.split_once('='))
-                    .any(|(k, v)| {
-                        k.trim().eq_ignore_ascii_case("PasswordComplexity") && v.trim() == "1"
-                    });
-            }
-            let _ = std::fs::remove_file(&cfg_path);
-        }
-
         policy
     }
 
@@ -146,6 +137,17 @@ impl PasswordPolicyTask {
         );
         add_comparison_row(
             &mut table,
+            "Reversible Encryption",
+            if current.reversible_encryption_disabled {
+                "Disabled"
+            } else {
+                "Enabled"
+            },
+            "Disabled",
+            current.reversible_encryption_disabled,
+        );
+        add_comparison_row(
+            &mut table,
             "Lockout Threshold",
             &(if current.lockout_threshold == 0 {
                 "Disabled".to_string()
@@ -187,8 +189,8 @@ impl PasswordPolicyTask {
                     PasswordPolicyStandards::PASSWORD_HISTORY_COUNT
                 ));
             }
-            if !current.complexity_enabled {
-                issues.push("Would enable password complexity".to_string());
+            for s in system_access_writes(current) {
+                issues.push(format!("Would set {} ({} = {})", s.label, s.key, s.value));
             }
             return (fixes, issues);
         }
@@ -261,16 +263,11 @@ impl PasswordPolicyTask {
             }
         }
 
-        if !current.complexity_enabled {
-            ui::markup_line("[yellow]Enabling password complexity...[/]");
-            let (success, error) = enable_password_complexity().await;
-            if success {
-                fixes.push("Enabled password complexity requirement".to_string());
-            } else {
-                issues.push(format!(
-                    "Failed to enable password complexity: {}",
-                    error.unwrap_or_default()
-                ));
+        for s in system_access_writes(current) {
+            ui::markup_line(&format!("[yellow]Setting {}...[/]", ui::escape(s.label)));
+            match policy_ops::set_system_access(s).await {
+                Ok(()) => fixes.push(format!("Set {} ({} = {})", s.label, s.key, s.value)),
+                Err(e) => issues.push(format!("Failed to set {}: {e}", s.label)),
             }
         }
 
@@ -377,56 +374,6 @@ fn add_comparison_row(
     ]);
 }
 
-async fn enable_password_complexity() -> (bool, Option<String>) {
-    let temp_dir = std::env::temp_dir();
-    let temp_file = temp_dir.join("secpol_temp.inf");
-    let db_file = temp_dir.join("secpol_temp.sdb");
-    let temp_file_str = temp_file.to_string_lossy().into_owned();
-    let db_file_str = db_file.to_string_lossy().into_owned();
-
-    let (export_success, _o, export_error) = command::execute(
-        "secedit",
-        Some(&format!("/export /cfg \"{temp_file_str}\"")),
-    )
-    .await;
-    if !export_success {
-        return (false, export_error);
-    }
-
-    let content = match std::fs::read_to_string(&temp_file) {
-        Ok(c) => c,
-        Err(e) => return (false, Some(e.to_string())),
-    };
-
-    let mut content = if content.contains("PasswordComplexity = 0") {
-        content.replace("PasswordComplexity = 0", "PasswordComplexity = 1")
-    } else if !content.contains("PasswordComplexity") {
-        content.replace("[System Access]", "[System Access]\nPasswordComplexity = 1")
-    } else {
-        content
-    };
-    if content.contains("ClearTextPassword = 1") {
-        content = content.replace("ClearTextPassword = 1", "ClearTextPassword = 0");
-    }
-
-    if let Err(e) = std::fs::write(&temp_file, &content) {
-        return (false, Some(e.to_string()));
-    }
-
-    let (import_success, _o, import_error) = command::execute(
-        "secedit",
-        Some(&format!(
-            "/configure /db \"{db_file_str}\" /cfg \"{temp_file_str}\" /areas SECURITYPOLICY"
-        )),
-    )
-    .await;
-
-    let _ = std::fs::remove_file(&temp_file);
-    let _ = std::fs::remove_file(&db_file);
-
-    (import_success, import_error)
-}
-
 #[async_trait]
 impl Task for PasswordPolicyTask {
     impl_task_meta!();
@@ -531,6 +478,10 @@ impl Task for PasswordPolicyTask {
             ui::markup_line("[red]✗ Password complexity not enabled[/]");
             all_good = false;
         }
+        if !verified.reversible_encryption_disabled {
+            ui::markup_line("[red]✗ Reversible password encryption is not disabled[/]");
+            all_good = false;
+        }
         if !lockout_threshold_compliant(verified.lockout_threshold) {
             ui::markup_line("[red]✗ Account lockout threshold not set correctly[/]");
             all_good = false;
@@ -576,5 +527,60 @@ mod tests {
     #[test]
     fn the_standard_is_within_the_scored_range() {
         assert!((5..=50).contains(&PasswordPolicyStandards::LOCKOUT_THRESHOLD));
+    }
+
+    fn policy(complexity: bool, reversible_off: bool) -> PasswordPolicyInfo {
+        PasswordPolicyInfo {
+            complexity_enabled: complexity,
+            reversible_encryption_disabled: reversible_off,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn reversible_encryption_is_cleared_when_complexity_is_already_on() {
+        assert_eq!(
+            system_access_writes(&policy(true, false)),
+            vec![NO_REVERSIBLE_ENCRYPTION]
+        );
+    }
+
+    #[test]
+    fn complexity_and_reversible_encryption_are_both_written_when_both_are_wrong() {
+        assert_eq!(
+            system_access_writes(&policy(false, false)),
+            vec![PASSWORD_COMPLEXITY, NO_REVERSIBLE_ENCRYPTION]
+        );
+    }
+
+    #[test]
+    fn complexity_alone_is_written_when_reversible_encryption_is_already_off() {
+        assert_eq!(
+            system_access_writes(&policy(false, true)),
+            vec![PASSWORD_COMPLEXITY]
+        );
+    }
+
+    #[test]
+    fn a_compliant_policy_writes_nothing_to_system_access() {
+        assert!(system_access_writes(&policy(true, true)).is_empty());
+    }
+
+    #[test]
+    fn system_access_state_is_read_from_the_export() {
+        let mut p = PasswordPolicyInfo::default();
+        read_system_access_state(
+            &mut p,
+            "[System Access]\r\nPasswordComplexity = 1\r\nClearTextPassword = 1\r\n",
+        );
+        assert!(p.complexity_enabled);
+        assert!(!p.reversible_encryption_disabled);
+    }
+
+    #[test]
+    fn an_export_missing_cleartextpassword_does_not_read_as_disabled() {
+        let mut p = PasswordPolicyInfo::default();
+        read_system_access_state(&mut p, "[System Access]\r\nPasswordComplexity = 1\r\n");
+        assert!(!p.reversible_encryption_disabled);
     }
 }

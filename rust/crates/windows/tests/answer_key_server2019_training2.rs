@@ -23,7 +23,7 @@
 //! The task modules are `pub`, so the deciding functions are called directly:
 //! `unauthorized`/`allowed_shares` for the `greybeard` and `C` shares,
 //! user management's `accounts_to_delete` and `admin_changes`,
-//! `lockout_threshold_compliant`, the service-disable list (SMTP, FTP, and
+//! `lockout_threshold_compliant`, `system_access_writes`, the service-disable list (SMTP, FTP, and
 //! `TermService` when the README protects it), the audit subcategory table, the
 //! media task's `is_prohibited_file` and `location_shift`. The exceptions,
 //! pinned at the task row and listed in [`PRIVATE_DECISION`], are decisions that
@@ -31,7 +31,8 @@
 
 use pinnacle_core::Task;
 use pinnacle_core::models::{
-    AccountInfo, AuthorizedUser, PasswordPolicyStandards, ReadmeData, SoftwareRequirement,
+    AccountInfo, AuthorizedUser, PasswordPolicyInfo, PasswordPolicyStandards, ReadmeData,
+    SoftwareRequirement,
 };
 use pinnacle_core::platform::{Platform, TaskSpec};
 use pinnacle_core::software_matching::{matches, resolve_package_id};
@@ -244,8 +245,23 @@ fn item_07_maximum_password_age_is_at_most_ninety_days() {
 
 /// **8) Store passwords using reversible encryption [Disabled].**
 #[test]
-fn item_08_reversible_encryption_is_disabled() {
+fn item_08_reversible_encryption_is_cleared_even_when_complexity_is_on() {
     const { assert!(PasswordPolicyStandards::REVERSIBLE_ENCRYPTION_DISABLED) };
+    // The decision that used to be skipped: complexity already on.
+    let p = PasswordPolicyInfo {
+        complexity_enabled: true,
+        reversible_encryption_disabled: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        password_policy::system_access_writes(&p),
+        vec![password_policy::NO_REVERSIBLE_ENCRYPTION]
+    );
+    assert_eq!(
+        password_policy::NO_REVERSIBLE_ENCRYPTION.key,
+        "ClearTextPassword"
+    );
+    assert_eq!(password_policy::NO_REVERSIBLE_ENCRYPTION.value, 0);
 }
 
 /// **9) A secure lockout threshold exists** (the key sets 10; the scored range

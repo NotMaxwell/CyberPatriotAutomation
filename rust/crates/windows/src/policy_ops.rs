@@ -11,6 +11,10 @@
 //! normalises several of these values silently - a lockout observation window
 //! wider than the duration is narrowed to match - so a write that succeeds and a
 //! policy that ends up as asked are genuinely different things.
+//!
+//! Values with no API (`[System Access]` in secedit: complexity, reversible
+//! encryption, anonymous SID translation) are written by importing a one-key
+//! secedit template and proved by a fresh `secedit /export`.
 
 use pinnacle_core::command;
 use pinnacle_core::models::PasswordPolicyInfo;
@@ -130,7 +134,9 @@ where
 /// The fallback re-parses `net accounts` through the model's own parser, so
 /// evidence on a machine without the API path is read exactly the way the task
 /// reads it, rather than by a second parser that could disagree.
-async fn read_policy() -> Option<PasswordPolicyInfo> {
+/// `PasswordPolicyTask` reads through it too, so the task and the evidence
+/// cannot disagree.
+pub async fn read_policy() -> Option<PasswordPolicyInfo> {
     #[cfg(windows)]
     if let Some(values) = crate::native::accounts::password_policy() {
         return Some(PasswordPolicyInfo {
@@ -150,6 +156,175 @@ async fn read_policy() -> Option<PasswordPolicyInfo> {
         return None;
     }
     Some(PasswordPolicyInfo::parse_net_accounts(&output))
+}
+
+/// One secedit `[System Access]` value the tool sets. `label` is the gpedit
+/// wording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemAccessSetting {
+    pub key: &'static str,
+    pub value: u32,
+    pub label: &'static str,
+}
+
+/// What a read returns for a `[System Access]` key the export does not list.
+/// Absent is a readable, non-compliant state; `None` means only "could not read".
+pub const NOT_SET: &str = "(not set)";
+
+/// Decode a secedit file. secedit exports UTF-16LE with a BOM, and
+/// `read_to_string` rejected it, so complexity always read as off. Accepts
+/// UTF-16LE/BE and UTF-8, each with or without a BOM. Core has the same decoder
+/// but it is private and core is another lane.
+pub fn decode_inf(bytes: &[u8]) -> String {
+    fn utf16(bytes: &[u8], le: bool) -> String {
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| {
+                if le {
+                    u16::from_le_bytes(c)
+                } else {
+                    u16::from_be_bytes(c)
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    }
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, true),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, false),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// The value of `key` inside `[System Access]`, or `None` when it is absent.
+/// A same-named line in another section is ignored.
+pub fn system_access_value(inf: &str, key: &str) -> Option<String> {
+    let mut in_section = false;
+    for line in inf.lines() {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        if line.starts_with('[') && line.ends_with(']') {
+            in_section = line[1..line.len() - 1].eq_ignore_ascii_case("System Access");
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=')
+            && k.trim().eq_ignore_ascii_case(key)
+        {
+            return Some(v.trim().trim_matches('"').to_string());
+        }
+    }
+    None
+}
+
+fn system_access_template(key: &str, value: u32) -> String {
+    [
+        "[Unicode]",
+        "Unicode=yes",
+        "[System Access]",
+        &format!("{key} = {value}"),
+        "[Version]",
+        "signature=\"$CHICAGO$\"",
+        "Revision=1",
+    ]
+    .iter()
+    .map(|l| format!("{l}\r\n"))
+    .collect()
+}
+
+/// BOM plus UTF-16LE: secedit's own files are UTF-16 and the template declares
+/// `Unicode=yes`.
+fn encode_utf16le(text: &str) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xFE];
+    out.extend(text.encode_utf16().flat_map(|u| u.to_le_bytes()));
+    out
+}
+
+/// Export the security policy and return it decoded, or `None` when it could
+/// not be read.
+pub async fn export_security_policy() -> Option<String> {
+    // `secedit` is spawned directly rather than through a shell, so a literal
+    // "%TEMP%" is never expanded and the export lands in a file named
+    // "%TEMP%\..." relative to the working directory, while the `cmd /c type`
+    // that read it back did expand the variable and looked somewhere else.
+    // Complexity therefore always read as disabled. Resolve the path here.
+    let path = std::env::temp_dir().join("pinnacle_secedit_export.inf");
+    let p = path.to_string_lossy().into_owned();
+    let (ok, _o, _e) = command::execute(
+        "secedit",
+        Some(&format!(
+            "/export /cfg \"{p}\" /areas SECURITYPOLICY /quiet"
+        )),
+    )
+    .await;
+    if !ok {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok();
+    let _ = std::fs::remove_file(&path);
+    bytes.map(|b| decode_inf(&b))
+}
+
+/// A `[System Access]` key as it stands now: its value, [`NOT_SET`], or `None`
+/// when the export failed.
+pub async fn read_system_access(key: &str) -> Option<String> {
+    export_security_policy()
+        .await
+        .map(|inf| system_access_value(&inf, key).unwrap_or_else(|| NOT_SET.to_string()))
+}
+
+async fn configure_system_access(key: &str, value: u32) -> Result<(), String> {
+    let dir = std::env::temp_dir();
+    let inf = dir.join("pinnacle_secedit_apply.inf");
+    let db = dir.join("pinnacle_secedit_apply.sdb");
+    let jfm = dir.join("pinnacle_secedit_apply.jfm");
+    let cleanup = || {
+        for f in [&inf, &db, &jfm] {
+            let _ = std::fs::remove_file(f);
+        }
+    };
+    // A stale database merges an old template into this one.
+    cleanup();
+    if let Err(e) = std::fs::write(&inf, encode_utf16le(&system_access_template(key, value))) {
+        cleanup();
+        return Err(e.to_string());
+    }
+    let (ok, _o, error) = command::execute(
+        "secedit",
+        Some(&format!(
+            "/configure /db \"{}\" /cfg \"{}\" /areas SECURITYPOLICY /quiet",
+            db.to_string_lossy(),
+            inf.to_string_lossy()
+        )),
+    )
+    .await;
+    cleanup();
+    if ok {
+        Ok(())
+    } else {
+        Err(error
+            .filter(|e| !e.is_empty())
+            .unwrap_or_else(|| format!("secedit /configure failed for {key}")))
+    }
+}
+
+/// Set one `[System Access]` value by importing a one-key template (so nothing
+/// else in the policy is re-applied) and prove it with a fresh export.
+pub async fn set_system_access(setting: SystemAccessSetting) -> Result<(), String> {
+    let SystemAccessSetting { key, value, label } = setting;
+    remediation::apply(
+        &format!("Security policy: {label} ({key})"),
+        &format!("[System Access] {key} = {value}"),
+        || read_system_access(key),
+        |state| state == value.to_string(),
+        &format!("import a one-key secedit template setting {key} = {value}"),
+        || configure_system_access(key, value),
+    )
+    .await
 }
 
 async fn set_min_password_length_core(characters: i32) -> Result<(), String> {
@@ -252,4 +427,94 @@ async fn net_accounts(argument: &str) -> Result<(), String> {
 #[cfg(windows)]
 fn clamp(value: i32) -> u32 {
     value.max(0) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXPORT: &str = "[Unicode]\r\nUnicode=yes\r\n[System Access]\r\nMinimumPasswordAge = 1\r\nPasswordComplexity = 1\r\nClearTextPassword = 1\r\n[Registry Values]\r\nMACHINE\\X\\PasswordComplexity=4,0\r\n";
+
+    #[test]
+    fn system_access_value_reads_only_the_system_access_section() {
+        let inf =
+            "[Registry Values]\nPasswordComplexity=9\n[System Access]\nPasswordComplexity = 1\n";
+        assert_eq!(
+            system_access_value(inf, "PasswordComplexity").as_deref(),
+            Some("1")
+        );
+        let only_other = "[Registry Values]\nPasswordComplexity=9\n";
+        assert_eq!(system_access_value(only_other, "PasswordComplexity"), None);
+    }
+
+    #[test]
+    fn system_access_value_tolerates_case_spacing_and_crlf() {
+        let a = "[System Access]\r\ncleartextpassword=1\r\n";
+        let b = "[system access]\r\nClearTextPassword = 1\r\n";
+        assert_eq!(
+            system_access_value(a, "ClearTextPassword").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            system_access_value(b, "ClearTextPassword").as_deref(),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn an_absent_system_access_key_is_none() {
+        assert_eq!(system_access_value(EXPORT, "LSAAnonymousNameLookup"), None);
+    }
+
+    #[test]
+    fn a_utf16le_export_with_bom_decodes() {
+        let bytes = encode_utf16le(EXPORT);
+        assert_eq!(bytes[..2], [0xFF, 0xFE]);
+        assert_eq!(
+            system_access_value(&decode_inf(&bytes), "ClearTextPassword").as_deref(),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn a_utf8_export_with_bom_decodes() {
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(EXPORT.as_bytes());
+        let text = decode_inf(&bytes);
+        assert!(text.starts_with("[Unicode]"));
+        assert_eq!(
+            system_access_value(&text, "PasswordComplexity").as_deref(),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn the_template_sets_only_the_named_key() {
+        let t = system_access_template("ClearTextPassword", 0);
+        for needle in [
+            "[Unicode]",
+            "Unicode=yes",
+            "signature=\"$CHICAGO$\"",
+            "ClearTextPassword = 0",
+        ] {
+            assert!(t.contains(needle), "{needle}");
+        }
+        let body = t
+            .split("[System Access]")
+            .nth(1)
+            .unwrap()
+            .split("[Version]")
+            .next()
+            .unwrap();
+        assert_eq!(body.lines().filter(|l| l.contains('=')).count(), 1);
+    }
+
+    #[test]
+    fn the_template_round_trips_through_the_reader() {
+        let bytes = encode_utf16le(&system_access_template("LSAAnonymousNameLookup", 0));
+        assert_eq!(
+            system_access_value(&decode_inf(&bytes), "LSAAnonymousNameLookup").as_deref(),
+            Some("0")
+        );
+    }
 }
