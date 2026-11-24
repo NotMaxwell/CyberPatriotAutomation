@@ -36,6 +36,23 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.26.1
+
+### Fixed
+
+- **Native `get_string` no longer reads past its buffer (Windows).** The
+  native registry reader used to scan for a terminating NUL in the byte buffer
+  it had been handed. The registry does not promise a NUL, so that scan could
+  run past the end of the buffer. It now decodes REG_SZ/REG_MULTI_SZ bounded by
+  the size the registry returned.
+
+### Added
+
+- **Typed registry reads (Windows, P1b).** `registry_ops::read_value` returns a
+  `RegState`, so callers can tell a missing value from an unreadable one. REG_SZ
+  and REG_MULTI_SZ codecs and a `reg query` output parser are included, and the
+  native `get_raw` reads a value's type and raw bytes.
+
 ## 1.26.0
 
 ### Added
