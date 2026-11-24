@@ -14,6 +14,10 @@
 //! superuser that `sudo` never records; a `NOPASSWD:` sudo rule makes every
 //! administrator root without a password.
 //!
+//! A sudoers rule that gives *every* account full sudo (`ALL ALL=(ALL) ALL`) is
+//! commented out, but only while a person admin with a password (and the
+//! invoking `$SUDO_USER`) would keep sudo; otherwise it is reported and kept.
+//!
 //! Display-manager auto-login is reported, not changed: the README usually
 //! says the primary account auto-logs in on purpose, and this task runs without
 //! the README. LightDM guest sessions are turned off, because no README wants
@@ -98,6 +102,66 @@ pub fn service_accounts_with_shells(accounts: &[Account]) -> Vec<String> {
         })
         .map(|a| a.name.clone())
         .collect()
+}
+
+/// May the `ALL ALL=…` rules be removed? `after` is every sudoers file as it
+/// would read after this run's edits. Ok holds the person admins who keep full
+/// sudo; Err says why the rule stays.
+///
+/// Root is locked on Ubuntu and Mint, so losing the last full-sudo rule would
+/// leave nobody able to get it back. An unreadable shadow file is not evidence
+/// of an admin, so it refuses too.
+pub fn everyone_rule_verdict(
+    after: &[String],
+    accounts: &[Account],
+    groups: &[(String, u32, Vec<String>)],
+    shadow: Option<&[(String, String)]>,
+    invoking: Option<&str>,
+) -> Result<Vec<String>, String> {
+    if let Some(why) = sudo_ops::untrusted_reason(after) {
+        return Err(format!("{why}, so who keeps sudo can't be confirmed"));
+    }
+    let principals: Vec<String> = sudo_ops::full_sudo_principals(after)
+        .into_iter()
+        .filter(|p| p != "ALL")
+        .collect();
+    let has_full_sudo = |a: &Account| {
+        principals.iter().any(|p| match p.strip_prefix('%') {
+            None => *p == a.name,
+            Some(g) => groups
+                .iter()
+                .any(|(n, gid, m)| n == g && (*gid == a.gid || m.contains(&a.name))),
+        })
+    };
+    let Some(shadow) = shadow else {
+        return Err(
+            "/etc/shadow could not be read, so no administrator could be confirmed".to_string(),
+        );
+    };
+    let usable: Vec<String> = accounts
+        .iter()
+        .filter(|a| has_full_sudo(a) && a.is_person() && a.can_log_in())
+        .filter(|a| shadow.iter().any(|(n, s)| *n == a.name && s == "set"))
+        .map(|a| a.name.clone())
+        .collect();
+    if usable.is_empty() {
+        return Err("no person with a password would keep full sudo, so removing it could leave nobody able to use sudo".to_string());
+    }
+    if let Some(u) = invoking
+        && !accounts.iter().any(|a| a.name == u && has_full_sudo(a))
+    {
+        return Err(format!(
+            "{u}, who is running this tool, gets sudo only from that rule"
+        ));
+    }
+    Ok(usable)
+}
+
+/// The account that ran the tool through sudo; `None` when run as root directly.
+fn invoking_user() -> Option<String> {
+    std::env::var("SUDO_USER")
+        .ok()
+        .filter(|u| !u.is_empty() && u != "root")
 }
 
 /// GDM's settings: auto-login lives in `[daemon]`.
@@ -474,15 +538,49 @@ impl Task for AccountPermissionsTask {
         let display_findings = report_display_manager().await;
 
         // --- passwordless sudo, which is acted on ---------------------------
-        let mut sudo_entries: Vec<(String, Vec<String>)> = Vec::new();
+        let mut sudo_texts: Vec<(String, String)> = Vec::new();
         for path in sudo_ops::files().await {
             if let Ok(text) = tokio::fs::read_to_string(&path).await {
-                let entries = sudo_ops::passwordless_entries(&text);
-                if !entries.is_empty() {
-                    sudo_entries.push((path, entries));
-                }
+                sudo_texts.push((path, text));
             }
         }
+        let mut sudo_entries: Vec<(String, Vec<String>)> = Vec::new();
+        for (path, text) in &sudo_texts {
+            let entries = sudo_ops::passwordless_entries(text);
+            if !entries.is_empty() {
+                sudo_entries.push((path.clone(), entries));
+            }
+        }
+
+        // STIG: UBTU-22-654224
+        // Rules that give every account full sudo. Removed only if the
+        // configuration that would remain still has a usable person admin.
+        let everyone: Vec<(String, Vec<String>)> = sudo_texts
+            .iter()
+            .map(|(p, t)| (p.clone(), sudo_ops::everyone_rules(t)))
+            .filter(|(_, r)| !r.is_empty())
+            .collect();
+        let verdict = if everyone.is_empty() {
+            Ok(Vec::new())
+        } else {
+            let after: Vec<String> = sudo_texts
+                .iter()
+                .map(|(_, t)| sudo_ops::without_everyone_rules(&sudo_ops::rewrite(t)))
+                .collect();
+            let groups = user_ops::parse_group(
+                &tokio::fs::read_to_string("/etc/group")
+                    .await
+                    .unwrap_or_default(),
+            );
+            let shadow = user_ops::read_shadow_states().await;
+            everyone_rule_verdict(
+                &after,
+                &accounts,
+                &groups,
+                shadow.as_deref(),
+                invoking_user().as_deref(),
+            )
+        };
 
         // --- passwordless accounts, which are acted on ----------------------
         let mut passwordless: Vec<String> = Vec::new();
@@ -494,9 +592,11 @@ impl Task for AccountPermissionsTask {
 
         let lock_root = root_needs_lock(user_ops::password_state("root").await.as_deref());
 
-        result.items_attempted =
-            (usize::from(lock_root) + passwordless.len() + humans.len() + sudo_entries.len())
-                as i32;
+        result.items_attempted = (usize::from(lock_root)
+            + passwordless.len()
+            + humans.len()
+            + sudo_entries.len()
+            + everyone.len()) as i32;
 
         if self.dry_run {
             for name in &passwordless {
@@ -515,12 +615,30 @@ impl Task for AccountPermissionsTask {
                     ui::escape(&entries.join(" | "))
                 ));
             }
+            for (path, rules) in &everyone {
+                match &verdict {
+                    Ok(admins) => ui::markup_line(&format!(
+                        "[cyan]Would disable in {}: {} [dim](sudo stays with {})[/][/]",
+                        ui::escape(path),
+                        ui::escape(&rules.join(" | ")),
+                        ui::escape(&admins.join(", "))
+                    )),
+                    Err(reason) => ui::markup_line(&format!(
+                        "[yellow]⚠ Would leave {}: {} — {}[/]",
+                        ui::escape(path),
+                        ui::escape(&rules.join(" | ")),
+                        ui::escape(reason)
+                    )),
+                }
+            }
             result.message = format!(
-                "DRY RUN: would lock {} passwordless accounts, age {} accounts and fix {} \
-                 passwordless sudo files.",
+                "DRY RUN: would lock {} passwordless accounts, age {} accounts, fix {} \
+                 passwordless sudo files, and disable {} rules that give every account \
+                 full sudo.",
                 passwordless.len(),
                 humans.len(),
-                sudo_entries.len()
+                sudo_entries.len(),
+                everyone.iter().map(|(_, r)| r.len()).sum::<usize>()
             );
             return result;
         }
@@ -575,6 +693,53 @@ impl Task for AccountPermissionsTask {
             }
         }
 
+        // STIG: UBTU-22-654224
+        let mut everyone_fixed = 0;
+        match &verdict {
+            Err(reason) => {
+                for (path, rules) in &everyone {
+                    let rules = rules.join(" | ");
+                    ui::markup_line(&format!(
+                        "[yellow]⚠ Left in {}: {} — {}[/]",
+                        ui::escape(path),
+                        ui::escape(&rules),
+                        ui::escape(reason)
+                    ));
+                    remediation::record_finding(
+                        path,
+                        "no sudoers rule gives every account full sudo",
+                        false,
+                        &format!("{rules}: not removed; {reason}"),
+                    );
+                }
+            }
+            Ok(admins) => {
+                for (path, _) in &everyone {
+                    match sudo_ops::remove_everyone_rules(path).await {
+                        Ok(n) => {
+                            if n > 0 {
+                                result.items_succeeded += 1;
+                                everyone_fixed += n;
+                                ui::markup_line(&format!(
+                                    "[green]✓ Disabled the rule that gave every account full sudo: {} [dim](sudo stays with {})[/][/]",
+                                    ui::escape(path),
+                                    ui::escape(&admins.join(", "))
+                                ));
+                            }
+                        }
+                        Err(e) => {
+                            ui::markup_line(&format!(
+                                "[red]✗ {}: {}[/]",
+                                ui::escape(path),
+                                ui::escape(&e)
+                            ));
+                            failures.push(format!("{path}: {e}"));
+                        }
+                    }
+                }
+            }
+        }
+
         for account in &humans {
             match user_ops::set_ageing(&account.name, MAX_DAYS, MIN_DAYS, WARN_DAYS).await {
                 Ok(()) => result.items_succeeded += 1,
@@ -584,11 +749,12 @@ impl Task for AccountPermissionsTask {
 
         result.success = failures.is_empty();
         result.message = format!(
-            "{} passwordless accounts locked, {} accounts aged, {} sudoers files fixed; \
-             {} findings reported.",
+            "{} passwordless accounts locked, {} accounts aged, {} sudoers files fixed, \
+             {} sudo-for-everyone rules disabled; {} findings reported.",
             passwordless.len(),
             humans.len(),
             sudo_fixed,
+            everyone_fixed,
             doubles.len() + shells.len() + display_findings
         );
         if !failures.is_empty() {
@@ -780,5 +946,181 @@ AutomaticLogin=perry
         assert!(fixed.contains("autologin-user=a"));
         assert!(fixed.contains("[Other]\nallow-guest=true"));
         assert_eq!(without_guest(&fixed), None);
+    }
+
+    const STOCK_SUDOERS: &str =
+        "root\tALL=(ALL:ALL) ALL\n%admin ALL=(ALL) ALL\n%sudo\tALL=(ALL:ALL) ALL\n";
+
+    fn person(name: &str, uid: u32, gid: u32, shell: &str) -> Account {
+        Account {
+            gid,
+            ..account(name, uid, shell)
+        }
+    }
+
+    fn sudo_group(gid: u32, members: &[&str]) -> Vec<(String, u32, Vec<String>)> {
+        vec![(
+            "sudo".to_string(),
+            gid,
+            members.iter().map(|m| m.to_string()).collect(),
+        )]
+    }
+
+    fn shadow(entries: &[(&str, &str)]) -> Vec<(String, String)> {
+        entries
+            .iter()
+            .map(|(n, s)| (n.to_string(), s.to_string()))
+            .collect()
+    }
+
+    fn verdict(
+        after: &str,
+        accounts: &[Account],
+        groups: &[(String, u32, Vec<String>)],
+        sh: Option<&[(String, String)]>,
+        invoking: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        everyone_rule_verdict(&[after.to_string()], accounts, groups, sh, invoking)
+    }
+
+    #[test]
+    fn the_everyone_rule_is_removed_while_a_person_admin_keeps_sudo() {
+        let accounts = [person("alice", 1000, 1000, "/bin/bash")];
+        let sh = shadow(&[("alice", "set")]);
+        let r = verdict(
+            STOCK_SUDOERS,
+            &accounts,
+            &sudo_group(27, &["alice"]),
+            Some(&sh),
+            None,
+        );
+        assert_eq!(r, Ok(vec!["alice".to_string()]));
+    }
+
+    #[test]
+    fn an_admin_by_primary_group_counts() {
+        let accounts = [person("alice", 1000, 27, "/bin/bash")];
+        let sh = shadow(&[("alice", "set")]);
+        let r = verdict(
+            STOCK_SUDOERS,
+            &accounts,
+            &sudo_group(27, &[]),
+            Some(&sh),
+            None,
+        );
+        assert!(r.is_ok(), "{r:?}");
+    }
+
+    #[test]
+    fn the_everyone_rule_is_kept_when_no_person_with_a_password_keeps_sudo() {
+        let groups = sudo_group(27, &["alice"]);
+        let bash = [person("alice", 1000, 1000, "/bin/bash")];
+        for state in ["locked", "no password"] {
+            let sh = shadow(&[("alice", state)]);
+            assert!(verdict(STOCK_SUDOERS, &bash, &groups, Some(&sh), None).is_err());
+        }
+        let sh = shadow(&[("alice", "set")]);
+        let nologin = [person("alice", 1000, 1000, "/usr/sbin/nologin")];
+        assert!(verdict(STOCK_SUDOERS, &nologin, &groups, Some(&sh), None).is_err());
+        assert!(verdict("root ALL=(ALL:ALL) ALL\n", &bash, &groups, Some(&sh), None).is_err());
+    }
+
+    #[test]
+    fn a_system_account_never_counts_as_the_admin() {
+        let accounts = [person("www-data", 33, 33, "/bin/bash")];
+        let sh = shadow(&[("www-data", "set")]);
+        let r = verdict(
+            "www-data ALL=(ALL:ALL) ALL\n",
+            &accounts,
+            &[],
+            Some(&sh),
+            None,
+        );
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn the_everyone_rule_is_kept_when_the_invoking_user_would_lose_sudo() {
+        let accounts = [
+            person("alice", 1000, 1000, "/bin/bash"),
+            person("bob", 1001, 1001, "/bin/bash"),
+        ];
+        let sh = shadow(&[("alice", "set"), ("bob", "set")]);
+        let groups = sudo_group(27, &["alice"]);
+        let r = verdict(STOCK_SUDOERS, &accounts, &groups, Some(&sh), Some("bob"));
+        assert!(r.unwrap_err().contains("bob"));
+        let r = verdict(STOCK_SUDOERS, &accounts, &groups, Some(&sh), Some("alice"));
+        assert!(r.is_ok());
+    }
+
+    #[test]
+    fn an_unreadable_shadow_file_keeps_the_everyone_rule() {
+        let accounts = [person("alice", 1000, 1000, "/bin/bash")];
+        let r = verdict(
+            STOCK_SUDOERS,
+            &accounts,
+            &sudo_group(27, &["alice"]),
+            None,
+            None,
+        );
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn a_limited_rule_does_not_make_an_admin() {
+        let accounts = [person("alice", 1000, 1000, "/bin/bash")];
+        let sh = shadow(&[("alice", "set")]);
+        let r = verdict(
+            "%sudo ALL=(ALL) /usr/bin/apt\n",
+            &accounts,
+            &sudo_group(27, &["alice"]),
+            Some(&sh),
+            None,
+        );
+        assert!(r.is_err());
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn usable_alice() -> (
+        Vec<Account>,
+        Vec<(String, u32, Vec<String>)>,
+        Vec<(String, String)>,
+    ) {
+        (
+            vec![person("alice", 1000, 1000, "/bin/bash")],
+            sudo_group(27, &["alice"]),
+            shadow(&[("alice", "set")]),
+        )
+    }
+
+    #[test]
+    fn the_everyone_rule_is_kept_when_sudoers_cannot_be_fully_read() {
+        let (a, g, sh) = usable_alice();
+        let cases = [
+            // a continued rule
+            "alice, \\\nbob ALL=(ALL) ALL\n%sudo ALL=(ALL:ALL) ALL\n",
+            // a negation that denies an admin (last match wins)
+            "%sudo ALL=(ALL:ALL) ALL\nalice ALL=(ALL) !ALL\n",
+            // an alias
+            "User_Alias ADMINS = alice\n%sudo ALL=(ALL:ALL) ALL\n",
+            "Cmnd_Alias SU = /bin/su\n%sudo ALL=(ALL:ALL) ALL\n",
+        ];
+        for c in cases {
+            assert!(verdict(c, &a, &g, Some(&sh), None).is_err(), "{c}");
+        }
+        // the reviewer's three-file example, as the guard sees it
+        let after = [
+            "%sudo ALL=(ALL:ALL) ALL\n".to_string(),
+            "alice ALL=(ALL) !ALL\n".to_string(),
+            "# disabled\n".to_string(),
+        ];
+        assert!(everyone_rule_verdict(&after, &a, &g, Some(&sh), Some("alice")).is_err());
+    }
+
+    #[test]
+    fn a_defaults_negation_does_not_block_the_removal() {
+        let (a, g, sh) = usable_alice();
+        let text = format!("Defaults !lecture\n{STOCK_SUDOERS}");
+        assert!(verdict(&text, &a, &g, Some(&sh), None).is_ok());
     }
 }
