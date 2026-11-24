@@ -47,7 +47,8 @@ that section and the CSV rows; the queue holds only order and dependencies.
 | P1b2 | win | P1b | merged `168bd4b` | REG_SZ/REG_MULTI_SZ writers with read-back proof, an `apply_setting` dispatcher used by `apply_registry_settings`, and an extended `every_registry_row_can_actually_be_applied` (brief: `.assemblyline/plans/P1b.md` § Open questions). |
 | P1c | win | P1b2 | merged `afcfe1c` | NullSessionPipes/NullSessionShares written as REG_MULTI_SZ (empty), not REG_DWORD 0; existing DWORD values are repaired. Empty everywhere (CyberPatriot images aren't DCs). Patch bump. |
 | WG01 | win | P1c | todo | See `docs/stig/win11-gaps.md` § WG01.  |
-| WG02 | win | WG01 | todo | See `docs/stig/win11-gaps.md` § WG02.  |
+| P2 | win | WG01 | todo | **Domain-controller safety.** Detect a DC natively (`HKLM\SYSTEM\CurrentControlSet\Control\ProductOptions\ProductType` = `LanmanNT`) as a pure, tested decision. On a DC: (a) keep `NullSessionPipes` at the DC set (`netlogon`, `samr`, `lsarpc`) instead of P1c's empty list, which P1c made effective for the first time; (b) skip WN11-SO-000190 (Kerberos AES-only), which WG01 deferred. Off a DC, nothing changes. Patch bump. |
+| WG02 | win | P2 | todo | See `docs/stig/win11-gaps.md` § WG02.  |
 | WG04 | win | WG02 | todo | See `docs/stig/win11-gaps.md` § WG04.  |
 | WG05 | win | WG04 | todo | See `docs/stig/win11-gaps.md` § WG05.  |
 | WG16 | win | WG05 | todo | See `docs/stig/win11-gaps.md` § WG16.  |
