@@ -744,13 +744,17 @@ nothing. On the fallback path it does issue them.
 | Logon | `dontdisplaylastusername=1`, `DisableCAD=0` |
 | Anonymous | `restrictanonymous=1`, `restrictanonymoussam=1`, `everyoneincludesanonymous=0` |
 | Credentials | `LimitBlankPasswordUse=1`, `disabledomaincreds=1` |
-| SMB | `requiresecuritysignature=1`, `enablesecuritysignature=1`, `NullSessionPipes=0`, `NullSessionShares=0` |
+| SMB | `requiresecuritysignature=1`, `enablesecuritysignature=1`, `NullSessionPipes=[]`, `NullSessionShares=[]` (empty REG_MULTI_SZ) |
 | Sessions | `autodisconnect=15`, `EnablePlainTextPassword=0` |
 | Memory | `ClearPageFileAtShutdown=1`, `CrashDumpEnabled=0` |
 
 Note `DisableCAD = 0` and `crashonauditfail = 0` — for both, zero *is* the
 hardened value. `DisableCAD=0` means Ctrl+Alt+Del **is** required;
 `crashonauditfail=1` would halt the machine when the audit log fills.
+
+`NullSessionPipes` and `NullSessionShares` are lists (REG_MULTI_SZ). Earlier
+versions wrote REG_DWORD 0, which the typed read-back now sees as wrong and
+rewrites.
 
 **4. Event logs and PowerShell logging.** Security log to 192 MB, Application and
 System to 32 MB, all `OverwriteAsNeeded`. Then script-block logging, module
@@ -1687,7 +1691,9 @@ read. The native path can tell the two apart, but reg.exe's exit code cannot, so
 the fallback reports a failed query as `None`. The REG_SZ/REG_MULTI_SZ codec and
 the `reg query` parser are pure functions tested on Linux, and the native path
 calls them, so the tested code is the code that runs. A `RegState` displays
-exactly like the matching table `RegValue`, so read-backs compare by text.
+exactly like the matching table `RegValue`, so the ledger shows them side by
+side; compliance compares the decoded values, because the display does not
+escape quotes.
 
 `set_string_because`, `set_multi_string_because` and
 `apply_setting(&RegistrySetting)` prove REG_SZ and REG_MULTI_SZ writes by
@@ -1750,8 +1756,9 @@ second copy is a second thing to keep right.
 **The tables are tested, which is the other reason to centralise them.** A table
 is the one kind of code where a typo compiles perfectly. The checks: no registry
 value set twice, every row applicable (hive-qualified path, non-empty
-description, data that reg.exe can carry and that reads back exactly as written, for REG_DWORD, REG_SZ or REG_MULTI_SZ), every name in the Remote Desktop
-skip list actually present in the settings table, no display name mapping to two
+description, data that reg.exe can carry and that reads back exactly as
+written, for REG_DWORD, REG_SZ or REG_MULTI_SZ), every name in the Remote
+Desktop skip list actually present in the settings table, no display name mapping to two
 services, no package name mapping to two ids, package ids shaped like Chocolatey
 ids, and every default prohibition having a package id. Every registry row is also
 pinned by an insta snapshot (`src/snapshots/…registry_settings.snap`), so a table

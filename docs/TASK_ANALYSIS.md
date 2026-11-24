@@ -34,6 +34,7 @@
 - Configures PowerShell logging
 - Sets event log sizes
 - Configures security registry settings
+  - Clears anonymous named pipes and shares (NullSessionPipes/NullSessionShares as empty REG_MULTI_SZ, repairing the REG_DWORD 0 earlier versions wrote)
 
 ### 6. Firewall Configuration Task ✅
 - Enables firewall for all profiles
