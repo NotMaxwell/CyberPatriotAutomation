@@ -81,4 +81,34 @@ mod tests {
         ]))));
         assert!(!is_remote_desktop_required(None));
     }
+
+    #[test]
+    fn iis_file_sharing_and_winrm_are_recognised_however_the_readme_spells_them() {
+        for (spelling, service) in [
+            ("IIS", "W3SVC"),
+            ("Internet Information Services", "W3SVC"),
+            ("IIS Web Server", "W3SVC"),
+            ("World Wide Web Publishing Service", "W3SVC"),
+            ("SMB", "LanmanServer"),
+            ("SMB Server", "LanmanServer"),
+            ("File Sharing", "LanmanServer"),
+            ("file sharing", "LanmanServer"),
+            ("Windows File Sharing", "LanmanServer"),
+            ("File and Printer Sharing", "LanmanServer"),
+            ("Windows Remote Management", "WinRM"),
+            ("Windows Remote Management (WS-Management)", "WinRM"),
+            ("WS-Management", "WinRM"),
+        ] {
+            assert!(
+                is_critical(Some(&readme_with(&[spelling])), service),
+                "{spelling} was not recognised as {service}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_generic_web_server_mention_is_not_read_as_iis() {
+        assert_eq!(resolve("Web Server"), "Web Server");
+        assert!(!is_critical(Some(&readme_with(&["Web Server"])), "W3SVC"));
+    }
 }

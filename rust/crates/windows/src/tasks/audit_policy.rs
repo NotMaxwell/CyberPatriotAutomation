@@ -34,7 +34,9 @@ pub const AUDIT_CATEGORIES: &[(&str, &[&str])] = &[
         "Detailed Tracking",
         &[
             "DPAPI Activity",
-            "PNP Activity",
+            // auditpol's name for the subcategory; "PNP Activity" is the STIG's
+            // title, and the per-subcategory `auditpol /set` pass failed on it.
+            "Plug and Play Events",
             "Process Creation",
             "Process Termination",
             "RPC Events",

@@ -115,6 +115,29 @@ pub fn accounts_to_delete(
     )
 }
 
+/// The warnings a dry run prints for the steps the real run will refuse.
+/// It asks the same functions the real run does, with no accounts, so the
+/// preview cannot disagree with the run. Before this the Windows dry run
+/// printed "Authorized admins: 0" and nothing else.
+pub fn dry_run_refusals(
+    all_authorized: &HashSet<String>,
+    authorized_admins: &HashSet<String>,
+) -> Vec<&'static str> {
+    let none = HashSet::new();
+    let mut out = Vec::new();
+    if accounts_to_delete(&[], all_authorized, authorized_admins, &none).is_none() {
+        out.push(
+            "[yellow]⚠ Would delete nobody: the README's administrator or user list parsed empty, which means it failed to parse.[/]",
+        );
+    }
+    if admin_changes(&[], authorized_admins, &none).is_none() {
+        out.push(
+            "[yellow]⚠ Would change nobody's Administrators membership: the README named no administrators, which means it failed to parse.[/]",
+        );
+    }
+    out
+}
+
 pub struct UserManagementTask {
     name: String,
     description: String,
@@ -697,8 +720,16 @@ impl Task for UserManagementTask {
             return result;
         }
 
+        let rd = self.readme_data.clone().unwrap();
+        let authorized_admins = ci_set(rd.administrators.iter().map(|a| &a.username));
+        let authorized_users = ci_set(rd.users.iter().map(|u| &u.username));
+        let users_to_create = ci_set(rd.users_to_create.iter());
+
+        let mut all_authorized = authorized_admins.clone();
+        all_authorized.extend(authorized_users.iter().cloned());
+        all_authorized.extend(users_to_create.iter().cloned());
+
         if self.dry_run {
-            let rd = self.readme_data.as_ref().unwrap();
             ui::markup_line(
                 "[yellow]DRY RUN: Previewing user management changes (no changes will be made)[/]",
             );
@@ -711,18 +742,12 @@ impl Task for UserManagementTask {
                 "[cyan]Users to create: {}[/]",
                 rd.users_to_create.len()
             ));
+            for line in dry_run_refusals(&all_authorized, &authorized_admins) {
+                ui::markup_line(line);
+            }
             result.message = "DRY RUN: User management changes previewed.".to_string();
             return result;
         }
-
-        let rd = self.readme_data.clone().unwrap();
-        let authorized_admins = ci_set(rd.administrators.iter().map(|a| &a.username));
-        let authorized_users = ci_set(rd.users.iter().map(|u| &u.username));
-        let users_to_create = ci_set(rd.users_to_create.iter());
-
-        let mut all_authorized = authorized_admins.clone();
-        all_authorized.extend(authorized_users.iter().cloned());
-        all_authorized.extend(users_to_create.iter().cloned());
 
         let system_accounts: HashSet<String> = [
             "Administrator",
@@ -948,5 +973,19 @@ mod tests {
         let deleted = accounts_to_delete(&accounts, &all, &all, &system()).unwrap();
         let names: Vec<_> = deleted.iter().map(|a| a.username.as_str()).collect();
         assert_eq!(names, ["mallory"]);
+    }
+
+    #[test]
+    fn a_dry_run_warns_of_both_refusals_when_no_administrators_parsed() {
+        let w = dry_run_refusals(&set(&["bob"]), &HashSet::new());
+        assert_eq!(w.len(), 2);
+        assert!(w[0].contains("Would delete nobody"));
+        assert!(w[1].contains("Administrators"));
+        assert_eq!(dry_run_refusals(&HashSet::new(), &HashSet::new()).len(), 2);
+    }
+
+    #[test]
+    fn a_dry_run_warns_of_nothing_when_the_roster_parsed() {
+        assert!(dry_run_refusals(&set(&["alice", "bob"]), &set(&["alice"])).is_empty());
     }
 }

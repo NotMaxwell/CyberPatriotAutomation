@@ -17,13 +17,14 @@
 - Deletes unauthorized users
 - Creates required users
 - Fixes admin/user permissions
-- Refuses deletion and admin demotion when the README parsed no administrators or accounts (Windows and Linux); the task fails visibly
+- Refuses deletion and admin demotion when the README parsed no administrators or accounts (Windows and Linux); the task fails visibly; the Windows dry run warns of the refusal too
 - Updates passwords
 - Configures group memberships
 
 ### 4. Service Management Task ✅
 - Disables insecure services (60+ services)
 - Protects critical services
+- Recognises README spellings for Remote Desktop, IIS, file sharing (SMB) and WinRM
 - Disables Windows features (SMB1, Telnet, etc.)
 
 ### 5. Audit Policy Task ✅

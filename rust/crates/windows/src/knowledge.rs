@@ -444,6 +444,23 @@ pub const SERVICE_NAME_MAP: &[(&str, &str)] = &[
     ("Print Spooler", "Spooler"),
     ("ICS", "SharedAccess"),
     ("Internet Connection Sharing", "SharedAccess"),
+    // IIS. A generic "Web Server" or "HTTP" is deliberately absent: Windows
+    // images also ship Apache, and a critical entry is *started*, so mapping
+    // those words would start IIS when the README means Apache.
+    ("IIS", "W3SVC"),
+    ("Internet Information Services", "W3SVC"),
+    ("IIS Web Server", "W3SVC"),
+    ("World Wide Web Publishing Service", "W3SVC"),
+    // SMB / file sharing.
+    ("SMB", "LanmanServer"),
+    ("SMB Server", "LanmanServer"),
+    ("File Sharing", "LanmanServer"),
+    ("Windows File Sharing", "LanmanServer"),
+    ("File and Printer Sharing", "LanmanServer"),
+    // WinRM.
+    ("Windows Remote Management", "WinRM"),
+    ("Windows Remote Management (WS-Management)", "WinRM"),
+    ("WS-Management", "WinRM"),
 ];
 
 /// The registry values that turn Remote Desktop off.
