@@ -36,6 +36,22 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.27.0
+
+### Added
+
+- **Linux: full-sudo rules are commented out, but not at the cost of the last
+  admin (UBTU-22-654224, Ubuntu 22.04 and Mint 21).** `ALL ALL=(ALL) ALL` and
+  `ALL ALL=(ALL:ALL) ALL` in sudoers are commented out, with tags and spacing
+  ignored, through a shared checked edit: `visudo -c`, backup to
+  `/var/backups/pinnacle-cypat`, write, `visudo -c`, restore on failure. The
+  removal is refused and reported when no person account with a password would
+  keep full sudo, when the invoking `$SUDO_USER` would lose it, when
+  `/etc/shadow` can't be read, or when sudoers contains continued lines, alias
+  definitions or a `!` outside `Defaults`. Those last cases make sudo's
+  last-match-wins rule impossible to reason about, so the refusal covers every
+  file at once.
+
 ## 1.26.1
 
 ### Fixed

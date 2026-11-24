@@ -68,7 +68,7 @@ that section and the CSV rows; the queue holds only order and dependencies.
 |----|------|------|--------|-------|
 | UG01 | linux | F3 | merged `fcf2cbd` | See `docs/stig/ubuntu2204-gaps.md` § UG01.  |
 | UG02 | linux | UG01 | split | Split by the planner into UG02a/b/c (~850 lines). |
-| UG02a | linux | UG01 | todo | 654224: comment out active `ALL ALL=(ALL[:ALL]) ALL` sudoers rules (NOPASSWD-tagged too), only while a usable sudo admin remains; shared checked-edit helper (visudo -c, backup, write, visudo -c, restore); pure usable-admin helper. |
+| UG02a | linux | UG01 | merged `ff140ef` | 654224: comment out active `ALL ALL=(ALL[:ALL]) ALL` sudoers rules (NOPASSWD-tagged too), only while a usable sudo admin remains; shared checked-edit helper (visudo -c, backup, write, visudo -c, restore); pure usable-admin helper. |
 | UG02b | linux | UG02a | todo | 611065: lock every empty-hash shadow entry (people via `lock`, others via a new `lock_password` without expiry); never lock SUDO_USER or the auto-login account; report shadow-only orphans. Root policy unchanged (the Mint answer key wins; the always-lock-root part of 411010 is SkipRisky). |
 | UG02c | linux | UG02b | todo | 412040: nologin for uid 1-999 non-nologin accounts (skip halt/sync/shutdown, hidden humans, admins, SUDO_USER; report restricted shells like git-shell). 411035: `useradd -D -f 35`, read back. 411015: report every duplicate UID; row → Manual. |
 | UG03 | linux | UG02c | todo | See `docs/stig/ubuntu2204-gaps.md` § UG03.  |
