@@ -140,7 +140,6 @@ fn full_rule(line: &str) -> Option<&str> {
     matches!(squashed.as_str(), "ALL=(ALL)ALL" | "ALL=(ALL:ALL)ALL").then_some(who)
 }
 
-// STIG: UBTU-22-654224
 /// The lines that can start a rule: a line that follows one ending in `\` is
 /// the tail of that rule, never a rule of its own. Editing it would leave the
 /// first half of the rule dangling.
@@ -186,6 +185,7 @@ pub fn untrusted_reason(texts: &[String]) -> Option<String> {
     None
 }
 
+// STIG: UBTU-22-654224
 /// `ALL ALL=(ALL) ALL` / `ALL ALL=(ALL:ALL) ALL`, tags and spacing ignored.
 pub fn is_everyone_rule(line: &str) -> bool {
     full_rule(line) == Some("ALL")

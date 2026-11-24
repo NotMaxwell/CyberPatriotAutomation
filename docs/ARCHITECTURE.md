@@ -359,8 +359,10 @@ comments and backup files.
 cost of the last admin.** `ALL ALL=(ALL) ALL` and `ALL ALL=(ALL:ALL) ALL`
 (UBTU-22-654224, tags and spacing ignored) go through the same `visudo -c` and
 backup path. The removal is refused and reported when, after the edit, no person
-account with a password would keep full sudo, `$SUDO_USER` would lose it, or
-`/etc/shadow` can't be read. Root is locked on Ubuntu and Mint, so losing the
+account with a password would keep full sudo, `$SUDO_USER` would lose it,
+`/etc/shadow` can't be read, or sudoers holds a continued line, an alias
+definition or a `!` outside `Defaults` (sudo's last-match-wins rule means the
+tool can then not tell who keeps sudo; this applies to every file at once). Root is locked on Ubuntu and Mint, so losing the
 last full-sudo rule is unrecoverable.
 
 **The boot changes leave reboot and the GUI login alone.** Masking
