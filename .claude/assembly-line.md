@@ -53,7 +53,9 @@ build: prefix them with
 
 ## Commits
 - Message: `<chunk>: <summary>`
-- Trailer lines:
+- Trailer lines: use the attribution lines from your own system reminder if
+  you have one (so the model credited is the one that wrote the commit);
+  otherwise use:
   ```
   Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
   Claude-Session: https://claude.ai/code/session_01YAQudTQcpGv6BtqqS7g1vs
