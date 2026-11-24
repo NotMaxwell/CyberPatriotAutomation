@@ -28,6 +28,12 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   has a status and, where Covered, a `covered_by`. `docs/stig/ubuntu2204-gaps.md`
   groups the Gap rows into chunks with Mint 21 (Cinnamon/LightDM) notes. CSV
   and docs only, no behaviour change to the binary.
+- Windows registry writers for `REG_SZ` and `REG_MULTI_SZ` values (P1b2).
+  `registry_ops` writes each value through `remediation::apply` and reads it
+  back as proof, and an `apply_setting` dispatcher picks the writer from the
+  `RegValue` variant. `registry_row_problems` reports a table row that is
+  malformed before any write is attempted. Existing rows behave identically;
+  no new settings.
 
 ### Changed
 
