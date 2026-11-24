@@ -263,7 +263,7 @@ is no row for it — and a test asserts that.
 | Flag | Task | Mechanism |
 |---|---|---|
 | `--password-policy`, `-p` | Password Policy | `pwquality.conf`, `faillock.conf`; `pam_faillock` and `pam_pwhistory` as `pam-auth-update` profiles (`pam_ops`); then `nullok` stripped and `minlen`/`remember` set on the `common-password` lines |
-| `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` and `ALL ALL=…` rules (`sudo_ops`), uid-0 and display-manager audit; locks root if its password is blank |
+| `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` and `ALL ALL=…` rules (`sudo_ops`), uid-0 and display-manager audit; locks every blank-password shadow entry (root only when blank, never expired) |
 | `--user-management`, `-u` | User Management | `useradd`, `userdel`, `groupadd`, `gpasswd`; README group requirements; people hidden below uid 1000; refuses to delete or demote when the README parsed no accounts / administrators |
 | `--service-management`, `-s` | Service Management | `systemctl` mask/enable |
 | `--audit-policy`, `-t` | Audit Policy | `auditd`, `rsyslog`, `rules.d` |
@@ -362,8 +362,27 @@ backup path. The removal is refused and reported when, after the edit, no person
 account with a password would keep full sudo, `$SUDO_USER` would lose it,
 `/etc/shadow` can't be read, or sudoers holds a continued line, an alias
 definition or a `!` outside `Defaults` (sudo's last-match-wins rule means the
-tool can then not tell who keeps sudo; this applies to every file at once). Root is locked on Ubuntu and Mint, so losing the
-last full-sudo rule is unrecoverable.
+tool can then not tell who keeps sudo; this applies to every file at once).
+Root is locked on Ubuntu and Mint, so losing the last full-sudo rule is
+unrecoverable.
+
+**Every blank password is locked, but never the way back in.** UBTU-22-611065
+checks every `/etc/shadow` entry, so the plan (`empty_hash_plan`) covers system
+and service accounts as well as people. There are two lock flavours. People get
+`usermod --lock` plus an expiry, because `--lock` alone leaves SSH-key logins
+open. Root and service accounts get `--lock` only (`user_ops::lock_password`,
+like `passwd -l`): an expiry makes pam_unix's account stage reject them, which
+stops their cron jobs, and daemons never authenticate with a password anyway.
+The invoking `$SUDO_USER` and a display-manager auto-login account (GDM or
+LightDM) are never locked, only reported with a "set a password by hand" note.
+Root and any account with full sudo are locked only while `usable_sudo_admins`
+confirms a person with a password keeps sudo, the same guard as the everyone
+rule; an empty set, an unreadable `/etc/shadow` or untrusted sudoers all mean
+"report, don't lock". A shadow entry with no `/etc/passwd` record is reported
+(check with `pwck`), and a name `usermod` can't take safely is reported too.
+Both guards count `/etc/sudoers.d/*` only when `/etc/sudoers` includes the
+directory (`sudo_ops::read_by_sudo`), since an admin found in a file sudo never
+reads would over-count. Locking a root that has a password stays SkipRisky.
 
 **The boot changes leave reboot and the GUI login alone.** Masking
 `ctrl-alt-del.target` shadows the alias name only, so `reboot.target` (used by

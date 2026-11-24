@@ -32,7 +32,9 @@ use pinnacle_linux::file_ops;
 use pinnacle_linux::knowledge::{
     ALWAYS_PROHIBITED, HARDENING_SETTINGS, PACKAGE_IDS, SYSCTL_DROPIN,
 };
-use pinnacle_linux::tasks::account_permissions::root_needs_lock;
+use pinnacle_linux::tasks::account_permissions::{
+    empty_hash_plan, full_sudo_accounts, root_needs_lock, usable_sudo_admins,
+};
 use pinnacle_linux::tasks::backdoor_listeners::{self, Kind, Ownership, ProcessFacts};
 use pinnacle_linux::tasks::prohibited_media::{self, Disposition, Found};
 use pinnacle_linux::tasks::software_update::{
@@ -324,6 +326,36 @@ fn item_10_blank_root_password_is_locked() {
         "$y$j9T$abc"
     ))));
     assert!(!root_needs_lock(None), "unreadable shadow is not a finding");
+}
+
+/// Item 10 again, through the plan: root is password-locked (the key's
+/// `passwd -l root`, no expiry) while a person admin with a password keeps sudo.
+#[test]
+fn item_10_blank_root_is_locked_without_expiry_while_an_admin_remains() {
+    let acct = |name: &str, uid: u32, shell: &str| user_ops::Account {
+        name: name.to_string(),
+        uid,
+        gid: uid,
+        comment: String::new(),
+        home: format!("/home/{name}"),
+        shell: shell.to_string(),
+    };
+    let accounts = [
+        acct("root", 0, "/bin/bash"),
+        acct("kirk", 1000, "/bin/bash"),
+    ];
+    let groups = vec![("sudo".to_string(), 27, vec!["kirk".to_string()])];
+    let shadow = vec![
+        ("root".to_string(), "no password".to_string()),
+        ("kirk".to_string(), "set".to_string()),
+    ];
+    let texts = ["%sudo ALL=(ALL:ALL) ALL\n".to_string()];
+    let admins = usable_sudo_admins(&texts, &accounts, &groups, Some(&shadow));
+    let full = full_sudo_accounts(&texts, &accounts, &groups);
+    let plan = empty_hash_plan(&shadow, &accounts, &[], &full, &admins);
+    assert_eq!(plan.lock_password, vec!["root".to_string()]);
+    assert!(plan.lock.is_empty());
+    assert!(plan.kept.is_empty());
 }
 
 /// **11) A minimum password length is required: 3 pts.**

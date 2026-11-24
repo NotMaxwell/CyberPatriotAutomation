@@ -14,6 +14,13 @@
 //! superuser that `sudo` never records; a `NOPASSWD:` sudo rule makes every
 //! administrator root without a password.
 //!
+//! **Every blank `/etc/shadow` hash is locked** (UBTU-22-611065). People are
+//! locked and expired; root and service accounts are only password-locked, since
+//! an expiry would stop their cron jobs. The invoking `$SUDO_USER` and a
+//! display-manager auto-login account are reported, never locked, and root and
+//! accounts with full sudo are locked only while a person admin with a password
+//! remains.
+//!
 //! A sudoers rule that gives *every* account full sudo (`ALL ALL=(ALL) ALL`) is
 //! commented out, but only while a person admin with a password (and the
 //! invoking `$SUDO_USER`) would keep sudo; otherwise it is reported and kept.
@@ -104,6 +111,57 @@ pub fn service_accounts_with_shells(accounts: &[Account]) -> Vec<String> {
         .collect()
 }
 
+/// Accounts a full-ALL rule in `texts` names, directly or through a `%group`
+/// (primary gid counts). The `ALL` principal is left out: it is never relied on.
+pub fn full_sudo_accounts(
+    texts: &[String],
+    accounts: &[Account],
+    groups: &[(String, u32, Vec<String>)],
+) -> Vec<String> {
+    let principals: Vec<String> = sudo_ops::full_sudo_principals(texts)
+        .into_iter()
+        .filter(|p| p != "ALL")
+        .collect();
+    accounts
+        .iter()
+        .filter(|a| {
+            principals.iter().any(|p| match p.strip_prefix('%') {
+                None => *p == a.name,
+                Some(g) => groups
+                    .iter()
+                    .any(|(n, gid, m)| n == g && (*gid == a.gid || m.contains(&a.name))),
+            })
+        })
+        .map(|a| a.name.clone())
+        .collect()
+}
+
+/// Person admins who can use sudo with their password (is_person, can_log_in,
+/// shadow "set", full sudo). Err when that can't be known: sudoers can't be
+/// fully understood, or /etc/shadow is unreadable. Ok may be empty.
+pub fn usable_sudo_admins(
+    texts: &[String],
+    accounts: &[Account],
+    groups: &[(String, u32, Vec<String>)],
+    shadow: Option<&[(String, String)]>,
+) -> Result<Vec<String>, String> {
+    if let Some(why) = sudo_ops::untrusted_reason(texts) {
+        return Err(format!("{why}, so who keeps sudo can't be confirmed"));
+    }
+    let full = full_sudo_accounts(texts, accounts, groups);
+    let Some(shadow) = shadow else {
+        return Err(
+            "/etc/shadow could not be read, so no administrator could be confirmed".to_string(),
+        );
+    };
+    Ok(accounts
+        .iter()
+        .filter(|a| full.contains(&a.name) && a.is_person() && a.can_log_in())
+        .filter(|a| shadow.iter().any(|(n, s)| *n == a.name && s == "set"))
+        .map(|a| a.name.clone())
+        .collect())
+}
+
 /// May the `ALL ALL=…` rules be removed? `after` is every sudoers file as it
 /// would read after this run's edits. Ok holds the person admins who keep full
 /// sudo; Err says why the rule stays.
@@ -118,37 +176,12 @@ pub fn everyone_rule_verdict(
     shadow: Option<&[(String, String)]>,
     invoking: Option<&str>,
 ) -> Result<Vec<String>, String> {
-    if let Some(why) = sudo_ops::untrusted_reason(after) {
-        return Err(format!("{why}, so who keeps sudo can't be confirmed"));
-    }
-    let principals: Vec<String> = sudo_ops::full_sudo_principals(after)
-        .into_iter()
-        .filter(|p| p != "ALL")
-        .collect();
-    let has_full_sudo = |a: &Account| {
-        principals.iter().any(|p| match p.strip_prefix('%') {
-            None => *p == a.name,
-            Some(g) => groups
-                .iter()
-                .any(|(n, gid, m)| n == g && (*gid == a.gid || m.contains(&a.name))),
-        })
-    };
-    let Some(shadow) = shadow else {
-        return Err(
-            "/etc/shadow could not be read, so no administrator could be confirmed".to_string(),
-        );
-    };
-    let usable: Vec<String> = accounts
-        .iter()
-        .filter(|a| has_full_sudo(a) && a.is_person() && a.can_log_in())
-        .filter(|a| shadow.iter().any(|(n, s)| *n == a.name && s == "set"))
-        .map(|a| a.name.clone())
-        .collect();
+    let usable = usable_sudo_admins(after, accounts, groups, shadow)?;
     if usable.is_empty() {
         return Err("no person with a password would keep full sudo, so removing it could leave nobody able to use sudo".to_string());
     }
     if let Some(u) = invoking
-        && !accounts.iter().any(|a| a.name == u && has_full_sudo(a))
+        && !full_sudo_accounts(after, accounts, groups).contains(&u.to_string())
     {
         return Err(format!(
             "{u}, who is running this tool, gets sudo only from that rule"
@@ -157,11 +190,137 @@ pub fn everyone_rule_verdict(
     Ok(usable)
 }
 
+/// What to do about blank shadow hashes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct EmptyHashPlan {
+    /// People: `user_ops::lock` (lock + expiry).
+    pub lock: Vec<String>,
+    /// Root and every other account: `user_ops::lock_password` (no expiry).
+    pub lock_password: Vec<String>,
+    /// Left blank on purpose, with the reason; reported.
+    pub kept: Vec<(String, String)>,
+    /// Shadow entries /etc/passwd has no record of; reported.
+    pub orphans: Vec<String>,
+}
+
+// STIG: UBTU-22-611065
+/// Every blank shadow entry is locked, except those that would cut off
+/// administration. `protected` is (name, why it is never locked); `admins` is
+/// what [`usable_sudo_admins`] said. An empty or unknown admin set means keep.
+pub fn empty_hash_plan(
+    shadow: &[(String, String)],
+    accounts: &[Account],
+    protected: &[(String, String)],
+    full_sudo: &[String],
+    admins: &Result<Vec<String>, String>,
+) -> EmptyHashPlan {
+    let mut plan = EmptyHashPlan::default();
+    let mut seen: Vec<&str> = Vec::new();
+    for (name, state) in shadow {
+        if seen.contains(&name.as_str()) {
+            continue;
+        }
+        seen.push(name);
+        if state != "no password" {
+            continue;
+        }
+        let Some(account) = accounts.iter().find(|a| a.name == *name) else {
+            plan.orphans.push(name.clone());
+            continue;
+        };
+        let reaches_root =
+            (name == "root" && root_needs_lock(Some(state))) || full_sudo.contains(name);
+        if let Some((_, why)) = protected.iter().find(|(n, _)| n == name) {
+            plan.kept.push((name.clone(), why.clone()));
+        } else if !user_ops::is_valid_name(name) {
+            plan.kept.push((
+                name.clone(),
+                "its name can't be passed to usermod safely".to_string(),
+            ));
+        } else if reaches_root && !admins.as_ref().is_ok_and(|a| !a.is_empty()) {
+            let mut why =
+                "it can reach root, and no other person with a password was confirmed to keep sudo"
+                    .to_string();
+            if let Err(e) = admins {
+                why.push_str(&format!(": {e}"));
+            }
+            plan.kept.push((name.clone(), why));
+        } else if account.is_person() {
+            plan.lock.push(name.clone());
+        } else {
+            plan.lock_password.push(name.clone());
+        }
+    }
+    plan
+}
+
 /// The account that ran the tool through sudo; `None` when run as root directly.
 fn invoking_user() -> Option<String> {
     std::env::var("SUDO_USER")
         .ok()
         .filter(|u| !u.is_empty() && u != "root")
+}
+
+/// Every sudoers file `sudo_ops::files()` lists, read; unreadable ones are skipped.
+async fn read_sudo_texts() -> Vec<(String, String)> {
+    let mut sudo_texts = Vec::new();
+    for path in sudo_ops::files().await {
+        if let Ok(text) = tokio::fs::read_to_string(&path).await {
+            sudo_texts.push((path, text));
+        }
+    }
+    sudo_texts
+}
+
+/// GDM's AutomaticLogin/TimedLogin when enabled, and every LightDM autologin-user.
+async fn autologin_accounts() -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(text) = tokio::fs::read_to_string(GDM_CONF).await
+        && let Some(user) = gdm_autologin(&text)
+    {
+        names.push(user);
+    }
+    for (_, text) in lightdm_files().await {
+        if let Some(user) = ini_value(&text, None, "autologin-user") {
+            names.push(user);
+        }
+    }
+    names.retain(|n| !n.is_empty());
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The plan as the machine stands now; None when /etc/shadow can't be read.
+async fn empty_hash_plan_now(
+    accounts: &[Account],
+    sudo_texts: &[(String, String)],
+) -> Option<EmptyHashPlan> {
+    let shadow = user_ops::read_shadow_states().await?;
+    let groups = user_ops::parse_group(
+        &tokio::fs::read_to_string("/etc/group")
+            .await
+            .unwrap_or_default(),
+    );
+    let texts: Vec<String> = sudo_ops::read_by_sudo(sudo_texts)
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect();
+    let full = full_sudo_accounts(&texts, accounts, &groups);
+    let admins = usable_sudo_admins(&texts, accounts, &groups, Some(&shadow));
+    let mut protected: Vec<(String, String)> = Vec::new();
+    if let Some(u) = invoking_user() {
+        protected.push((u, "it is the account running this tool".to_string()));
+    }
+    for u in autologin_accounts().await {
+        protected.push((
+            u,
+            "it is the display manager's auto-login account".to_string(),
+        ));
+    }
+    Some(empty_hash_plan(
+        &shadow, accounts, &protected, &full, &admins,
+    ))
 }
 
 /// GDM's settings: auto-login lives in `[daemon]`.
@@ -538,12 +697,7 @@ impl Task for AccountPermissionsTask {
         let display_findings = report_display_manager().await;
 
         // --- passwordless sudo, which is acted on ---------------------------
-        let mut sudo_texts: Vec<(String, String)> = Vec::new();
-        for path in sudo_ops::files().await {
-            if let Ok(text) = tokio::fs::read_to_string(&path).await {
-                sudo_texts.push((path, text));
-            }
-        }
+        let sudo_texts = read_sudo_texts().await;
         let mut sudo_entries: Vec<(String, Vec<String>)> = Vec::new();
         for (path, text) in &sudo_texts {
             let entries = sudo_ops::passwordless_entries(text);
@@ -563,7 +717,8 @@ impl Task for AccountPermissionsTask {
         let verdict = if everyone.is_empty() {
             Ok(Vec::new())
         } else {
-            let after: Vec<String> = sudo_texts
+            // Only files sudo reads count as evidence of an admin.
+            let after: Vec<String> = sudo_ops::read_by_sudo(&sudo_texts)
                 .iter()
                 .map(|(_, t)| sudo_ops::without_everyone_rules(&sudo_ops::rewrite(t)))
                 .collect();
@@ -582,31 +737,73 @@ impl Task for AccountPermissionsTask {
             )
         };
 
-        // --- passwordless accounts, which are acted on ----------------------
-        let mut passwordless: Vec<String> = Vec::new();
-        for account in &humans {
-            if user_ops::password_state(&account.name).await.as_deref() == Some("no password") {
-                passwordless.push(account.name.clone());
-            }
+        // --- blank-password accounts, which are acted on --------------------
+        // STIG: UBTU-22-611065
+        let plan = empty_hash_plan_now(&accounts, &sudo_texts).await;
+        let empty = EmptyHashPlan::default();
+        let (lock, lock_password, kept, orphans) = match &plan {
+            Some(p) => (&p.lock, &p.lock_password, &p.kept, &p.orphans),
+            None => (
+                &empty.lock,
+                &empty.lock_password,
+                &empty.kept,
+                &empty.orphans,
+            ),
+        };
+        if plan.is_none() {
+            ui::markup_line(
+                "[yellow]⚠ /etc/shadow could not be read, so no account was checked for a blank password[/]",
+            );
+            remediation::record_finding(
+                "/etc/shadow",
+                "no account has a blank password",
+                false,
+                "could not be read, so no account was checked",
+            );
+        }
+        for (name, why) in kept {
+            ui::markup_line(&format!(
+                "[yellow]⚠ {} has no password but was not locked: {}. Set one by hand (passwd {}).[/]",
+                ui::escape(name),
+                ui::escape(why),
+                ui::escape(name)
+            ));
+            remediation::record_finding(
+                &format!("account {name}"),
+                "has a password or is locked",
+                false,
+                &format!("blank password, not locked: {why}"),
+            );
+        }
+        for name in orphans {
+            let note = format!(
+                "/etc/shadow has a blank entry for {name} but /etc/passwd has no such account; not changed (check with pwck)"
+            );
+            ui::markup_line(&format!("[yellow]⚠ {}[/]", ui::escape(&note)));
+            remediation::record_finding(
+                &format!("account {name}"),
+                "has a password or is locked",
+                false,
+                &note,
+            );
         }
 
-        let lock_root = root_needs_lock(user_ops::password_state("root").await.as_deref());
-
-        result.items_attempted = (usize::from(lock_root)
-            + passwordless.len()
-            + humans.len()
-            + sudo_entries.len()
-            + everyone.len()) as i32;
+        result.items_attempted =
+            (lock.len() + lock_password.len() + humans.len() + sudo_entries.len() + everyone.len())
+                as i32;
 
         if self.dry_run {
-            for name in &passwordless {
+            for name in lock {
                 ui::markup_line(&format!(
                     "[cyan]Would lock: {} [dim](no password set)[/][/]",
                     ui::escape(name)
                 ));
             }
-            if lock_root {
-                ui::markup_line("[cyan]Would lock: root [dim](no password set)[/][/]");
+            for name in lock_password {
+                ui::markup_line(&format!(
+                    "[cyan]Would lock the password of: {} [dim](no password set; not expired)[/][/]",
+                    ui::escape(name)
+                ));
             }
             for (path, entries) in &sudo_entries {
                 ui::markup_line(&format!(
@@ -635,7 +832,7 @@ impl Task for AccountPermissionsTask {
                 "DRY RUN: would lock {} passwordless accounts, age {} accounts, fix {} \
                  passwordless sudo files, and disable {} rules that give every account \
                  full sudo.",
-                passwordless.len(),
+                lock.len() + lock_password.len(),
                 humans.len(),
                 sudo_entries.len(),
                 everyone.iter().map(|(_, r)| r.len()).sum::<usize>()
@@ -644,16 +841,7 @@ impl Task for AccountPermissionsTask {
         }
 
         let mut failures: Vec<String> = Vec::new();
-        if lock_root {
-            match user_ops::lock("root", "root had no password at all").await {
-                Ok(()) => {
-                    result.items_succeeded += 1;
-                    ui::markup_line("[green]✓ Locked: root [dim](had no password)[/][/]");
-                }
-                Err(e) => failures.push(format!("root: {e}")),
-            }
-        }
-        for name in &passwordless {
+        for name in lock {
             // Locked, not given a password. A generated password would let the
             // account keep working with a credential nobody has been told, and
             // the README does not authorise it in the first place - locking is
@@ -663,6 +851,20 @@ impl Task for AccountPermissionsTask {
                     result.items_succeeded += 1;
                     ui::markup_line(&format!(
                         "[green]✓ Locked: {} [dim](had no password)[/][/]",
+                        ui::escape(name)
+                    ));
+                }
+                Err(e) => failures.push(format!("{name}: {e}")),
+            }
+        }
+        for name in lock_password {
+            // Root and service accounts are not expired: that would fail
+            // pam_unix's account stage and stop their cron jobs.
+            match user_ops::lock_password(name, "the account had no password at all").await {
+                Ok(()) => {
+                    result.items_succeeded += 1;
+                    ui::markup_line(&format!(
+                        "[green]✓ Locked the password of: {} [dim](had none; not expired)[/][/]",
                         ui::escape(name)
                     ));
                 }
@@ -751,11 +953,11 @@ impl Task for AccountPermissionsTask {
         result.message = format!(
             "{} passwordless accounts locked, {} accounts aged, {} sudoers files fixed, \
              {} sudo-for-everyone rules disabled; {} findings reported.",
-            passwordless.len(),
+            lock.len() + lock_password.len(),
             humans.len(),
             sudo_fixed,
             everyone_fixed,
-            doubles.len() + shells.len() + display_findings
+            doubles.len() + shells.len() + display_findings + kept.len() + orphans.len()
         );
         if !failures.is_empty() {
             result.error_details = Some(failures.join("; "));
@@ -767,15 +969,16 @@ impl Task for AccountPermissionsTask {
         // Only the things the task actually changed are verified. The findings
         // are reported, not remediated, so failing verification on them would
         // report the task as broken for correctly declining to act.
-        for account in user_ops::accounts().await.iter().filter(|a| a.is_human()) {
-            if user_ops::password_state(&account.name).await.as_deref() == Some("no password") {
-                return false;
-            }
+        // Protected and gated accounts are correct refusals, so only what the
+        // plan would still lock counts. An unreadable shadow changed nothing.
+        let sudo_texts = read_sudo_texts().await;
+        if let Some(plan) = empty_hash_plan_now(&user_ops::accounts().await, &sudo_texts).await
+            && !(plan.lock.is_empty() && plan.lock_password.is_empty())
+        {
+            return false;
         }
-        for path in sudo_ops::files().await {
-            if let Ok(text) = tokio::fs::read_to_string(&path).await
-                && !sudo_ops::passwordless_entries(&text).is_empty()
-            {
+        for (_, text) in &sudo_texts {
+            if !sudo_ops::passwordless_entries(text).is_empty() {
                 return false;
             }
         }
@@ -1122,5 +1325,188 @@ AutomaticLogin=perry
         let (a, g, sh) = usable_alice();
         let text = format!("Defaults !lecture\n{STOCK_SUDOERS}");
         assert!(verdict(&text, &a, &g, Some(&sh), None).is_ok());
+    }
+
+    // --- UBTU-22-611065: every blank shadow entry -------------------------
+
+    fn plan(
+        sh: &[(&str, &str)],
+        accounts: &[Account],
+        protected: &[(&str, &str)],
+        full: &[&str],
+        admins: Result<Vec<String>, String>,
+    ) -> EmptyHashPlan {
+        let protected: Vec<(String, String)> = protected
+            .iter()
+            .map(|(n, w)| (n.to_string(), w.to_string()))
+            .collect();
+        let full: Vec<String> = full.iter().map(|n| n.to_string()).collect();
+        empty_hash_plan(&shadow(sh), accounts, &protected, &full, &admins)
+    }
+
+    fn carol() -> Result<Vec<String>, String> {
+        Ok(vec!["carol".to_string()])
+    }
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn every_blank_shadow_entry_is_locked_by_kind() {
+        let mut liv = person("liv", 999, 999, "/bin/bash");
+        liv.home = "/home/liv".to_string();
+        let accounts = [
+            person("alice", 1000, 1000, "/bin/bash"),
+            liv,
+            account("daemon", 1, "/usr/sbin/nologin"),
+            person("bob", 1001, 1001, "/bin/bash"),
+        ];
+        let p = plan(
+            &[
+                ("alice", "no password"),
+                ("liv", "no password"),
+                ("daemon", "no password"),
+                ("bob", "set"),
+            ],
+            &accounts,
+            &[],
+            &[],
+            carol(),
+        );
+        assert_eq!(p.lock, names(&["alice", "liv"]));
+        assert_eq!(p.lock_password, names(&["daemon"]));
+        assert!(p.kept.is_empty() && p.orphans.is_empty());
+    }
+
+    #[test]
+    fn a_blank_root_is_password_locked_not_expired() {
+        let accounts = [account("root", 0, "/bin/bash")];
+        let p = plan(&[("root", "no password")], &accounts, &[], &[], carol());
+        assert_eq!(p.lock_password, names(&["root"]));
+        assert!(p.lock.is_empty());
+    }
+
+    #[test]
+    fn a_root_with_a_password_or_already_locked_is_left_alone() {
+        let accounts = [account("root", 0, "/bin/bash")];
+        for state in ["set", "locked"] {
+            let p = plan(&[("root", state)], &accounts, &[], &[], carol());
+            assert_eq!(p, EmptyHashPlan::default(), "{state}");
+        }
+    }
+
+    #[test]
+    fn the_invoking_and_auto_login_accounts_are_never_locked() {
+        let accounts = [
+            person("kirk", 1000, 1000, "/bin/bash"),
+            person("perry", 1001, 1001, "/bin/bash"),
+        ];
+        let p = plan(
+            &[("kirk", "no password"), ("perry", "no password")],
+            &accounts,
+            &[("kirk", "runs the tool"), ("perry", "auto-login")],
+            &[],
+            carol(),
+        );
+        assert!(p.lock.is_empty() && p.lock_password.is_empty());
+        assert_eq!(
+            p.kept,
+            vec![
+                ("kirk".to_string(), "runs the tool".to_string()),
+                ("perry".to_string(), "auto-login".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn root_and_sudo_accounts_stay_blank_when_no_usable_admin_remains() {
+        let accounts = [
+            account("root", 0, "/bin/bash"),
+            person("dave", 1000, 1000, "/bin/bash"),
+            person("erin", 1001, 1001, "/bin/bash"),
+            account("daemon", 1, "/usr/sbin/nologin"),
+        ];
+        for admins in [Ok(vec![]), Err("x".to_string())] {
+            let is_err = admins.is_err();
+            let p = plan(
+                &[
+                    ("root", "no password"),
+                    ("dave", "no password"),
+                    ("erin", "no password"),
+                    ("daemon", "no password"),
+                ],
+                &accounts,
+                &[],
+                &["dave"],
+                admins,
+            );
+            let kept: Vec<&str> = p.kept.iter().map(|(n, _)| n.as_str()).collect();
+            assert_eq!(kept, ["root", "dave"]);
+            if is_err {
+                assert!(p.kept.iter().all(|(_, why)| why.contains('x')));
+            }
+            assert_eq!(p.lock, names(&["erin"]));
+            assert_eq!(p.lock_password, names(&["daemon"]));
+        }
+    }
+
+    #[test]
+    fn a_shadow_entry_without_an_account_is_reported_not_locked() {
+        let p = plan(&[("ghost", "no password")], &[], &[], &[], carol());
+        assert_eq!(p.orphans, names(&["ghost"]));
+        assert!(p.lock.is_empty() && p.lock_password.is_empty() && p.kept.is_empty());
+    }
+
+    #[test]
+    fn an_unsafe_name_is_reported_not_passed_to_usermod() {
+        let accounts = [account("-rf", 1, "/usr/sbin/nologin")];
+        let p = plan(&[("-rf", "no password")], &accounts, &[], &[], carol());
+        assert_eq!(p.kept.len(), 1);
+        assert!(p.lock.is_empty() && p.lock_password.is_empty());
+    }
+
+    #[test]
+    fn a_repeated_shadow_entry_is_planned_once() {
+        let accounts = [person("alice", 1000, 1000, "/bin/bash")];
+        let p = plan(
+            &[("alice", "no password"), ("alice", "no password")],
+            &accounts,
+            &[],
+            &[],
+            carol(),
+        );
+        assert_eq!(p.lock, names(&["alice"]));
+    }
+
+    #[test]
+    fn full_sudo_accounts_never_rely_on_the_everyone_rule() {
+        let accounts = [person("alice", 1000, 1000, "/bin/bash")];
+        let g = sudo_group(27, &["alice"]);
+        assert!(full_sudo_accounts(&["ALL ALL=(ALL) ALL\n".to_string()], &accounts, &g).is_empty());
+        assert_eq!(
+            full_sudo_accounts(&[STOCK_SUDOERS.to_string()], &accounts, &g),
+            names(&["alice"])
+        );
+    }
+
+    #[test]
+    fn usable_sudo_admins_refuses_what_it_cannot_confirm() {
+        let accounts = [person("alice", 1000, 1000, "/bin/bash")];
+        let g = sudo_group(27, &["alice"]);
+        let stock = [STOCK_SUDOERS.to_string()];
+        assert!(usable_sudo_admins(&stock, &accounts, &g, None).is_err());
+        let alias = ["User_Alias ADMINS = alice\n".to_string()];
+        let sh = shadow(&[("alice", "set")]);
+        assert!(usable_sudo_admins(&alias, &accounts, &g, Some(&sh)).is_err());
+        let locked = shadow(&[("alice", "locked")]);
+        assert_eq!(
+            usable_sudo_admins(&stock, &accounts, &g, Some(&locked)),
+            Ok(vec![])
+        );
+        assert_eq!(
+            usable_sudo_admins(&stock, &accounts, &g, Some(&sh)),
+            Ok(names(&["alice"]))
+        );
     }
 }
