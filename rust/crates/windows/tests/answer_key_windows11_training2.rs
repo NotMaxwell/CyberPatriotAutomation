@@ -37,7 +37,7 @@ use pinnacle_core::models::{
 use pinnacle_core::platform::{Platform, TaskSpec};
 use pinnacle_core::software_matching::{matches, resolve_package_id};
 use pinnacle_windows::Windows;
-use pinnacle_windows::knowledge::{ALWAYS_PROHIBITED, PACKAGE_IDS, REGISTRY_SETTINGS};
+use pinnacle_windows::knowledge::{ALWAYS_PROHIBITED, PACKAGE_IDS, REGISTRY_SETTINGS, RegValue};
 use pinnacle_windows::readme_services;
 use pinnacle_windows::tasks::prohibited_media::{FoundFile, ProhibitedMediaTask};
 use pinnacle_windows::tasks::software_update::InstalledApp;
@@ -108,11 +108,11 @@ fn build(flag: &str) -> Box<dyn Task> {
 }
 
 /// The registry row for `(path, name)`, as its value.
-fn registry_value(path: &str, name: &str) -> Option<&'static str> {
+fn registry_value(path: &str, name: &str) -> Option<RegValue> {
     REGISTRY_SETTINGS
         .iter()
-        .find(|(p, n, ..)| p.eq_ignore_ascii_case(path) && n.eq_ignore_ascii_case(name))
-        .map(|(_, _, _, value, _)| *value)
+        .find(|s| s.path.eq_ignore_ascii_case(path) && s.name.eq_ignore_ascii_case(name))
+        .map(|s| s.value)
 }
 
 const POLICIES_SYSTEM: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
@@ -380,7 +380,10 @@ fn item_13_smb_client_signing_is_handled_by_local_security_policy() {
 /// *is* required: `DisableCAD = 0`.
 #[test]
 fn item_14_ctrl_alt_del_is_required() {
-    assert_eq!(registry_value(POLICIES_SYSTEM, "DisableCAD"), Some("0"));
+    assert_eq!(
+        registry_value(POLICIES_SYSTEM, "DisableCAD"),
+        Some(RegValue::Dword(0))
+    );
 }
 
 /// **15) Windows Remote Management service does not send or receive
@@ -392,10 +395,14 @@ fn item_15_winrm_refuses_unencrypted_traffic() {
         let path = format!(r"{WINRM}\{side}");
         assert_eq!(
             registry_value(&path, "AllowUnencryptedTraffic"),
-            Some("0"),
+            Some(RegValue::Dword(0)),
             "{side}"
         );
-        assert_eq!(registry_value(&path, "AllowBasic"), Some("0"), "{side}");
+        assert_eq!(
+            registry_value(&path, "AllowBasic"),
+            Some(RegValue::Dword(0)),
+            "{side}"
+        );
     }
 }
 
@@ -415,7 +422,7 @@ fn item_16_firewall_task_is_registered() {
 fn item_17_remote_desktop_is_denied_when_the_readme_does_not_need_it() {
     assert_eq!(
         registry_value(TERMINAL_SERVER, "fDenyTSConnections"),
-        Some("1")
+        Some(RegValue::Dword(1))
     );
     assert!(!readme_services::is_remote_desktop_required(
         Some(&readme())

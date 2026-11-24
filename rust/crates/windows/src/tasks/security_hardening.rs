@@ -1,6 +1,8 @@
 //! Apply additional security hardening settings via registry and system config.
 
-use crate::knowledge::{FEATURES_TO_DISABLE, REGISTRY_SETTINGS, REMOTE_DESKTOP_VALUES};
+use crate::knowledge::{
+    FEATURES_TO_DISABLE, REGISTRY_SETTINGS, REMOTE_DESKTOP_VALUES, RegValue, RegistrySetting,
+};
 use crate::readme_services;
 use crate::registry_ops;
 use crate::service_ops;
@@ -287,7 +289,13 @@ impl SecurityHardeningTask {
         );
         bar.set_message("Applying registry settings...");
 
-        for (path, name, ty, value, description) in REGISTRY_SETTINGS {
+        for setting in REGISTRY_SETTINGS {
+            let RegistrySetting {
+                path,
+                name,
+                value,
+                description,
+            } = setting;
             // Leave Remote Desktop alone when the README calls it critical.
             // Service management already protects TermService in that case;
             // denying connections here as well would leave the service running
@@ -304,15 +312,12 @@ impl SecurityHardeningTask {
                 continue;
             }
 
-            // The table is all REG_DWORD today; a REG_SZ added later must not be
-            // silently written as a number, so it is failed loudly instead.
-            let Some(parsed) = (*ty == "REG_DWORD")
-                .then(|| value.parse::<u32>().ok())
-                .flatten()
-            else {
+            // Only REG_DWORD is written today; a REG_SZ/REG_MULTI_SZ row must not
+            // be written as a number, so it is failed loudly until registry_ops
+            // can prove those types.
+            let RegValue::Dword(parsed) = *value else {
                 issues.push(format!(
-                    "Cannot set {description} ({path}\\{name}): \
-                     unsupported type {ty} with value {value}"
+                    "Cannot set {description} ({path}\\{name}): {value} is not handled yet"
                 ));
                 fail_count += 1;
                 bar.inc(1);

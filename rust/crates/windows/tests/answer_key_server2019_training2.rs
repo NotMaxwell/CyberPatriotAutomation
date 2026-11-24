@@ -38,7 +38,8 @@ use pinnacle_core::platform::{Platform, TaskSpec};
 use pinnacle_core::software_matching::{matches, resolve_package_id};
 use pinnacle_windows::Windows;
 use pinnacle_windows::knowledge::{
-    ALWAYS_PROHIBITED, PACKAGE_IDS, REGISTRY_SETTINGS, REMOTE_DESKTOP_VALUES, SERVICE_NAME_MAP,
+    ALWAYS_PROHIBITED, PACKAGE_IDS, REGISTRY_SETTINGS, REMOTE_DESKTOP_VALUES, RegValue,
+    SERVICE_NAME_MAP,
 };
 use pinnacle_windows::readme_services;
 use pinnacle_windows::tasks::prohibited_media::{FoundFile, ProhibitedMediaTask};
@@ -93,11 +94,11 @@ fn build(flag: &str) -> Box<dyn Task> {
     (task_row(flag).build)(Some(&readme()))
 }
 
-fn registry_value(path: &str, name: &str) -> Option<&'static str> {
+fn registry_value(path: &str, name: &str) -> Option<RegValue> {
     REGISTRY_SETTINGS
         .iter()
-        .find(|(p, n, ..)| p.eq_ignore_ascii_case(path) && n.eq_ignore_ascii_case(name))
-        .map(|(_, _, _, value, _)| *value)
+        .find(|s| s.path.eq_ignore_ascii_case(path) && s.name.eq_ignore_ascii_case(name))
+        .map(|s| s.value)
 }
 
 const LSA: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa";
@@ -282,15 +283,24 @@ fn item_10_lockout_window_and_duration_are_at_least_four_minutes() {
 /// **11) Limit local use of blank passwords to console only [enabled].**
 #[test]
 fn item_11_blank_passwords_are_limited_to_the_console() {
-    assert_eq!(registry_value(LSA, "LimitBlankPasswordUse"), Some("1"));
+    assert_eq!(
+        registry_value(LSA, "LimitBlankPasswordUse"),
+        Some(RegValue::Dword(1))
+    );
 }
 
 /// **12) Do not allow anonymous enumeration of SAM accounts and shares
 /// [enabled].** Two values: SAM accounts and shares.
 #[test]
 fn item_12_anonymous_enumeration_is_refused() {
-    assert_eq!(registry_value(LSA, "restrictanonymoussam"), Some("1"));
-    assert_eq!(registry_value(LSA, "restrictanonymous"), Some("1"));
+    assert_eq!(
+        registry_value(LSA, "restrictanonymoussam"),
+        Some(RegValue::Dword(1))
+    );
+    assert_eq!(
+        registry_value(LSA, "restrictanonymous"),
+        Some(RegValue::Dword(1))
+    );
 }
 
 /// **13) Audit Security State Change [Success].** Advanced audit policy, Policy
@@ -320,8 +330,14 @@ fn item_14_firewall_task_is_registered() {
 /// and an auto-install option.
 #[test]
 fn item_15_windows_update_is_enabled() {
-    assert_eq!(registry_value(WINDOWS_UPDATE_AU, "NoAutoUpdate"), Some("0"));
-    assert_eq!(registry_value(WINDOWS_UPDATE_AU, "AUOptions"), Some("4"));
+    assert_eq!(
+        registry_value(WINDOWS_UPDATE_AU, "NoAutoUpdate"),
+        Some(RegValue::Dword(0))
+    );
+    assert_eq!(
+        registry_value(WINDOWS_UPDATE_AU, "AUOptions"),
+        Some(RegValue::Dword(4))
+    );
 }
 
 /// **16) File share greybeard disabled.** Not one of `ADMIN$`, `C$`, `IPC$`,
@@ -482,7 +498,7 @@ fn penalty_02_remote_desktop_is_protected_when_the_readme_requires_it() {
     // The default the README is overriding exists, so the protection matters.
     assert_eq!(
         registry_value(TERMINAL_SERVER, "fDenyTSConnections"),
-        Some("1")
+        Some(RegValue::Dword(1))
     );
     assert!(REMOTE_DESKTOP_VALUES.contains(&"fDenyTSConnections"));
     assert!(
