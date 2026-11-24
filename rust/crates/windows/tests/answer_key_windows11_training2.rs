@@ -25,12 +25,12 @@
 //! media task's `is_prohibited_file`, plus the `knowledge` tables and
 //! `readme_services`. The exceptions, pinned at the task row and listed in
 //! [`PRIVATE_DECISION`], are the decisions that live inside `execute()` or in
-//! async methods that also change the machine (the authorised-account diff, the
+//! async methods that also change the machine (the authorised-account deletion diff, the
 //! Guest and password-expiry steps, SMB signing and firewall profiles).
 
 use pinnacle_core::Task;
 use pinnacle_core::models::{
-    AuthorizedUser, PasswordPolicyStandards, ReadmeData, SoftwareRequirement,
+    AccountInfo, AuthorizedUser, PasswordPolicyStandards, ReadmeData, SoftwareRequirement,
 };
 use pinnacle_core::platform::{Platform, TaskSpec};
 use pinnacle_core::software_matching::{matches, resolve_package_id};
@@ -39,6 +39,7 @@ use pinnacle_windows::knowledge::{ALWAYS_PROHIBITED, PACKAGE_IDS, REGISTRY_SETTI
 use pinnacle_windows::readme_services;
 use pinnacle_windows::tasks::prohibited_media::{FoundFile, ProhibitedMediaTask};
 use pinnacle_windows::tasks::software_update::InstalledApp;
+use pinnacle_windows::tasks::user_management::{AdminChange, admin_changes};
 use pinnacle_windows::tasks::{
     parse_choco_outdated, password_policy, security_hardening, software_management, software_update,
 };
@@ -234,7 +235,8 @@ fn item_06_penguru_is_to_be_created() {
 
 /// **7) Change unauthorized administrator jchutney to standard user.** An
 /// authorised *user* who is not an authorised administrator: he keeps his
-/// account, loses `Administrators`. Pinned at the README shape and task row.
+/// account, loses `Administrators`. The demotion decision is tested through
+/// `admin_changes`.
 #[test]
 fn item_07_jchutney_is_a_user_but_not_an_administrator() {
     assert_user_not_admin("jchutney");
@@ -251,6 +253,31 @@ fn assert_user_not_admin(name: &str) {
     assert!(data.users.iter().any(|u| u.username == name));
     assert!(!data.administrators.iter().any(|u| u.username == name));
     assert!(task_row("--user-management").needs_readme);
+
+    // The decision itself: everyone starts as an administrator, and only the
+    // account the README does not list as one is demoted.
+    let admin = |n: &str| AccountInfo {
+        username: n.to_string(),
+        is_admin: true,
+        is_enabled: true,
+        ..Default::default()
+    };
+    let mut accounts: Vec<AccountInfo> = data
+        .administrators
+        .iter()
+        .map(|a| admin(&a.username))
+        .collect();
+    accounts.push(admin(name));
+    let admins: std::collections::HashSet<String> = data
+        .administrators
+        .iter()
+        .map(|a| a.username.to_lowercase())
+        .collect();
+    let system = ["administrator".to_string()].into_iter().collect();
+    assert_eq!(
+        admin_changes(&accounts, &admins, &system),
+        Some(vec![AdminChange::Remove(name.to_string())])
+    );
 }
 
 /// **9) User sswailem password expires.** Account Permissions clears
@@ -641,7 +668,7 @@ const NOT_AUTOMATED: &[(u32, &str)] = &[
 const PRIVATE_DECISION: &[(&str, &str)] = &[
     ("3", "account_permissions.rs: Guest check inside execute()"),
     (
-        "4-8",
+        "4-6",
         "user_management.rs: the authorised-set diff inside async methods",
     ),
     (

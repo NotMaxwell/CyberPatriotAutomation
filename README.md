@@ -151,7 +151,7 @@ so `--help` and a run log read the same way on either.
 |---|---|---|
 | Password Policy | `-p` | 14-char minimum, 60-day age, 24 history, 5-attempt lockout (a threshold of 1–4 is raised to 5), complexity on, no reversible encryption |
 | Account Permissions | `-a` | Disables Guest, turns off "password never expires", reports surplus admins |
-| User Management | `-u` | Deletes unauthorised accounts, fixes admin membership, resets passwords, creates required users and groups |
+| User Management | `-u` | Deletes unauthorised accounts, fixes admin membership (never on an empty README roster), resets passwords, creates required users and groups |
 | Service Management | `-s` | Disables 60+ insecure services, protects 20 critical ones, kills SMB1 and Telnet |
 | Audit Policy | `-t` | All 9 audit categories to success+failure, 20 security registry values, PowerShell logging, event log sizing |
 | Firewall | `-f` | Enables all profiles, blocks 26 ports, disables risky rules, turns on logging |
@@ -171,7 +171,7 @@ so `--help` and a run log read the same way on either.
 |---|---|---|
 | Password Policy | `-p` | `pam_pwquality` complexity (installed if missing), `PASS_MIN_LEN`; `faillock` lockout and `pwhistory` password history via `pam-auth-update`, rolled back if the order is unsafe; strips `nullok`; puts `minlen` and `remember` on the PAM lines; reports PAM lines that skip the password check |
 | Account Permissions | `-a` | Locks passwordless accounts (root included), applies ageing, removes sudo `NOPASSWD` (keeping the rule), turns off LightDM guest sessions; reports duplicate uid 0, service accounts with shells and display-manager auto-login |
-| User Management | `-u` | Deletes unauthorised accounts (keeping home directories), including people hidden below uid 1000; fixes `sudo` membership; creates required users and groups and adds the README's group members |
+| User Management | `-u` | Deletes unauthorised accounts (keeping home directories), including people hidden below uid 1000; fixes `sudo` membership (never on an empty README roster); creates required users and groups and adds the README's group members |
 | Service Management | `-s` | Masks 58 insecure units, protects the README's critical ones and the scoring engine |
 | Audit Policy | `-t` | Installs and enables `auditd` and `rsyslog`, writes 34 audit rules and tunes retention |
 | Firewall | `-f` | Enables `ufw` with default-deny inbound, opening only what the README needs |
