@@ -45,7 +45,7 @@ that section and the CSV rows; the queue holds only order and dependencies.
 | P1a | win | WG03 | merged `2c0fdfa` | Turn the REGISTRY_SETTINGS 5-tuple into a `RegistrySetting` struct with a `RegValue` enum (Dword/Sz/MultiSz) and const-fn constructors. No behaviour change: an insta snapshot of every row, taken before conversion, must not change. No `stig` field yet (S2). |
 | P1b | win | P1a | merged `11b0bd9` | (Read half; split by the planner.) REG_SZ/REG_MULTI_SZ through registry_ops with read-back proof: a typed `read_value` (Absent is readable), native `get_raw`/`set_multi_string`, `apply_setting` dispatcher; bound native `get_string` to its buffer (reads past end today); extend `every_registry_row_can_actually_be_applied`. |
 | P1b2 | win | P1b | merged `168bd4b` | REG_SZ/REG_MULTI_SZ writers with read-back proof, an `apply_setting` dispatcher used by `apply_registry_settings`, and an extended `every_registry_row_can_actually_be_applied` (brief: `.assemblyline/plans/P1b.md` § Open questions). |
-| P1c | win | P1b2 | todo | NullSessionPipes/NullSessionShares written as REG_MULTI_SZ (empty), not REG_DWORD 0; existing DWORD values are repaired. Empty everywhere (CyberPatriot images aren't DCs). Patch bump. |
+| P1c | win | P1b2 | merged `afcfe1c` | NullSessionPipes/NullSessionShares written as REG_MULTI_SZ (empty), not REG_DWORD 0; existing DWORD values are repaired. Empty everywhere (CyberPatriot images aren't DCs). Patch bump. |
 | WG01 | win | P1c | todo | See `docs/stig/win11-gaps.md` § WG01.  |
 | WG02 | win | WG01 | todo | See `docs/stig/win11-gaps.md` § WG02.  |
 | WG04 | win | WG02 | todo | See `docs/stig/win11-gaps.md` § WG04.  |

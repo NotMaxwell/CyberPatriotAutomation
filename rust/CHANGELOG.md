@@ -42,6 +42,17 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.27.1
+
+### Fixed
+
+- Windows: `NullSessionPipes` and `NullSessionShares` are written as an empty
+  `REG_MULTI_SZ`, not `REG_DWORD 0`, which is the value Windows reads for
+  these lists (P1c). A `REG_DWORD` left by an earlier version is detected and
+  repaired. Multi-string compliance is compared structurally, item by item,
+  instead of by text, so a value that reads back with the same items is not
+  rewritten. Empty everywhere: CyberPatriot images aren't domain controllers.
+
 ## 1.27.0
 
 ### Added
