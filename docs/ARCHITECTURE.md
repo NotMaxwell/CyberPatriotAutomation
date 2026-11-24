@@ -268,7 +268,7 @@ is no row for it — and a test asserts that.
 | `--service-management`, `-s` | Service Management | `systemctl` mask/enable |
 | `--audit-policy`, `-t` | Audit Policy | `auditd`, `rsyslog`, `rules.d` |
 | `--firewall`, `-f` | Firewall | `ufw` |
-| `--security-hardening`, `-H` | Security Hardening | `sysctl.d`, `sshd_config.d/00-pinnacle.conf`, `login.defs`, `modprobe.d`, banners; contrary lines in `sysctl.conf`, `sshd_config` and other drop-ins rewritten; Apache `security.conf` |
+| `--security-hardening`, `-H` | Security Hardening | `sysctl.d`, `sshd_config.d/00-pinnacle.conf`, `login.defs`, `modprobe.d`, banners; contrary lines in `sysctl.conf`, `sshd_config` and other drop-ins rewritten; Apache `security.conf`; `audit=1` in `/etc/default/grub`, then `update-grub` |
 | `--media-scan`, `-m` | Prohibited Media | filesystem scan of `/home`, `/root`, `/srv`, `/opt`, `/tmp`; hacking-tool names also under `/usr/games` and `/usr/local`; critical services' data report-only |
 | `--software-updates` | Software Updates | `apt upgrade`, `unattended-upgrades`; `mintupdate-automation upgrade enable` on Linux Mint |
 | `--backdoors` | Backdoor Listeners | `ss -Htlnup`, `/proc/<pid>`, `dpkg -S`; kill, delete, cron and unit clean-up (§4.16) |
@@ -295,7 +295,7 @@ in the same shape, and the parser already recognised `ubuntu`, `debian`,
 | Table | Linux | Windows |
 |---|--:|--:|
 | Hardening settings | 72 | 46 |
-| Prohibited services | 58 | 55 |
+| Prohibited services | 60 | 55 |
 | Audit rules | 34 | 9 categories |
 | Kernel modules blocked | 14 | n/a |
 | Scored file modes | 16 | n/a |
@@ -354,6 +354,16 @@ The comments it leaves in place of a changed line spell neither `NOPASSWD` nor
 runs) rather than beside the file,
 because the STIG's check (`egrep -iR` over `/etc/sudoers.d`) also matches
 comments and backup files.
+
+**The boot changes leave reboot and the GUI login alone.** Masking
+`ctrl-alt-del.target` shadows the alias name only, so `reboot.target` (used by
+`systemctl reboot` and the desktop menu) still loads, and under X the key never
+reaches PID 1 at all. `audit=1` goes into `/etc/default/grub` itself, because the
+STIG greps that file, keeping every existing argument. `update-grub` runs only
+when a kernel entry lacks it, the edit is rolled back if `update-grub` fails, and
+`grub.cfg`'s 0600 mode is restored afterwards. No GRUB password is ever set
+(UBTU-22-212010): with `set superusers`, Ubuntu's menu entries ask for it at
+every boot, and the image can't reboot unattended.
 
 Media files are also reported rather than deleted unless the README's scenario
 text actually prohibits them — a round set at a media production company does

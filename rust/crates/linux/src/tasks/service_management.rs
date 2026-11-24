@@ -264,6 +264,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_console_reboot_key_and_crash_dumps_are_masked_by_default() {
+        let task = ServiceManagementTask::new();
+        let units = task.units_to_mask();
+        for wanted in ["ctrl-alt-del.target", "kdump-tools.service"] {
+            assert!(
+                units.iter().any(|(u, _)| *u == wanted),
+                "{wanted} not masked"
+            );
+        }
+    }
+
+    #[test]
+    fn a_readme_that_needs_kdump_keeps_it() {
+        let mut task = ServiceManagementTask::new();
+        task.set_readme_data(readme(&["kdump-tools.service"]));
+        let units = task.units_to_mask();
+        assert!(!units.iter().any(|(u, _)| *u == "kdump-tools.service"));
+        assert!(units.iter().any(|(u, _)| *u == "ctrl-alt-del.target"));
+    }
+
     #[tokio::test]
     async fn a_dry_run_reports_without_masking_anything() {
         let _dry_run = pinnacle_core::run_log::dry_run_for_test();
