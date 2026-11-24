@@ -38,7 +38,9 @@ files the plan names.
 
 When the manager sends `<handoff>/reviews/<chunk>-r<N>.md`, take each
 finding in turn. Fix it, or rebut it with evidence in
-`<handoff>/reviews/<chunk>-r<N>-response.md`. Blockers and majors must be
+`.assemblyline/reviews/<chunk>-r<N>-response.md` **inside your worktree**
+(a worktree agent may be refused writes outside its tree) and give that path
+in your report. Blockers and majors must be
 fixed or rebutted. Rerun the fast gate, then commit.
 
 ## Return to the manager (at most 8 lines)
