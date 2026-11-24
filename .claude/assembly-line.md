@@ -20,9 +20,11 @@ agents and hooks).
 - Queue file: `docs/stig/QUEUE.md`
 
 ## Gate
-All cargo commands share one target dir, so worktrees don't each do a cold
-build: prefix them with
-`CARGO_TARGET_DIR=/home/pinnacle/Dev/Work/CyberPatriotAutomation/rust/target`.
+Every checkout uses its **own** target dir (the default `rust/target`). Never set
+`CARGO_TARGET_DIR` to a shared path: cargo reuses test binaries across
+worktrees with another tree's `CARGO_MANIFEST_DIR` compiled in, which gave a
+false red after a worktree was deleted, and can give a false green while it
+exists (found in UG01 review r2). Run gates with `env -u CARGO_TARGET_DIR`.
 - Fast (coder): from `rust/`, run `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`.
   If you touched `crates/windows` or any `#[cfg(windows)]` code, also run
   `cargo clippy -p pinnacle-core -p pinnacle-windows -p pinnacle-cypat --all-targets --target x86_64-pc-windows-gnu -- -D warnings`.
