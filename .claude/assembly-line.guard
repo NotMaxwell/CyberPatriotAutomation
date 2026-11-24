@@ -1,8 +1,8 @@
 # AssemblyLine guard rules: <deny ERE><TAB><unless ERE or -><TAB><reason>
 # Lines starting with # are ignored. Fields are separated by a single TAB.
-(^|[;&|(]|[[:space:]])sudo[[:space:]]	-	no sudo from agents; ask the user to run it with `! <command>`
-(^|[;&|(]|[[:space:]])git[[:space:]]+push([[:space:]]|$)	-	push policy is local-only; the user pushes
-git[[:space:]]+push[[:space:]].*(--force|-f([[:space:]]|$))	-	never force-push
+(^|[;&|(]|\$\()[[:space:]]*sudo[[:space:]]	-	no sudo from agents; ask the user to run it with `! <command>`
+(^|[;&|(]|\$\()[[:space:]]*git[[:space:]]+push([[:space:]]|$)	-	push policy is local-only; the user pushes
+(^|[;&|(]|\$\()[[:space:]]*git[[:space:]]+push[[:space:]].*(--force|-f([[:space:]]|$))	-	never force-push
 git[[:space:]]+reset[[:space:]]+--hard[[:space:]]+(origin|HEAD~)	-	never discard committed work
 rm[[:space:]]+-[a-zA-Z]*r[a-zA-Z]*f?[[:space:]]+(/|~|\$HOME)([[:space:]]|$)	-	refusing to delete a root or home directory
 # --- PinnacleCyPat: the tasks really change the host. Never run them for real on a dev machine.
