@@ -460,7 +460,8 @@ benchmarks:
 
 **How it reads the current policy.** On Windows it calls `NetUserModalsGet`
 through the native layer — levels 0 and 3, for the password and lockout halves
-respectively, through `policy_ops::read_policy`. It falls back to parsing `net accounts` only when that call fails.
+respectively, through `policy_ops::read_policy`. It falls back to parsing
+`net accounts` only when that call fails.
 
 > The fallback is a fallback for a reason. `net accounts` prints a localised
 > table, so on a non-English image every line match fails, the policy stays at
@@ -474,12 +475,12 @@ from UTF-16, looking for `PasswordComplexity = 1` and `ClearTextPassword = 0`.
 **How it applies changes.** One `policy_ops` setter per numeric value (netapi32,
 with a `net accounts` fallback), each issued only when the current value falls
 short. Complexity and reversible encryption have no setter, so
-`policy_ops::set_system_access` imports a one-key secedit template into a fresh
-database and proves it with a new `secedit /export`:
+`policy_ops::set_system_access` imports a one-key secedit template into a fresh,
+uniquely named database (`/overwrite`) and proves it with a new `secedit /export`:
 
 ```
 [Unicode] Unicode=yes / [System Access] ClearTextPassword = 0 / [Version] ...
-secedit /configure /db <fresh.sdb> /cfg <template.inf> /areas SECURITYPOLICY
+secedit /configure /db <fresh.sdb> /cfg <template.inf> /areas SECURITYPOLICY /overwrite
 ```
 
 Each `[System Access]` key is decided on its own (`system_access_writes`):
@@ -487,8 +488,8 @@ reversible encryption used to be cleared only when complexity was off. The
 temp files are deleted afterwards, on the success and failure paths.
 
 **Verify.** Re-reads the policy and checks minimum length, maximum age (non-zero
-*and* within target), complexity, reversible encryption, and lockout threshold (non-zero *and* within
-target). The non-zero checks matter: 0 means "no limit" for both, which would
+*and* within target), complexity, reversible encryption, and lockout threshold
+(non-zero *and* within target). The non-zero checks matter: 0 means "no limit" for both, which would
 otherwise pass a naive `<=` comparison.
 
 ---

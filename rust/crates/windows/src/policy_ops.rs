@@ -278,25 +278,43 @@ pub async fn read_system_access(key: &str) -> Option<String> {
 }
 
 async fn configure_system_access(key: &str, value: u32) -> Result<(), String> {
+    use std::io::Write;
+    // A unique name per run, so a leftover or planted file under a predictable
+    // name is never picked up (`%TEMP%` is `C:\Windows\Temp` under SYSTEM, where
+    // other accounts can create files).
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let stem = format!("pinnacle_secedit_apply_{}_{stamp}", std::process::id());
     let dir = std::env::temp_dir();
-    let inf = dir.join("pinnacle_secedit_apply.inf");
-    let db = dir.join("pinnacle_secedit_apply.sdb");
-    let jfm = dir.join("pinnacle_secedit_apply.jfm");
+    let inf = dir.join(format!("{stem}.inf"));
+    let db = dir.join(format!("{stem}.sdb"));
+    let jfm = dir.join(format!("{stem}.jfm"));
     let cleanup = || {
         for f in [&inf, &db, &jfm] {
             let _ = std::fs::remove_file(f);
         }
     };
-    // A stale database merges an old template into this one.
+    // Belt and braces: remove anything under these names, and refuse to go on
+    // if it is still there. A stale database would merge an old template.
     cleanup();
-    if let Err(e) = std::fs::write(&inf, encode_utf16le(&system_access_template(key, value))) {
+    if db.exists() || inf.exists() {
+        return Err(format!("could not clear a stale secedit file for {key}"));
+    }
+    // `create_new` fails if the file appeared since, rather than using it.
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&inf)
+        .and_then(|mut f| f.write_all(&encode_utf16le(&system_access_template(key, value))));
+    if let Err(e) = written {
         cleanup();
         return Err(e.to_string());
     }
     let (ok, _o, error) = command::execute(
         "secedit",
         Some(&format!(
-            "/configure /db \"{}\" /cfg \"{}\" /areas SECURITYPOLICY /quiet",
+            "/configure /db \"{}\" /cfg \"{}\" /areas SECURITYPOLICY /overwrite /quiet",
             db.to_string_lossy(),
             inf.to_string_lossy()
         )),
@@ -484,6 +502,24 @@ mod tests {
         assert!(text.starts_with("[Unicode]"));
         assert_eq!(
             system_access_value(&text, "PasswordComplexity").as_deref(),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn a_utf16be_export_decodes() {
+        let mut bytes = vec![0xFE, 0xFF];
+        bytes.extend(EXPORT.encode_utf16().flat_map(|u| u.to_be_bytes()));
+        assert_eq!(
+            system_access_value(&decode_inf(&bytes), "ClearTextPassword").as_deref(),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn a_utf8_export_without_bom_decodes() {
+        assert_eq!(
+            system_access_value(&decode_inf(EXPORT.as_bytes()), "ClearTextPassword").as_deref(),
             Some("1")
         );
     }
