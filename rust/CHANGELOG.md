@@ -29,9 +29,21 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   groups the Gap rows into chunks with Mint 21 (Cinnamon/LightDM) notes. CSV
   and docs only, no behaviour change to the binary.
 
-## 1.24.1
+## 1.24.2
 
 ### Fixed
+
+- **Linux SSH idle check drops unresponsive clients within ten minutes.**
+  `ClientAliveCountMax` is now 1 instead of 0. On OpenSSH 8.2 and later a count
+  of 0 turns the check off, so a dead client was never dropped. Pinned by
+  `ssh_drops_unresponsive_clients_within_ten_minutes`.
+- **Linux sudoers repair no longer spells the dangerous tags in comments.** The
+  comments that replace `NOPASSWD:` and `Defaults !authenticate` now describe
+  the change in words, so a later scan for those tags does not match them.
+- **Linux sudoers backups go to `/var/backups/pinnacle-cypat`.** Each backup
+  mirrors the full source path and is kept outside `/etc/sudoers.d`, so sudo
+  never reads a backup as a config file. An existing backup is never
+  overwritten.
 
 - **User Management (Windows and Linux) refuses to demote or delete when the
   parsed README roster is empty.** An empty admin or user set means the README
