@@ -125,12 +125,13 @@ pub const HARDENING_SETTINGS: &[Setting] = &[
         value: "300",
         why: "idle sessions are closed rather than left open at an unlocked desk",
     },
+    // STIG: UBTU-22-255030
     Setting {
         path: SSHD_DROPIN,
         style: Style::Space,
         key: "ClientAliveCountMax",
-        value: "0",
-        why: "with the interval above, closes the session at five minutes idle",
+        value: "1",
+        why: "with the interval above, drops a client that misses one probe; 0 turns the check off on OpenSSH 8.2+",
     },
     Setting {
         path: SSHD_DROPIN,
@@ -1254,6 +1255,25 @@ mod tests {
             assert!(!s.why.is_empty(), "{} has no reason recorded", s.key);
             assert!(!s.value.is_empty(), "{} has no value", s.key);
         }
+    }
+
+    /// UBTU-22-255030 / 255035: on OpenSSH >= 8.2 a count of 0 turns
+    /// unresponsive-client termination off.
+    #[test]
+    fn ssh_drops_unresponsive_clients_within_ten_minutes() {
+        let find = |k: &str| {
+            HARDENING_SETTINGS
+                .iter()
+                .find(|s| s.path == SSHD_DROPIN && s.key == k)
+                .unwrap_or_else(|| panic!("{k} missing"))
+        };
+        assert_eq!(
+            find("ClientAliveCountMax").value,
+            "1",
+            "0 disables the check on OpenSSH >= 8.2"
+        );
+        let interval: u32 = find("ClientAliveInterval").value.parse().unwrap();
+        assert!((1..=600).contains(&interval));
     }
 
     /// The catastrophic case. `ccsclient` is the scoring engine; a prohibited

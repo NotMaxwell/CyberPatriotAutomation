@@ -348,6 +348,11 @@ result structurally — a successful `pam_unix` must jump past `authfail` and
 is the stock `%sudo` line with `NOPASSWD:` added; commenting it out would take
 sudo away from every administrator. Every edit is checked with `visudo -c` and
 reverted if it fails, and a configuration that already fails is not touched.
+The comments it leaves in place of a changed line spell neither `NOPASSWD` nor
+`!authenticate`, and the backup of each original goes to
+`/var/backups/pinnacle-cypat/sudoers.d` (0700/0600) rather than beside the file,
+because the STIG's check (`egrep -iR` over `/etc/sudoers.d`) also matches
+comments and backup files.
 
 Media files are also reported rather than deleted unless the README's scenario
 text actually prohibits them — a round set at a media production company does

@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // =============================================================================
 
-//! Makes sudo ask for a password: removes `NOPASSWD:` tags and comments out
-//! `Defaults !authenticate`, in `/etc/sudoers` and `/etc/sudoers.d/*`.
+//! Makes sudo ask for a password: removes `NOPASSWD:` tags and replaces
+//! `Defaults !authenticate` lines with a comment, in `/etc/sudoers` and
+//! `/etc/sudoers.d/*`.
 //!
 //! **The tag is removed, not the rule.** The usual plant is the stock line
 //! edited to `%sudo ALL=(ALL:ALL) NOPASSWD: ALL`. Commenting that out would take
@@ -17,6 +18,11 @@
 //! with `visudo -c` over the whole configuration and reverted if it fails, and a
 //! configuration that already fails the check is not touched at all - the
 //! error is someone else's and a second edit only obscures it.
+//!
+//! **Nothing it leaves behind spells the two tokens.** The comments it writes
+//! name neither one, and the backup of the original goes to [`BACKUP_DIR`],
+//! outside `/etc/sudoers.d`: the STIG's check greps that directory
+//! case-insensitively, recursively, and does not skip comments or backup files.
 
 use pinnacle_core::{command, remediation};
 
@@ -24,6 +30,25 @@ use crate::file_ops;
 
 pub const SUDOERS: &str = "/etc/sudoers";
 pub const SUDOERS_D: &str = "/etc/sudoers.d";
+
+/// Where the originals go before an edit. Not beside the file: a copy under
+/// `/etc/sudoers.d` still holds the planted tokens, and the STIG's
+/// `egrep -iR` (UBTU-22-432010/432011) recurses into it.
+pub const BACKUP_DIR: &str = "/var/backups/pinnacle-cypat/sudoers.d";
+
+/// Comment left where a `Defaults` line was removed. The wording avoids the
+/// two tokens because the STIG's `egrep -iR` matches comments too.
+const DEFAULTS_NOTE: &str = "# PinnacleCyPat disabled the Defaults line that stood here: it let sudo run without a password (the original is saved under /var/backups/pinnacle-cypat)";
+
+/// Comment left above a rule that lost its passwordless tag; same wording rule.
+const TAG_NOTE: &str = "# PinnacleCyPat made sudo ask for a password on the next line: its passwordless tag was removed";
+
+/// Where the backup of `path` goes: `/etc/sudoers` -> `<BACKUP_DIR>/sudoers`,
+/// `/etc/sudoers.d/x` -> `<BACKUP_DIR>/x`.
+pub fn backup_path(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    format!("{BACKUP_DIR}/{name}")
+}
 
 /// Is this sudoers line one that lets sudo run without a password?
 fn is_passwordless(line: &str) -> bool {
@@ -52,11 +77,9 @@ pub fn rewrite(original: &str) -> String {
             continue;
         }
         if line.trim_start().starts_with("Defaults") {
-            out.push(format!(
-                "# {line}    # disabled by PinnacleCyPat: it let sudo run without a password"
-            ));
+            out.push(DEFAULTS_NOTE.to_string());
         } else {
-            out.push("# PinnacleCyPat removed NOPASSWD from the next line".to_string());
+            out.push(TAG_NOTE.to_string());
             out.push(strip_nopasswd(line));
         }
     }
@@ -101,6 +124,28 @@ pub async fn files() -> Vec<String> {
     found
 }
 
+/// Keep the original in [`BACKUP_DIR`] (dir 0700, file 0600), written once so a
+/// second edit in the same run can't replace the pristine copy.
+async fn back_up(path: &str, original: &str) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let backup = backup_path(path);
+    if tokio::fs::try_exists(&backup).await.unwrap_or(false) {
+        return Ok(());
+    }
+    let fail = |e: std::io::Error| format!("could not write the backup {backup}: {e}");
+    tokio::fs::create_dir_all(BACKUP_DIR).await.map_err(fail)?;
+    // create_dir_all honours the umask; tighten every level we own.
+    for dir in ["/var/backups/pinnacle-cypat", BACKUP_DIR] {
+        tokio::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .await
+            .map_err(fail)?;
+    }
+    tokio::fs::write(&backup, original).await.map_err(fail)?;
+    tokio::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600))
+        .await
+        .map_err(fail)
+}
+
 async fn sudoers_valid() -> Result<(), String> {
     let (ok, out, err) = command::execute("visudo", Some("-c")).await;
     if ok {
@@ -143,7 +188,7 @@ pub async fn require_password(path: &str) -> Result<usize, String> {
                     "sudoers already fails visudo -c, so it was not touched: {e}"
                 ));
             }
-            file_ops::back_up(path, &original).await?;
+            back_up(path, &original).await?;
             file_ops::write_atomically(path, &rewrite(&original)).await?;
             if let Err(e) = sudoers_valid().await {
                 // Put it back before anything else runs sudo.
@@ -185,9 +230,9 @@ mod tests {
     }
 
     #[test]
-    fn defaults_not_authenticate_is_commented_out() {
+    fn defaults_not_authenticate_is_replaced_by_a_comment() {
         let out = rewrite("Defaults:bob !authenticate\nDefaults env_reset\n");
-        assert!(out.starts_with("# Defaults:bob !authenticate"), "{out}");
+        assert!(out.starts_with(DEFAULTS_NOTE), "{out}");
         assert!(out.contains("\nDefaults env_reset\n"));
         assert!(passwordless_entries(&out).is_empty());
     }
@@ -207,6 +252,39 @@ root\tALL=(ALL:ALL) ALL
 ";
         assert!(passwordless_entries(stock).is_empty());
         assert_eq!(rewrite(stock), stock);
+    }
+
+    /// Mirrors the STIG's `egrep -iR`, which matches comment lines too.
+    #[test]
+    fn rewritten_sudoers_never_spells_the_stig_grep_tokens() {
+        let input = "Defaults !authenticate\nDefaults:bob !authenticate\n%sudo\tALL=(ALL:ALL) NOPASSWD: ALL\nbob ALL = NOPASSWD: /bin/ls, NOPASSWD:NOEXEC: /bin/vi\n";
+        let out = rewrite(input).to_lowercase();
+        assert!(!out.contains("nopasswd"), "{out}");
+        assert!(!out.contains("!authenticate"), "{out}");
+    }
+
+    #[test]
+    fn each_changed_line_is_explained_by_a_comment() {
+        assert_eq!(
+            rewrite("%sudo\tALL=(ALL:ALL) NOPASSWD: ALL\n"),
+            format!("{TAG_NOTE}\n%sudo\tALL=(ALL:ALL) ALL\n")
+        );
+        for c in [DEFAULTS_NOTE, TAG_NOTE] {
+            assert!(c.starts_with("# PinnacleCyPat"));
+            assert!(c.contains("password"));
+            assert!(!file_ops::is_active(c));
+        }
+    }
+
+    /// A copy under /etc/sudoers.d would still match the STIG's recursive grep.
+    #[test]
+    fn backups_are_kept_outside_the_sudoers_directory() {
+        for p in ["/etc/sudoers", "/etc/sudoers.d/90-cloud-init-users"] {
+            let b = backup_path(p);
+            assert!(!b.starts_with(SUDOERS_D), "{b}");
+            assert!(!b.starts_with("/etc/sudoers"), "{b}");
+            assert!(b.starts_with(BACKUP_DIR), "{b}");
+        }
     }
 
     #[test]
