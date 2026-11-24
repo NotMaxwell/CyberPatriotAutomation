@@ -1689,6 +1689,14 @@ the `reg query` parser are pure functions tested on Linux, and the native path
 calls them, so the tested code is the code that runs. A `RegState` displays
 exactly like the matching table `RegValue`, so read-backs compare by text.
 
+`set_string_because`, `set_multi_string_because` and
+`apply_setting(&RegistrySetting)` prove REG_SZ and REG_MULTI_SZ writes by
+reading them back typed. A value of the wrong type (an old REG_DWORD 0 where a
+REG_MULTI_SZ belongs) or an absent value is rewritten. DWORD rows still use
+`set_dword_because`, so their ledger text is unchanged. The reg.exe fallback
+refuses data it cannot quote (a double quote, or an empty, NUL or `\0` item in
+a multi-string) rather than writing a wrong value.
+
 `ServiceOps` exposes a `ServiceState` enum — `Absent`, `Stopped`, `Running`,
 `Other` — where `Absent` is explicitly *not* a failure: a service that is not
 installed is already in the state the caller wanted.
@@ -1742,7 +1750,7 @@ second copy is a second thing to keep right.
 **The tables are tested, which is the other reason to centralise them.** A table
 is the one kind of code where a typo compiles perfectly. The checks: no registry
 value set twice, every row applicable (hive-qualified path, non-empty
-description, a REG_DWORD value, the only type applied until REG_SZ support lands), every name in the Remote Desktop
+description, data that reg.exe can carry and that reads back exactly as written, for REG_DWORD, REG_SZ or REG_MULTI_SZ), every name in the Remote Desktop
 skip list actually present in the settings table, no display name mapping to two
 services, no package name mapping to two ids, package ids shaped like Chocolatey
 ids, and every default prohibition having a package id. Every registry row is also
