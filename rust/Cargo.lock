@@ -2076,6 +2076,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "indicatif",
+ "insta",
  "pinnacle-core",
  "regex",
  "tokio",

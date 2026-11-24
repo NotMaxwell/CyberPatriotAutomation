@@ -508,6 +508,19 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    /// Every row, rendered. A row added, removed or changed shows up as a
+    /// snapshot diff, so a table edit is reviewed as data rather than lost in
+    /// a large hunk. Taken before the tuple-to-struct conversion, and
+    /// unchanged by it.
+    #[test]
+    fn every_registry_row_is_pinned_by_the_snapshot() {
+        let mut rendered = format!("{} rows\n", REGISTRY_SETTINGS.len());
+        for (path, name, ty, value, description) in REGISTRY_SETTINGS {
+            rendered.push_str(&format!("{path}\\{name} = {ty} {value} | {description}\n"));
+        }
+        insta::assert_snapshot!("registry_settings", rendered);
+    }
+
     /// Two rows writing the same value are a merge artefact, and the loser is
     /// silently dead.
     #[test]
