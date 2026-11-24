@@ -13,6 +13,7 @@
 - Audits user account permissions
 - Checks for unauthorized admin accounts
 - Verifies account security settings
+- Linux: disables sudoers rules giving every account full sudo (UBTU-22-654224); refuses when no person admin, or the invoking user, would keep sudo
 
 ### 3. User Management Task ✅
 - Deletes unauthorized users

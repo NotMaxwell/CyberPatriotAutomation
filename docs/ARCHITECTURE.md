@@ -263,7 +263,7 @@ is no row for it — and a test asserts that.
 | Flag | Task | Mechanism |
 |---|---|---|
 | `--password-policy`, `-p` | Password Policy | `pwquality.conf`, `faillock.conf`; `pam_faillock` and `pam_pwhistory` as `pam-auth-update` profiles (`pam_ops`); then `nullok` stripped and `minlen`/`remember` set on the `common-password` lines |
-| `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` (`sudo_ops`), uid-0 and display-manager audit; locks root if its password is blank |
+| `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` and `ALL ALL=…` rules (`sudo_ops`), uid-0 and display-manager audit; locks root if its password is blank |
 | `--user-management`, `-u` | User Management | `useradd`, `userdel`, `groupadd`, `gpasswd`; README group requirements; people hidden below uid 1000; refuses to delete or demote when the README parsed no accounts / administrators |
 | `--service-management`, `-s` | Service Management | `systemctl` mask/enable |
 | `--audit-policy`, `-t` | Audit Policy | `auditd`, `rsyslog`, `rules.d` |
@@ -354,6 +354,14 @@ The comments it leaves in place of a changed line spell neither `NOPASSWD` nor
 runs) rather than beside the file,
 because the STIG's check (`egrep -iR` over `/etc/sudoers.d`) also matches
 comments and backup files.
+
+**A rule that gives every account full sudo is commented out, but not at the
+cost of the last admin.** `ALL ALL=(ALL) ALL` and `ALL ALL=(ALL:ALL) ALL`
+(UBTU-22-654224, tags and spacing ignored) go through the same `visudo -c` and
+backup path. The removal is refused and reported when, after the edit, no person
+account with a password would keep full sudo, `$SUDO_USER` would lose it, or
+`/etc/shadow` can't be read. Root is locked on Ubuntu and Mint, so losing the
+last full-sudo rule is unrecoverable.
 
 **The boot changes leave reboot and the GUI login alone.** Masking
 `ctrl-alt-del.target` shadows the alias name only, so `reboot.target` (used by

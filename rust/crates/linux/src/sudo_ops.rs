@@ -14,6 +14,10 @@
 //! is on Ubuntu, nobody could get it back. Dropping the tag leaves
 //! `%sudo ALL=(ALL:ALL) ALL`: the same access, behind a password.
 //!
+//! **A rule that gives every account full sudo is commented out** (`ALL ALL=(ALL)
+//! ALL`, UBTU-22-654224), but the caller decides whether that is safe: it must
+//! leave a person admin with sudo, or nobody could get it back.
+//!
 //! **A sudoers syntax error disables sudo entirely**, so every write is checked
 //! with `visudo -c` over the whole configuration and reverted if it fails, and a
 //! configuration that already fails the check is not touched at all - the
@@ -45,6 +49,10 @@ const DEFAULTS_NOTE: &str = "# PinnacleCyPat disabled the Defaults line that sto
 
 /// Comment left above a rule that lost its passwordless tag; same wording rule.
 const TAG_NOTE: &str = "# PinnacleCyPat made sudo ask for a password on the next line: its passwordless tag was removed";
+
+/// Comment left where a rule giving every account full sudo was removed; it
+/// names neither token either.
+const EVERYONE_NOTE: &str = "# PinnacleCyPat disabled the rule that stood here: it gave every account full sudo (the original is saved under /var/backups/pinnacle-cypat)";
 
 /// Where the backup of `path` goes under `root`: the full source path,
 /// mirrored. Refuses anything that isn't a plain absolute path, so an odd
@@ -101,6 +109,74 @@ pub fn rewrite(original: &str) -> String {
     let mut text = out.join("\n");
     text.push('\n');
     text
+}
+
+/// The principal of a full-ALL rule (`<who> ALL=(ALL) ALL` or
+/// `<who> ALL=(ALL:ALL) ALL`, tags and spacing ignored). Aliases, `Defaults`,
+/// includes and continued lines never count, so a miss can only make the
+/// caller refuse more often, never remove more.
+fn full_rule(line: &str) -> Option<&str> {
+    if !file_ops::is_active(line) {
+        return None;
+    }
+    let t = line.trim();
+    const SKIP: [&str; 7] = [
+        "Defaults",
+        "@include",
+        "User_Alias",
+        "Runas_Alias",
+        "Host_Alias",
+        "Cmnd_Alias",
+        "Cmd_Alias",
+    ];
+    if SKIP.iter().any(|k| t.starts_with(k)) || t.ends_with('\\') {
+        return None;
+    }
+    let (who, rest) = t.split_once(char::is_whitespace)?;
+    let squashed: String = strip_nopasswd(rest)
+        .replace("PASSWD:", "")
+        .split_whitespace()
+        .collect();
+    matches!(squashed.as_str(), "ALL=(ALL)ALL" | "ALL=(ALL:ALL)ALL").then_some(who)
+}
+
+// STIG: UBTU-22-654224
+/// `ALL ALL=(ALL) ALL` / `ALL ALL=(ALL:ALL) ALL`, tags and spacing ignored.
+pub fn is_everyone_rule(line: &str) -> bool {
+    full_rule(line) == Some("ALL")
+}
+
+/// Every rule that gives all accounts full sudo, trimmed.
+pub fn everyone_rules(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| is_everyone_rule(l))
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// The file with those rules commented out. Pure.
+pub fn without_everyone_rules(original: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for line in original.lines() {
+        out.push(if is_everyone_rule(line) {
+            EVERYONE_NOTE
+        } else {
+            line
+        });
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    text
+}
+
+/// Principals (`%sudo`, `root`, `ALL`) every full-ALL rule names, in order.
+pub fn full_sudo_principals(texts: &[String]) -> Vec<String> {
+    texts
+        .iter()
+        .flat_map(|t| t.lines())
+        .filter_map(full_rule)
+        .map(str::to_string)
+        .collect()
 }
 
 /// `NOPASSWD:` and the whitespace after it, removed wherever it appears - a
@@ -210,6 +286,31 @@ async fn sudoers_valid() -> Result<(), String> {
     }
 }
 
+/// Write `updated` over `original` at `path` the F3 way: `visudo -c` first
+/// (a configuration that already fails is not touched), a write-once backup,
+/// an atomic write, `visudo -c` again, and the original restored on failure.
+async fn edit_checked(path: &str, original: &str, updated: &str) -> Result<(), String> {
+    if let Err(e) = sudoers_valid().await {
+        return Err(format!(
+            "sudoers already fails visudo -c, so it was not touched: {e}"
+        ));
+    }
+    back_up(path, original).await?;
+    file_ops::write_atomically(path, updated).await?;
+    if let Err(e) = sudoers_valid().await {
+        // Put it back before anything else runs sudo.
+        let restored = file_ops::write_atomically(path, original).await;
+        return Err(format!(
+            "the edited file failed visudo -c ({e}); {}",
+            match restored {
+                Ok(()) => "the original was restored".to_string(),
+                Err(r) => format!("RESTORING THE ORIGINAL FAILED ({r}) - fix {path} by hand"),
+            }
+        ));
+    }
+    Ok(())
+}
+
 /// Make sudo ask for a password in `path`, proved by reading the file back.
 pub async fn require_password(path: &str) -> Result<usize, String> {
     let Ok(original) = tokio::fs::read_to_string(path).await else {
@@ -235,28 +336,42 @@ pub async fn require_password(path: &str) -> Result<usize, String> {
         },
         |state| state == "no passwordless entries",
         &format!("removed NOPASSWD / !authenticate from {count} entries"),
+        || async { edit_checked(path, &original, &rewrite(&original)).await },
+    )
+    .await?;
+    Ok(count)
+}
+
+/// Comment out every rule that gives all accounts full sudo, proved by reading back.
+/// The caller decides whether removal is safe (`account_permissions::everyone_rule_verdict`).
+pub async fn remove_everyone_rules(path: &str) -> Result<usize, String> {
+    let Ok(original) = tokio::fs::read_to_string(path).await else {
+        return Err(format!("could not read {path}"));
+    };
+    let count = everyone_rules(&original).len();
+    if count == 0 {
+        return Ok(0);
+    }
+    let none = "no rule grants every account full sudo";
+    remediation::apply(
+        path,
+        "only named accounts and groups get full sudo",
         || async {
-            if let Err(e) = sudoers_valid().await {
-                return Err(format!(
-                    "sudoers already fails visudo -c, so it was not touched: {e}"
-                ));
-            }
-            back_up(path, &original).await?;
-            file_ops::write_atomically(path, &rewrite(&original)).await?;
-            if let Err(e) = sudoers_valid().await {
-                // Put it back before anything else runs sudo.
-                let restored = file_ops::write_atomically(path, &original).await;
-                return Err(format!(
-                    "the edited file failed visudo -c ({e}); {}",
-                    match restored {
-                        Ok(()) => "the original was restored".to_string(),
-                        Err(r) =>
-                            format!("RESTORING THE ORIGINAL FAILED ({r}) - fix {path} by hand"),
-                    }
-                ));
-            }
-            Ok(())
+            let text = tokio::fs::read_to_string(path).await.ok()?;
+            let rules = everyone_rules(&text);
+            Some(if rules.is_empty() {
+                none.to_string()
+            } else {
+                format!(
+                    "{} rules grant every account full sudo: {}",
+                    rules.len(),
+                    rules.join(" | ")
+                )
+            })
         },
+        |state| state == none,
+        &format!("commented out {count} rules that gave every account full sudo"),
+        || async { edit_checked(path, &original, &without_everyone_rules(&original)).await },
     )
     .await?;
     Ok(count)
@@ -404,5 +519,95 @@ root\tALL=(ALL:ALL) ALL
     #[test]
     fn a_commented_nopasswd_is_not_an_entry() {
         assert!(passwordless_entries("# %sudo ALL=(ALL) NOPASSWD: ALL\n").is_empty());
+    }
+
+    const STOCK: &str = "\
+Defaults\tenv_reset
+Defaults\tuse_pty
+root\tALL=(ALL:ALL) ALL
+%admin ALL=(ALL) ALL
+%sudo\tALL=(ALL:ALL) ALL
+@includedir /etc/sudoers.d
+#includedir /etc/sudoers.d
+";
+
+    #[test]
+    fn both_stig_spellings_of_the_everyone_rule_are_found() {
+        for l in [
+            "ALL ALL=(ALL) ALL",
+            "ALL\tALL=(ALL:ALL) ALL",
+            "ALL ALL = (ALL : ALL) ALL",
+            "  ALL ALL=(ALL:ALL) ALL",
+        ] {
+            assert!(is_everyone_rule(l), "{l}");
+        }
+    }
+
+    #[test]
+    fn a_tagged_everyone_rule_is_still_found() {
+        assert!(is_everyone_rule("ALL ALL=(ALL:ALL) NOPASSWD: ALL"));
+        assert!(is_everyone_rule("ALL ALL=(ALL) PASSWD: ALL"));
+    }
+
+    #[test]
+    fn rules_that_are_not_sudo_for_everyone_are_left_alone() {
+        for l in [
+            "%sudo ALL=(ALL:ALL) ALL",
+            "root ALL=(ALL:ALL) ALL",
+            "ALL ALL=(ALL) /usr/bin/passwd",
+            "ALL host1=(ALL) ALL",
+            "# ALL ALL=(ALL) ALL",
+            "all all=(all) all",
+            "Defaults env_reset",
+            "User_Alias ALL = bob",
+            "ALL ALL=(ALL:ALL) \\",
+        ] {
+            assert!(!is_everyone_rule(l), "{l}");
+        }
+    }
+
+    #[test]
+    fn the_stock_file_has_no_everyone_rule() {
+        assert!(everyone_rules(STOCK).is_empty());
+        assert_eq!(without_everyone_rules(STOCK), STOCK);
+    }
+
+    #[test]
+    fn a_disabled_everyone_rule_no_longer_matches_the_stig_check() {
+        let input = format!("{STOCK}ALL ALL=(ALL) ALL\nALL\tALL=(ALL:ALL) ALL\n");
+        let out = without_everyone_rules(&input);
+        for l in STOCK.lines() {
+            assert!(out.lines().any(|o| o == l), "{l}");
+        }
+        for l in out.lines() {
+            if l.to_lowercase().contains("all") && !l.contains('#') {
+                assert!(!is_everyone_rule(l), "{l}");
+            }
+        }
+        let low = out.to_lowercase();
+        assert!(!low.contains("nopasswd") && !low.contains("!authenticate"));
+        assert_eq!(without_everyone_rules(&out), out);
+    }
+
+    #[test]
+    fn the_everyone_note_is_a_comment_naming_the_backup_root() {
+        assert!(!file_ops::is_active(EVERYONE_NOTE));
+        assert!(EVERYONE_NOTE.contains(BACKUP_ROOT));
+        let low = EVERYONE_NOTE.to_lowercase();
+        assert!(!low.contains("nopasswd") && !low.contains("!authenticate"));
+    }
+
+    #[test]
+    fn full_sudo_principals_lists_who_each_full_rule_names() {
+        let stock = STOCK.to_string();
+        assert_eq!(
+            full_sudo_principals(std::slice::from_ref(&stock)),
+            ["root", "%admin", "%sudo"]
+        );
+        let extra = "bob ALL=(ALL) NOPASSWD: ALL\ncarol ALL=(ALL) /bin/ls\n".to_string();
+        assert_eq!(
+            full_sudo_principals(&[stock, extra]),
+            ["root", "%admin", "%sudo", "bob"]
+        );
     }
 }

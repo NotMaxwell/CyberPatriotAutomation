@@ -258,6 +258,25 @@ pub fn classify_hash(hash: &str) -> String {
     }
 }
 
+/// Every `/etc/shadow` entry as `(name, state)`, state from [`classify_hash`].
+pub fn shadow_states(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|l| l.split_once(':'))
+        .map(|(n, rest)| {
+            (
+                n.to_string(),
+                classify_hash(rest.split(':').next().unwrap_or("")),
+            )
+        })
+        .collect()
+}
+
+/// `None` when `/etc/shadow` can't be read (run as root, that is a real fault).
+pub async fn read_shadow_states() -> Option<Vec<(String, String)>> {
+    let text = tokio::fs::read_to_string("/etc/shadow").await.ok()?;
+    Some(shadow_states(&text))
+}
+
 /// Lock an account, and prove it.
 pub async fn lock(name: &str, why: &str) -> Result<(), String> {
     remediation::apply(
@@ -538,6 +557,19 @@ async fn ageing(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_states_classify_every_entry() {
+        let text = "root:!:19000:0:99999:7:::\nalice:$y$j9T$x:19000:0:99999:7:::\n\nghost::19000:::::\nno colon here\ndaemon:*:19000:0:99999:7:::\n";
+        let want = [
+            ("root", "locked"),
+            ("alice", "set"),
+            ("ghost", "no password"),
+            ("daemon", "locked"),
+        ]
+        .map(|(n, s)| (n.to_string(), s.to_string()));
+        assert_eq!(shadow_states(text), want);
+    }
 
     const PASSWD: &str = "\
 root:x:0:0:root:/root:/bin/bash
