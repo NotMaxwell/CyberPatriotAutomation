@@ -42,6 +42,20 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.28.0
+
+### Added
+
+- **Linux: blank-password shadow entries are locked (UBTU-22-611065, Ubuntu
+  22.04 and Mint 21).** Every `/etc/shadow` entry with an empty hash is locked.
+  Person accounts are locked with `usermod --lock` and expired. Root and
+  service accounts are locked with `lock_password`, with no expiry. The
+  invoking `$SUDO_USER` and any display-manager auto-login account are never
+  locked. Root, any other uid-0 account and full-sudo accounts are locked only
+  while a person admin with a password keeps sudo. Otherwise they are reported,
+  not locked. `sudoers.d` counts toward admin status only when the main sudoers
+  file includes it.
+
 ## 1.27.1
 
 ### Fixed
