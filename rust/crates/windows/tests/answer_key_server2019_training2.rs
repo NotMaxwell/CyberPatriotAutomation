@@ -22,6 +22,7 @@
 //!
 //! The task modules are `pub`, so the deciding functions are called directly:
 //! `unauthorized`/`allowed_shares` for the `greybeard` and `C` shares,
+//! user management's `accounts_to_delete` and `admin_changes`,
 //! `lockout_threshold_compliant`, the service-disable list (SMTP, FTP, and
 //! `TermService` when the README protects it), the audit subcategory table, the
 //! media task's `is_prohibited_file` and `location_shift`. The exceptions,
@@ -30,7 +31,7 @@
 
 use pinnacle_core::Task;
 use pinnacle_core::models::{
-    AuthorizedUser, PasswordPolicyStandards, ReadmeData, SoftwareRequirement,
+    AccountInfo, AuthorizedUser, PasswordPolicyStandards, ReadmeData, SoftwareRequirement,
 };
 use pinnacle_core::platform::{Platform, TaskSpec};
 use pinnacle_core::software_matching::{matches, resolve_package_id};
@@ -41,6 +42,7 @@ use pinnacle_windows::knowledge::{
 use pinnacle_windows::readme_services;
 use pinnacle_windows::tasks::prohibited_media::{FoundFile, ProhibitedMediaTask};
 use pinnacle_windows::tasks::service_management::ServiceManagementTask;
+use pinnacle_windows::tasks::user_management::{AdminChange, accounts_to_delete, admin_changes};
 use pinnacle_windows::tasks::{
     audit_policy, password_policy, shared_folders_audit, software_update,
 };
@@ -140,18 +142,51 @@ fn is_authorised(name: &str) -> bool {
         .any(|u| u.username.eq_ignore_ascii_case(name))
 }
 
+/// What User Management would delete: every administrator and user the README
+/// lists, plus `extra`, all enabled, run through the real deletion decision.
+fn deleted_by_user_management(extra: &str) -> Vec<String> {
+    let data = readme();
+    let enabled = |n: &str| AccountInfo {
+        username: n.to_string(),
+        is_enabled: true,
+        ..Default::default()
+    };
+    let mut accounts: Vec<AccountInfo> = data
+        .administrators
+        .iter()
+        .chain(&data.users)
+        .map(|u| enabled(&u.username))
+        .collect();
+    accounts.push(enabled(extra));
+    let admins: std::collections::HashSet<String> = data
+        .administrators
+        .iter()
+        .map(|a| a.username.to_lowercase())
+        .collect();
+    let mut all = admins.clone();
+    all.extend(data.users.iter().map(|u| u.username.to_lowercase()));
+    all.extend(data.users_to_create.iter().map(|u| u.to_lowercase()));
+    let system = ["administrator".to_string()].into_iter().collect();
+    accounts_to_delete(&accounts, &all, &admins, &system)
+        .expect("the synthetic README parses administrators and users")
+        .into_iter()
+        .map(|a| a.username)
+        .collect()
+}
+
 // =============================================================================
 // Scored items
 // =============================================================================
 
 /// **3) Removed unauthorized user ancano.** In no README list. User Management
-/// removes what the README does not authorise; the diff is private, so this
-/// pins the README fact and that the task exists and needs the README.
+/// removes what the README does not authorise; the decision is tested through
+/// `accounts_to_delete`.
 #[test]
 fn item_03_ancano_is_unauthorised() {
     assert!(!is_authorised("ancano"));
     assert!(task_row("--user-management").needs_readme);
     assert!(!build("--user-management").name().is_empty());
+    assert_eq!(deleted_by_user_management("ancano"), ["ancano"]);
 }
 
 /// **4) Removed unauthorized user tolfdir.**
@@ -159,6 +194,7 @@ fn item_03_ancano_is_unauthorised() {
 fn item_04_tolfdir_is_unauthorised() {
     assert!(!is_authorised("tolfdir"));
     assert!(task_row("--user-management").needs_readme);
+    assert_eq!(deleted_by_user_management("tolfdir"), ["tolfdir"]);
 }
 
 /// **5) User lydia is not an administrator.** An authorised user who is not an
@@ -168,6 +204,21 @@ fn item_05_lydia_is_a_user_but_not_an_administrator() {
     let data = readme();
     assert!(data.users.iter().any(|u| u.username == "lydia"));
     assert!(!data.administrators.iter().any(|u| u.username == "lydia"));
+
+    // The decision itself: jarl and lydia both start as administrators.
+    let admin = |n: &str| AccountInfo {
+        username: n.to_string(),
+        is_admin: true,
+        is_enabled: true,
+        ..Default::default()
+    };
+    let accounts = [admin("jarl"), admin("lydia")];
+    let admins = ["jarl".to_string()].into_iter().collect();
+    let system = ["administrator".to_string()].into_iter().collect();
+    assert_eq!(
+        admin_changes(&accounts, &admins, &system),
+        Some(vec![AdminChange::Remove("lydia".into())])
+    );
 }
 
 /// **6) User balgruuf has a password.** Account Permissions finds enabled
@@ -517,10 +568,6 @@ const NOT_AUTOMATED: &[(u32, &str)] = &[
 /// `execute()` or async methods that also change the machine); each is pinned
 /// at the task row.
 const PRIVATE_DECISION: &[(&str, &str)] = &[
-    (
-        "3, 4, 5",
-        "user_management.rs: the authorised-set diff inside async methods",
-    ),
     (
         "6",
         "account_permissions.rs: passwordless-account check inside execute()",

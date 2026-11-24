@@ -28,12 +28,12 @@ key, the answer key wins.
 - `audit_policy.rs:249-265` writes `NullSessionPipes`/`NullSessionShares` as REG_DWORD 0, but Windows stores them as REG_MULTI_SZ. WG01 should check this.
 - REG_SZ/REG_MULTI_SZ support in `REGISTRY_SETTINGS` is a prerequisite for 6 Gap rows (SO-000167, CC-000007, CC-000050, CC-000052, CC-000210, SO-000085). The test `every_registry_row_can_actually_be_applied` (`knowledge.rs:504-524`) allows only REG_DWORD today. SO-000085 was not on the planner's list but the STIG types CachedLogonsCount as REG_SZ.
 - HKCU rows (UC-000015, UC-000020, CC-000390) only reach the user running the tool.
-- `SERVICE_NAME_MAP` (`knowledge.rs:428-447`) lacks IIS/web, SMB/file-sharing and WinRM spellings, which WG05, WG06 and WG16 gate on.
+- `SERVICE_NAME_MAP` (`knowledge.rs:428-447`) lacked IIS/web, SMB/file-sharing and WinRM spellings, which WG05, WG06 and WG16 gate on. **Resolved by F2.** Generic "Web Server"/"HTTP" stay unmapped on purpose (Apache images).
 - `tasks/shared_folders_audit.rs` removes shares without consulting the README (WG16).
 - SO-000250 conflicts with the current ConsentPromptBehaviorAdmin = 5 row (WG09).
 - AU-000505's 5 GB example is large for a competition VM, so the WG07 planner picks the value.
-- `fix_user_permissions` (`user_management.rs:214-305`, called at :688) has no empty-set guard, unlike `delete_unauthorized_users` (:140). If the README's administrator list parses empty, the task removes every enabled, non-built-in account from Administrators, including the competitor's own. This is a live defect against the "never act on an empty authorised set" rule, for the manager to schedule; A2 does not fix it. WN11-00-000070 stays Covered on a correctly parsed README.
-- `AUDIT_CATEGORIES` lists `PNP Activity`, but auditpol calls that subcategory `Plug and Play Events`. The native category-GUID path still covers AU-000045, but the English-name per-subcategory pass (`configure_advanced_audit_policies`, audit_policy.rs:414) will report it as failed; a later audit chunk should correct the name.
+- `fix_user_permissions` (`user_management.rs:214-305`, called at :688) has no empty-set guard, unlike `delete_unauthorized_users` (:140). If the README's administrator list parses empty, the task removes every enabled, non-built-in account from Administrators, including the competitor's own. This is a live defect against the "never act on an empty authorised set" rule, for the manager to schedule; A2 does not fix it. WN11-00-000070 stays Covered on a correctly parsed README. **Resolved by F1** (the guard); F2 adds the matching dry-run warning.
+- `AUDIT_CATEGORIES` lists `PNP Activity`, but auditpol calls that subcategory `Plug and Play Events`. The native category-GUID path still covers AU-000045, but the English-name per-subcategory pass (`configure_advanced_audit_policies`, audit_policy.rs:414) will report it as failed; a later audit chunk should correct the name. **Resolved by F2.**
 - AC-000010 (lockout threshold <= 3) is deliberately not followed: CyberPatriot penalises a threshold below 5, so it is `SkipRisky`.
 
 ## WG01: LSA, anonymous access and NTLM registry rows

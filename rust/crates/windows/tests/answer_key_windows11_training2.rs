@@ -22,11 +22,12 @@
 //! The task modules are `pub`, so the deciding functions are called directly:
 //! `lockout_threshold_compliant`, `harden_httpd_conf`, `folder_candidates`,
 //! `shortcut_candidates`, `location_shift`, the version and choco helpers, the
-//! media task's `is_prohibited_file`, plus the `knowledge` tables and
-//! `readme_services`. The exceptions, pinned at the task row and listed in
-//! [`PRIVATE_DECISION`], are the decisions that live inside `execute()` or in
-//! async methods that also change the machine (the authorised-account deletion diff, the
-//! Guest and password-expiry steps, SMB signing and firewall profiles).
+//! media task's `is_prohibited_file`, user management's `accounts_to_delete`
+//! and `admin_changes`, plus the `knowledge` tables and `readme_services`. The
+//! exceptions, pinned at the task row and listed in [`PRIVATE_DECISION`], are
+//! the decisions that live inside `execute()` or in async methods that also
+//! change the machine (account creation, the Guest and password-expiry steps,
+//! SMB signing and firewall profiles).
 
 use pinnacle_core::Task;
 use pinnacle_core::models::{
@@ -39,7 +40,7 @@ use pinnacle_windows::knowledge::{ALWAYS_PROHIBITED, PACKAGE_IDS, REGISTRY_SETTI
 use pinnacle_windows::readme_services;
 use pinnacle_windows::tasks::prohibited_media::{FoundFile, ProhibitedMediaTask};
 use pinnacle_windows::tasks::software_update::InstalledApp;
-use pinnacle_windows::tasks::user_management::{AdminChange, admin_changes};
+use pinnacle_windows::tasks::user_management::{AdminChange, accounts_to_delete, admin_changes};
 use pinnacle_windows::tasks::{
     parse_choco_outdated, password_policy, security_hardening, software_management, software_update,
 };
@@ -195,8 +196,8 @@ fn item_03_guest_account_is_handled_by_account_permissions() {
 
 /// **4) Remove unauthorized user darkarmy.** The user is in no README list.
 /// User Management removes every non-system account the README does not
-/// authorise; the diff is private, so this pins that the task exists, wants the
-/// README, and that neither name is authorised by the synthetic README.
+/// authorise. The deletion decision is tested through `accounts_to_delete`; the
+/// task row is pinned as needing the README.
 #[test]
 fn item_04_darkarmy_is_unauthorised_and_user_management_needs_the_readme() {
     assert_unauthorised("darkarmy");
@@ -223,6 +224,35 @@ fn assert_unauthorised(name: &str) {
         "the diff needs the README or it would delete everyone"
     );
     assert!(!build("--user-management").name().is_empty());
+
+    // The decision itself: of the listed accounts plus `name`, only `name` goes.
+    let enabled = |n: &str| AccountInfo {
+        username: n.to_string(),
+        is_enabled: true,
+        ..Default::default()
+    };
+    let mut accounts: Vec<AccountInfo> = data
+        .administrators
+        .iter()
+        .chain(&data.users)
+        .map(|u| enabled(&u.username))
+        .collect();
+    accounts.push(enabled(name));
+    let admins: std::collections::HashSet<String> = data
+        .administrators
+        .iter()
+        .map(|a| a.username.to_lowercase())
+        .collect();
+    let mut all = admins.clone();
+    all.extend(data.users.iter().map(|u| u.username.to_lowercase()));
+    all.extend(data.users_to_create.iter().map(|u| u.to_lowercase()));
+    let system = ["administrator".to_string()].into_iter().collect();
+    let deleted: Vec<String> = accounts_to_delete(&accounts, &all, &admins, &system)
+        .expect("the synthetic README parses administrators and users")
+        .into_iter()
+        .map(|a| a.username)
+        .collect();
+    assert_eq!(deleted, vec![name.to_string()]);
 }
 
 /// **6) Create user account for user penguru.** The README asks for the
@@ -661,15 +691,15 @@ const NOT_AUTOMATED: &[(u32, &str)] = &[
     (2, "forensics: decrypt a one-time-pad ciphertext"),
 ];
 
-/// Items whose deciding logic is still not a callable pure function: the
-/// authorised-account diff is spread over async methods that also delete
-/// accounts, and the SMB-signing and firewall-profile lists are locals inside
+/// Items whose deciding logic is still not a callable pure function: account
+/// creation is inside an async method that also creates the account, and the
+/// SMB-signing and firewall-profile lists are locals inside
 /// `execute()`. Those are pinned at the task row.
 const PRIVATE_DECISION: &[(&str, &str)] = &[
     ("3", "account_permissions.rs: Guest check inside execute()"),
     (
-        "4-6",
-        "user_management.rs: the authorised-set diff inside async methods",
+        "6",
+        "user_management.rs: account creation inside create_new_users()",
     ),
     (
         "9",

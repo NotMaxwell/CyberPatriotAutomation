@@ -1,6 +1,6 @@
 //! Manage Windows services based on README requirements and security best practices.
 
-use crate::knowledge::{FEATURES_TO_DISABLE, SERVICE_NAME_MAP};
+use crate::knowledge::{FEATURES_TO_DISABLE, SERVICE_DEPENDENCIES, SERVICE_NAME_MAP};
 use crate::service_ops::{self, ServiceState};
 use async_trait::async_trait;
 use pinnacle_core::Task;
@@ -201,6 +201,15 @@ impl ServiceManagementTask {
                 let name = Self::map_service_name(service);
                 do_not_touch.add(&name);
                 to_enable.add(&name);
+                // A critical service's prerequisites must stay runnable too.
+                for (svc, deps) in SERVICE_DEPENDENCIES {
+                    if svc.eq_ignore_ascii_case(&name) {
+                        for dep in *deps {
+                            do_not_touch.add(dep);
+                            to_enable.add(dep);
+                        }
+                    }
+                }
             }
         }
 
