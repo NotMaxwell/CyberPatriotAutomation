@@ -33,7 +33,7 @@ that section and the CSV rows; the queue holds only order and dependencies.
 | id | lane | deps | status | brief |
 |----|------|------|--------|-------|
 | F1 | win | A2 | merged `df3aac4` | **Safety.** `fix_user_permissions` demotes every enabled admin when the parsed README admin set is empty. Add a guard modelled on `delete_unauthorized_users`, plus a decision test. Also check Linux sudo/adm demotion for the same hole. Patch bump. |
-| F2 | win | F1 | todo | `SERVICE_NAME_MAP`: add IIS/web, SMB/file-sharing and WinRM spellings (WG05, WG06 and WG16 gate on them). `AUDIT_CATEGORIES`: `PNP Activity` should be `Plug and Play Events`. Patch bump. |
+| F2 | win | F1 | merged `ca42a81` | `SERVICE_NAME_MAP`: add IIS/web, SMB/file-sharing and WinRM spellings (WG05, WG06 and WG16 gate on them). `AUDIT_CATEGORIES`: `PNP Activity` should be `Plug and Play Events`. Patch bump. |
 | F3 | linux | A3 | merged `06b1608` | `ClientAliveCountMax 0` → `1` (`knowledge.rs:128`; 0 disables the timeout on OpenSSH ≥ 8.2). `sudo_ops::rewrite` comment lines must not contain the literal tokens `NOPASSWD` or `!authenticate` (the STIG's egrep matches comments). Patch bump. |
 
 ### Windows 11 (lane win, serial)

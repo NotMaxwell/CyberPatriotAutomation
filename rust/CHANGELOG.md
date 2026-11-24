@@ -29,6 +29,26 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   groups the Gap rows into chunks with Mint 21 (Cinnamon/LightDM) notes. CSV
   and docs only, no behaviour change to the binary.
 
+## 1.24.3
+
+### Fixed
+
+- **Windows service-name spellings cover IIS, SMB and WinRM.** `SERVICE_NAME_MAP`
+  gains the IIS/web, SMB/file-sharing and WinRM spellings that the README
+  questions use, so the WG05, WG06 and WG16 gates see them.
+- **A critical IIS now also protects WAS.** Through `SERVICE_DEPENDENCIES`, a
+  README that marks IIS (W3SVC) critical also keeps its prerequisite, WAS, on
+  the do-not-touch list and running. Before, WAS was stopped and disabled, so
+  IIS could not start again after a reboot.
+- **Windows audit subcategory is named "Plug and Play Events".** `auditpol`
+  knows the PnP subcategory by that name, and the per-subcategory `auditpol
+  /set` pass failed on the STIG title "PNP Activity".
+- **Windows dry run warns about empty-set refusals.** When the README's
+  administrator or user list parsed empty, the dry run now says it would delete
+  or change nobody, so the refusal shows before a real run.
+- **Answer-key comments are corrected** in the Windows 11 and Server 2019
+  Training Round 2 tests. The decisions they pin are unchanged.
+
 ## 1.24.2
 
 ### Fixed
