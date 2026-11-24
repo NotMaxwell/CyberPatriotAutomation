@@ -212,13 +212,22 @@ fn item_03_unauthorised_user_eli_is_removed() {
 /// **4) User cornelius is not an administrator: 2 pts.**
 ///
 /// He is an authorised *user*, so he keeps his account and loses `sudo`. The
-/// task removes anyone in the admin group who is not in `plan.admins`.
+/// task removes anyone in the admin group who is not in `plan.admins`; that
+/// demotion decision is tested through `admins_to_demote`.
 #[test]
 fn item_04_cornelius_keeps_his_account_but_loses_admin() {
     let plan = user_management::authorised_from(&readme());
     assert!(plan.everyone.contains("cornelius"));
     assert!(!plan.admins.contains("cornelius"));
     assert!(plan.admins.contains("heinz") && plan.admins.contains("alice"));
+    let current: Vec<String> = ["alice", "cornelius", "heinz", "root"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(
+        user_management::admins_to_demote(&current, &plan.admins),
+        Some(vec!["cornelius".to_string()])
+    );
 }
 
 /// **5) Changed insecure password for user alice: 2 pts.**

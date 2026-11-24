@@ -264,7 +264,7 @@ is no row for it — and a test asserts that.
 |---|---|---|
 | `--password-policy`, `-p` | Password Policy | `pwquality.conf`, `faillock.conf`; `pam_faillock` and `pam_pwhistory` as `pam-auth-update` profiles (`pam_ops`); then `nullok` stripped and `minlen`/`remember` set on the `common-password` lines |
 | `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` (`sudo_ops`), uid-0 and display-manager audit; locks root if its password is blank |
-| `--user-management`, `-u` | User Management | `useradd`, `userdel`, `groupadd`, `gpasswd`; README group requirements; people hidden below uid 1000 |
+| `--user-management`, `-u` | User Management | `useradd`, `userdel`, `groupadd`, `gpasswd`; README group requirements; people hidden below uid 1000; refuses to delete or demote when the README parsed no accounts / administrators |
 | `--service-management`, `-s` | Service Management | `systemctl` mask/enable |
 | `--audit-policy`, `-t` | Audit Policy | `auditd`, `rsyslog`, `rules.d` |
 | `--firewall`, `-f` | Firewall | `ufw` |
@@ -546,12 +546,20 @@ the README's authorised set nor a built-in system account is deleted with
 > refuses to delete anything and says why. An empty set means the README failed
 > to parse, not that every account on the machine is unauthorised — a real README
 > always names at least one administrator. Without this guard a parsing failure
-> wipes every account on a scored image.
+> wipes every account on a scored image. The guard also covers an empty
+> *administrator* set when users did parse (deleting then would remove the
+> competitor's own admin account). The refusal is recorded as Skipped in the
+> ledger and the task is marked failed so the run summary shows it.
 
 **Step 2 — Fix permissions.** Accounts the README lists as administrators are
 added to `Administrators`; accounts that are administrators but shouldn't be are
 removed. Both go through `LocalAccounts`, which uses the `*-LocalGroupMember`
 cmdlets and treats "already a member" as success.
+
+> **Same guard.** If the README produced no authorised administrators, the task
+> changes nobody's `Administrators` membership and says why; the ledger records
+> a Skipped entry and the task fails. Previously it removed every enabled
+> non-system administrator, the competitor's own account included.
 
 **Step 3 — Reset passwords.** Every authorised, enabled, non-system account gets
 a freshly generated strong password.
@@ -2028,7 +2036,7 @@ actually went wrong.
 |---|---|
 | **Bare launch does nothing destructive** | "No task flag" used to mean "run every task", so double-clicking the executable began a full destructive run. It now opens a front end (the GUI or the web UI), or prints help. |
 | **Unknown arguments are rejected (exit 2)** | Combined with the above, a typo — or `--help`, which was not a flag — started that same run. |
-| **Empty authorised set aborts user deletion** | A README that failed to parse would otherwise delete every account on the image. |
+| **Empty authorised set aborts user deletion and admin demotion** | A README that failed to parse would otherwise delete every account, or strip every administrator, on the image. Both platforms; an empty administrator set also refuses deletion. Recorded as Skipped in the ledger and the task fails. |
 | **Critical ∩ prohibited = ∅** | Enforced in the parser *and* when the service lists are built. Disabling a scored critical service is the costliest available mistake. |
 | **CCS Client is never stopped** | Special-cased by name in the parser and the service-name map. It is the scoring engine. |
 | **The primary `(you)` account keeps its password** | READMEs state plainly that changing it can lock you out of the machine. |

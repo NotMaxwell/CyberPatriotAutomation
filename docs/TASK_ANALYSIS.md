@@ -17,6 +17,7 @@
 - Deletes unauthorized users
 - Creates required users
 - Fixes admin/user permissions
+- Refuses deletion and admin demotion when the README parsed no administrators or accounts (Windows and Linux); the task fails visibly
 - Updates passwords
 - Configures group memberships
 

@@ -18,6 +18,10 @@
 //! would be every account on the image. Reporting success having deleted the
 //! machine's users is far worse than doing nothing.
 //!
+//! A README that *parses* to no accounts, or to no administrators, is refused
+//! the same way, and the task fails so the run summary shows it. Every README
+//! names an administrator, so an empty set means the parse failed.
+//!
 //! Removed accounts keep their home directories. An unauthorised account's home
 //! is often where the answer to a forensics question is, and deleting it
 //! destroys evidence for a point the tool cannot score anyway.
@@ -25,6 +29,7 @@
 use std::collections::HashSet;
 
 use pinnacle_core::models::{ReadmeData, SystemInfo, TaskResult};
+use pinnacle_core::remediation;
 use pinnacle_core::task::Task;
 use pinnacle_core::{impl_task_meta, ui};
 
@@ -293,6 +298,44 @@ pub fn unauthorised(present: &[user_ops::Account], authorised: &HashSet<String>)
         .collect()
 }
 
+/// Accounts to delete, or `None` when the README authorised nobody or named
+/// no administrators.
+///
+/// Every README lists at least one administrator, so an empty set means the
+/// parse failed, even if users parsed. Acting on it would delete every person
+/// on the image, the competitor's own administrator account included.
+pub fn accounts_to_remove(
+    present: &[user_ops::Account],
+    authorised: &HashSet<String>,
+    admins: &HashSet<String>,
+) -> Option<Vec<String>> {
+    if authorised.is_empty() || admins.is_empty() {
+        return None;
+    }
+    Some(unauthorised(present, authorised))
+}
+
+/// Admin-group members to demote, or `None` when the README named no
+/// administrators.
+///
+/// An empty set means the parse failed; acting on it would strip every
+/// administrator on the image. `root` is never demoted.
+pub fn admins_to_demote(
+    current_admins: &[String],
+    admins: &HashSet<String>,
+) -> Option<Vec<String>> {
+    if admins.is_empty() {
+        return None;
+    }
+    Some(
+        current_admins
+            .iter()
+            .filter(|a| !admins.contains(&a.to_lowercase()) && *a != "root")
+            .cloned()
+            .collect(),
+    )
+}
+
 #[async_trait]
 impl Task for UserManagementTask {
     impl_task_meta!();
@@ -335,9 +378,14 @@ impl Task for UserManagementTask {
 
         let plan = authorised_from(&readme);
         let present = user_ops::accounts().await;
-        let surplus = unauthorised(&present, &plan.everyone);
+        let removal = accounts_to_remove(&present, &plan.everyone, &plan.admins);
+        let refuse_removal = removal.is_none();
+        let surplus = removal.unwrap_or_default();
         let group = admin_group().await;
         let current_admins = user_ops::administrators().await;
+        let demotion = admins_to_demote(&current_admins, &plan.admins);
+        let refuse_demotion = demotion.is_none();
+        let demote = demotion.unwrap_or_default();
 
         let missing: Vec<&String> = plan
             .to_create
@@ -391,6 +439,18 @@ impl Task for UserManagementTask {
                     "[cyan]Would remove: {} [dim](keeping the home directory)[/][/]",
                     ui::escape(user)
                 ));
+            }
+            if refuse_removal {
+                ui::markup_line(
+                    "[yellow]⚠ Would remove nobody: the README's administrator or user list parsed \
+                     empty, which means it failed to parse.[/]",
+                );
+            }
+            if refuse_demotion {
+                ui::markup_line(
+                    "[yellow]⚠ Would remove nobody's administrative rights: the README named no \
+                     administrators, which means it failed to parse.[/]",
+                );
             }
             for user in &weak {
                 ui::markup_line(&format!(
@@ -483,10 +543,18 @@ impl Task for UserManagementTask {
                 result.items_succeeded += 1;
             }
         }
-        for admin in &current_admins {
-            if plan.admins.contains(&admin.to_lowercase()) || admin == "root" {
-                continue;
-            }
+        if refuse_demotion {
+            ui::markup_line(
+                "[yellow]⚠ Removing nobody's administrative rights: the README named no \
+                 administrators, which means it failed to parse.[/]",
+            );
+            remediation::record_skipped(
+                &format!("group {group}"),
+                "remove members the README does not list as administrators",
+                "the README named no administrators, so it most likely failed to parse",
+            );
+        }
+        for admin in &demote {
             if let Err(e) = user_ops::remove_from_group(
                 admin,
                 group,
@@ -527,6 +595,17 @@ impl Task for UserManagementTask {
             }
         }
 
+        if refuse_removal {
+            ui::markup_line(
+                "[yellow]⚠ Removing nobody: the README's administrator or user list parsed \
+                 empty, which means it failed to parse.[/]",
+            );
+            remediation::record_skipped(
+                "user accounts",
+                "remove accounts the README does not list",
+                "the README named no authorised administrators or accounts, so it most likely failed to parse",
+            );
+        }
         for user in &surplus {
             match user_ops::delete(user, "the README does not list this account").await {
                 Ok(()) => {
@@ -549,6 +628,23 @@ impl Task for UserManagementTask {
             weak.len(),
             group_plan.len()
         );
+        if refuse_removal || refuse_demotion {
+            // A broken parse must be visible in the run summary, not a quiet skip.
+            result.success = false;
+            let mut what = Vec::new();
+            if refuse_removal {
+                what.push("remove accounts");
+            }
+            if refuse_demotion {
+                what.push("demote administrators");
+            }
+            result.message.push_str(&format!(
+                " Refused to {}: the README's administrator or user list parsed empty, so it \
+                 most likely failed to parse - check it with --parse-readme.",
+                what.join(" or ")
+            ));
+            failures.push("the README's administrator or user list parsed empty".to_string());
+        }
         if !failures.is_empty() {
             result.error_details = Some(failures.join("; "));
         }
@@ -879,5 +975,61 @@ mod tests {
         assert!(plan.everyone.is_empty());
         let present = vec![account("root", 0), account("www-data", 33)];
         assert!(unauthorised(&present, &plan.everyone).is_empty());
+    }
+
+    #[test]
+    fn an_empty_authorised_set_removes_nobody() {
+        let present = vec![
+            account("alice", 1000),
+            account("bob", 1001),
+            account("root", 0),
+        ];
+        assert_eq!(
+            accounts_to_remove(&present, &HashSet::new(), &set(&["alice"])),
+            None
+        );
+    }
+
+    #[test]
+    fn an_empty_administrator_set_removes_nobody_even_when_users_parsed() {
+        let present = vec![account("alice", 1000), account("bob", 1001)];
+        assert_eq!(
+            accounts_to_remove(&present, &set(&["alice"]), &HashSet::new()),
+            None
+        );
+    }
+
+    #[test]
+    fn accounts_outside_a_non_empty_authorised_set_are_removed() {
+        let present = vec![
+            account("alice", 1000),
+            account("bob", 1001),
+            account("root", 0),
+        ];
+        assert_eq!(
+            accounts_to_remove(&present, &set(&["alice"]), &set(&["alice"])),
+            Some(vec!["bob".to_string()])
+        );
+    }
+
+    #[test]
+    fn an_empty_administrator_set_demotes_nobody() {
+        let current: Vec<String> = ["alice", "bob", "root"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(admins_to_demote(&current, &HashSet::new()), None);
+    }
+
+    #[test]
+    fn administrators_the_readme_does_not_name_are_demoted_but_root_never_is() {
+        let current: Vec<String> = ["Alice", "bob", "root"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            admins_to_demote(&current, &set(&["alice"])),
+            Some(vec!["bob".to_string()])
+        );
     }
 }

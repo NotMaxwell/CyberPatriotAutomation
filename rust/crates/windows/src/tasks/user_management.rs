@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use pinnacle_core::Task;
 use pinnacle_core::impl_task_meta;
 use pinnacle_core::models::{AccountInfo, ReadmeData, SystemInfo, TaskResult};
+use pinnacle_core::remediation;
 use pinnacle_core::ui;
 use std::collections::HashSet;
 
@@ -48,6 +49,70 @@ fn ci_set<'a, I: IntoIterator<Item = &'a String>>(items: I) -> HashSet<String> {
 
 fn ci_contains(set: &HashSet<String>, value: &str) -> bool {
     set.contains(&value.to_lowercase())
+}
+
+/// One change to an account's `Administrators` membership.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminChange {
+    Add(String),
+    Remove(String),
+}
+
+/// Which enabled, non-system accounts join or leave `Administrators`.
+///
+/// `None` means "refused": the README produced no authorised administrators.
+/// A real README always names at least one, so an empty set means the parse
+/// failed. Acting on it demoted every administrator on the image, the
+/// competitor's own account included.
+pub fn admin_changes(
+    accounts: &[AccountInfo],
+    authorized_admins: &HashSet<String>,
+    system_accounts: &HashSet<String>,
+) -> Option<Vec<AdminChange>> {
+    if authorized_admins.is_empty() {
+        return None;
+    }
+    let mut changes = Vec::new();
+    for a in accounts
+        .iter()
+        .filter(|a| a.is_enabled && !ci_contains(system_accounts, &a.username))
+    {
+        let should = ci_contains(authorized_admins, &a.username);
+        if should && !a.is_admin {
+            changes.push(AdminChange::Add(a.username.clone()));
+        } else if !should && a.is_admin {
+            changes.push(AdminChange::Remove(a.username.clone()));
+        }
+    }
+    Some(changes)
+}
+
+/// Enabled, non-system accounts the README does not authorise, or `None` when
+/// the README produced no authorised users or no administrators.
+///
+/// Every README lists at least one administrator, so an empty administrator
+/// set means the parse failed even if users parsed. Deleting then would remove
+/// the competitor's own administrator account.
+pub fn accounts_to_delete(
+    accounts: &[AccountInfo],
+    all_authorized: &HashSet<String>,
+    authorized_admins: &HashSet<String>,
+    system_accounts: &HashSet<String>,
+) -> Option<Vec<AccountInfo>> {
+    if all_authorized.is_empty() || authorized_admins.is_empty() {
+        return None;
+    }
+    Some(
+        accounts
+            .iter()
+            .filter(|a| {
+                a.is_enabled
+                    && !ci_contains(all_authorized, &a.username)
+                    && !ci_contains(system_accounts, &a.username)
+            })
+            .cloned()
+            .collect(),
+    )
 }
 
 pub struct UserManagementTask {
@@ -128,6 +193,7 @@ impl UserManagementTask {
     async fn delete_unauthorized_users(
         &self,
         all_authorized: &HashSet<String>,
+        authorized_admins: &HashSet<String>,
         system_accounts: &HashSet<String>,
     ) -> (Vec<String>, Vec<String>) {
         let mut fixes = Vec::new();
@@ -137,9 +203,16 @@ impl UserManagementTask {
         // administrator. An empty authorized set therefore means README parsing
         // failed — not that every account on the image is unauthorized. Deleting
         // on that basis would wipe every legitimate user, so refuse instead.
-        if all_authorized.is_empty() {
+        // The administrator set counts too: every README lists one, so an empty
+        // set with users parsed would delete the competitor's own admin account.
+        let Some(unauthorized) = accounts_to_delete(
+            &self.current_accounts,
+            all_authorized,
+            authorized_admins,
+            system_accounts,
+        ) else {
             ui::markup_line(
-                "[red]⚠ No authorized users were parsed from the README - skipping deletion.[/]",
+                "[red]⚠ The README's administrator or user list parsed empty - skipping deletion.[/]",
             );
             ui::markup_line(
                 "[yellow]This usually means the README failed to parse. Deleting every account is never correct;[/]",
@@ -148,22 +221,16 @@ impl UserManagementTask {
                 "[yellow]re-check the README with --parse-readme before running user management.[/]",
             );
             issues.push(
-                "Skipped unauthorized-user deletion: README produced no authorized users"
+                "Skipped unauthorized-user deletion: the README's administrator or user list parsed empty"
                     .to_string(),
             );
+            remediation::record_skipped(
+                "user accounts",
+                "delete accounts the README does not authorise",
+                "the README produced no authorised administrators or users, so it most likely failed to parse",
+            );
             return (fixes, issues);
-        }
-
-        let unauthorized: Vec<AccountInfo> = self
-            .current_accounts
-            .iter()
-            .filter(|a| {
-                a.is_enabled
-                    && !ci_contains(all_authorized, &a.username)
-                    && !ci_contains(system_accounts, &a.username)
-            })
-            .cloned()
-            .collect();
+        };
 
         if unauthorized.is_empty() {
             ui::markup_line("[green]✓ No unauthorized users found[/]");
@@ -221,84 +288,83 @@ impl UserManagementTask {
 
         self.current_accounts = Self::get_all_user_accounts().await;
 
-        let accounts: Vec<AccountInfo> = self
-            .current_accounts
-            .iter()
-            .filter(|a| a.is_enabled && !ci_contains(system_accounts, &a.username))
-            .cloned()
-            .collect();
+        let Some(changes) =
+            admin_changes(&self.current_accounts, authorized_admins, system_accounts)
+        else {
+            ui::markup_line(
+                "[red]⚠ No authorized administrators were parsed from the README - skipping Administrators changes.[/]",
+            );
+            ui::markup_line("[yellow]Removing every administrator is never correct;[/]");
+            ui::markup_line(
+                "[yellow]re-check the README with --parse-readme before running user management.[/]",
+            );
+            issues.push(
+                "Skipped Administrators changes: the README's administrator list parsed empty"
+                    .to_string(),
+            );
+            remediation::record_skipped(
+                "group Administrators",
+                "remove accounts the README does not list as administrators",
+                "the README produced no authorised administrators, so it most likely failed to parse",
+            );
+            return (fixes, issues);
+        };
 
-        for account in &accounts {
-            let should_be_admin = ci_contains(authorized_admins, &account.username);
-            let is_currently_admin = account.is_admin;
+        if changes.is_empty() {
+            ui::markup_line("[green]✓ Administrators membership already matches the README[/]");
+        }
 
-            if should_be_admin && !is_currently_admin {
-                ui::markup_line(&format!(
-                    "[yellow]Adding {} to Administrators group...[/]",
-                    ui::escape(&account.username)
-                ));
-                // Already a member reads as success from here, so there is no
-                // longer a localised "already a member" string to match on.
-                match add_to_group(&account.username, "Administrators").await {
-                    Ok(()) => {
-                        fixes.push(format!(
-                            "Added {} to Administrators group",
-                            account.username
-                        ));
-                        ui::markup_line(&format!(
-                            "[green]✓ {} is now an administrator[/]",
-                            ui::escape(&account.username)
-                        ));
-                    }
-                    Err(e) => {
-                        issues.push(format!(
-                            "Failed to add {} to Administrators: {}",
-                            account.username, e
-                        ));
-                        ui::markup_line(&format!(
-                            "[red]✗ Failed to add {} to Administrators[/]",
-                            ui::escape(&account.username)
-                        ));
+        for change in &changes {
+            match change {
+                AdminChange::Add(name) => {
+                    ui::markup_line(&format!(
+                        "[yellow]Adding {} to Administrators group...[/]",
+                        ui::escape(name)
+                    ));
+                    // Already a member reads as success from here, so there is no
+                    // longer a localised "already a member" string to match on.
+                    match add_to_group(name, "Administrators").await {
+                        Ok(()) => {
+                            fixes.push(format!("Added {} to Administrators group", name));
+                            ui::markup_line(&format!(
+                                "[green]✓ {} is now an administrator[/]",
+                                ui::escape(name)
+                            ));
+                        }
+                        Err(e) => {
+                            issues.push(format!("Failed to add {} to Administrators: {}", name, e));
+                            ui::markup_line(&format!(
+                                "[red]✗ Failed to add {} to Administrators[/]",
+                                ui::escape(name)
+                            ));
+                        }
                     }
                 }
-            } else if !should_be_admin && is_currently_admin {
-                ui::markup_line(&format!(
-                    "[yellow]Removing {} from Administrators group...[/]",
-                    ui::escape(&account.username)
-                ));
-                match remove_from_group(&account.username, "Administrators").await {
-                    Ok(()) => {
-                        fixes.push(format!(
-                            "Removed {} from Administrators group",
-                            account.username
-                        ));
-                        ui::markup_line(&format!(
-                            "[green]✓ {} is no longer an administrator[/]",
-                            ui::escape(&account.username)
-                        ));
-                    }
-                    Err(e) => {
-                        issues.push(format!(
-                            "Failed to remove {} from Administrators: {}",
-                            account.username, e
-                        ));
-                        ui::markup_line(&format!(
-                            "[red]✗ Failed to remove {} from Administrators[/]",
-                            ui::escape(&account.username)
-                        ));
+                AdminChange::Remove(name) => {
+                    ui::markup_line(&format!(
+                        "[yellow]Removing {} from Administrators group...[/]",
+                        ui::escape(name)
+                    ));
+                    match remove_from_group(name, "Administrators").await {
+                        Ok(()) => {
+                            fixes.push(format!("Removed {} from Administrators group", name));
+                            ui::markup_line(&format!(
+                                "[green]✓ {} is no longer an administrator[/]",
+                                ui::escape(name)
+                            ));
+                        }
+                        Err(e) => {
+                            issues.push(format!(
+                                "Failed to remove {} from Administrators: {}",
+                                name, e
+                            ));
+                            ui::markup_line(&format!(
+                                "[red]✗ Failed to remove {} from Administrators[/]",
+                                ui::escape(name)
+                            ));
+                        }
                     }
                 }
-            } else {
-                let role = if should_be_admin {
-                    "administrator"
-                } else {
-                    "standard user"
-                };
-                ui::markup_line(&format!(
-                    "[dim]? {} has correct permissions ({})[/]",
-                    ui::escape(&account.username),
-                    role
-                ));
             }
         }
 
@@ -677,7 +743,7 @@ impl Task for UserManagementTask {
         ui::write_line();
         ui::rule("[bold yellow]Step 1: Delete Unauthorized Users[/]");
         let (f, i) = self
-            .delete_unauthorized_users(&all_authorized, &system_accounts)
+            .delete_unauthorized_users(&all_authorized, &authorized_admins, &system_accounts)
             .await;
         fixes.extend(f);
         issues.extend(i);
@@ -710,12 +776,24 @@ impl Task for UserManagementTask {
         fixes.extend(f);
         issues.extend(i);
 
+        // An empty administrator or user list is a failed README parse, not an
+        // empty roster. Fail the task so the run summary shows it.
+        let roster_unparsed = all_authorized.is_empty() || authorized_admins.is_empty();
+        if roster_unparsed {
+            result.success = false;
+        }
+
         if !issues.is_empty() {
             result.message = format!(
                 "Applied {} changes. {} issues require attention.",
                 fixes.len(),
                 issues.len()
             );
+            if roster_unparsed {
+                result.message.push_str(
+                    " The README's administrator or user list parsed empty, so no accounts were deleted or demoted.",
+                );
+            }
             result.error_details = Some(issues.join("\n"));
         } else {
             result.message = format!(
@@ -772,5 +850,103 @@ impl Task for UserManagementTask {
             ui::markup_line("[green]✓ All user accounts verified[/]");
         }
         all_good
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(name: &str, admin: bool, enabled: bool) -> AccountInfo {
+        AccountInfo {
+            username: name.to_string(),
+            is_admin: admin,
+            is_enabled: enabled,
+            ..Default::default()
+        }
+    }
+
+    fn system() -> HashSet<String> {
+        [
+            "administrator",
+            "defaultaccount",
+            "wdagutilityaccount",
+            "system",
+            "localservice",
+            "networkservice",
+            "guest",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    }
+
+    fn set(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn an_empty_administrator_set_demotes_nobody() {
+        let accounts = [
+            account("alice", true, true),
+            account("bob", true, true),
+            account("Administrator", true, true),
+        ];
+        assert_eq!(admin_changes(&accounts, &HashSet::new(), &system()), None);
+    }
+
+    #[test]
+    fn administrators_the_readme_does_not_name_are_demoted_and_named_ones_promoted() {
+        let accounts = [
+            account("alice", false, true),
+            account("bob", true, true),
+            account("carol", true, false),
+            account("Administrator", true, true),
+        ];
+        assert_eq!(
+            admin_changes(&accounts, &set(&["alice"]), &system()),
+            Some(vec![
+                AdminChange::Add("alice".into()),
+                AdminChange::Remove("bob".into())
+            ])
+        );
+    }
+
+    #[test]
+    fn administrator_matching_is_case_insensitive() {
+        let accounts = [account("Alice", true, true)];
+        assert_eq!(
+            admin_changes(&accounts, &set(&["alice"]), &system()),
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn an_empty_administrator_set_deletes_nobody_even_when_users_parsed() {
+        let accounts = [account("alice", true, true), account("bob", false, true)];
+        assert!(
+            accounts_to_delete(&accounts, &set(&["bob"]), &HashSet::new(), &system()).is_none()
+        );
+    }
+
+    #[test]
+    fn an_empty_authorised_set_deletes_nobody() {
+        let accounts = [account("alice", true, true)];
+        assert!(
+            accounts_to_delete(&accounts, &HashSet::new(), &set(&["alice"]), &system()).is_none()
+        );
+    }
+
+    #[test]
+    fn unlisted_enabled_non_system_accounts_are_deleted() {
+        let accounts = [
+            account("alice", true, true),
+            account("mallory", false, true),
+            account("old", false, false),
+            account("Guest", false, true),
+        ];
+        let all = set(&["alice"]);
+        let deleted = accounts_to_delete(&accounts, &all, &all, &system()).unwrap();
+        let names: Vec<_> = deleted.iter().map(|a| a.username.as_str()).collect();
+        assert_eq!(names, ["mallory"]);
     }
 }
