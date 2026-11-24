@@ -29,6 +29,17 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   groups the Gap rows into chunks with Mint 21 (Cinnamon/LightDM) notes. CSV
   and docs only, no behaviour change to the binary.
 
+## 1.24.1
+
+### Fixed
+
+- **User Management (Windows and Linux) refuses to demote or delete when the
+  parsed README roster is empty.** An empty admin or user set means the README
+  parse failed, not that every account is unauthorised. Windows
+  `fix_user_permissions` used to demote every enabled admin in that case. Both
+  platforms now stop before any demotion or deletion, and decision tests pin
+  the guard.
+
 ## 1.24.0
 
 The gaps exposed by the four CP18 Training Round 2 answer keys (Ubuntu 22,
