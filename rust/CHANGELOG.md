@@ -29,6 +29,13 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   groups the Gap rows into chunks with Mint 21 (Cinnamon/LightDM) notes. CSV
   and docs only, no behaviour change to the binary.
 
+### Changed
+
+- Windows `REGISTRY_SETTINGS` rows are `RegistrySetting` structs with a
+  `RegValue` enum instead of positional tuples (P1a). A snapshot test pins the
+  table's contents before and after the conversion. No behaviour change to the
+  binary.
+
 ## 1.26.0
 
 ### Added
