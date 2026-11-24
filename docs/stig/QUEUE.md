@@ -10,9 +10,8 @@ Canonical Ubuntu 22.04 STIG V2R10 (191 rules: 16 CAT I, 158 CAT II, 17
 CAT III), applied to Mint 21 and Ubuntu 22.04. The zips are in
 `ReferenceMaterial/stig/` (gitignored).
 
-The S4 briefs are provisional. The manager rewrites them from the triage
-output of A2/A3 before planning. Rules triaged `SkipDoD`, `SkipRisky` or
-`Manual` are never chunked.
+S4 below was rewritten from the A2/A3 triage output (`win11-gaps.md`, `ubuntu2204-gaps.md`).
+Rules triaged `SkipDoD`, `SkipRisky` or `Manual` are never chunked.
 
 ## S1: importer and triage
 
@@ -22,22 +21,60 @@ output of A2/A3 before planning. Rules triaged `SkipDoD`, `SkipRisky` or
 | A2 | win | A1 | merged `921a6f2` | Triage every row of `docs/stig/win11.csv`: set `status` (Covered/Gap/ReadmeGated/SkipDoD/SkipRisky/Manual), plus `covered_by` (table entry or task, as `crate::module::item`) for Covered rows and `note` for every Skip*/Manual/ReadmeGated row. Check against `crates/windows/src/knowledge.rs`, `tasks/`, and the `*_ops.rs` tables. CSV only, no code. Then add `docs/stig/win11-gaps.md`: Gap rows grouped into chunks of at most 15 rules that touch the same table or task, CAT I first. Every CAT I row needs a non-empty status and a justification. |
 | A3 | linux | A1 | merged `5832c59` | The same as A2 for `docs/stig/ubuntu2204.csv`, against `crates/linux/src/knowledge.rs` and `tasks/`. Each `note` records Mint 21 differences (Cinnamon/LightDM vs GNOME/GDM, and any path that differs). Output `docs/stig/ubuntu2204-gaps.md`. Time-source, FIPS, PIV/SSSD and DoD-banner rules are Skip*. |
 
-## S4: close the gaps (provisional; rewritten after A2/A3)
+## S4: close the gaps
+
+Order within each lane: safety fixes first, then the bug fixes the triage
+found, then gap chunks with CAT I first. Each gap chunk's rule list,
+settings and notes are in its section of the gaps file. The planner reads
+that section and the CSV rows; the queue holds only order and dependencies.
+
+### Fixes found during triage
 
 | id | lane | deps | status | brief |
 |----|------|------|--------|-------|
-| W1 | win | A2 | todo | Security Options CAT I/II: anonymous SID/SAM/share/pipe restrictions (SO-000140..000180), LM hash storage, LmCompatibilityLevel 5, SMB client/server signing, NTLM SSP minimum session security, PKU2U. Registry table entries plus tests. |
-| W2 | win | W1 | todo | Computer-config CAT I registry: AutoPlay/autorun (CC-000180/185/190), AlwaysInstallElevated, WinRM client/service Basic/unencrypted/Digest/RunAs, solicited Remote Assistance (gated on the README's remote-support needs), SEHOP, WDigest. |
-| W3 | win | W2 | todo | User rights assignment (UR-*): the CAT I rights (Act as OS, Create token, Debug programs) and then CAT II, through `policy_ops`. Rights that RDP/SMB need are ReadmeGated. |
-| W4 | win | W3 | todo | Advanced audit policy subcategories (AU-0000xx, AU-0005xx), plus event log minimum sizes and log ACLs. Extend the audit table; don't add a second audit path. |
-| W5 | win | W4 | todo | Optional features and services: IIS (ReadmeGated web), SNMP, Simple TCP/IP, Telnet/TFTP clients, PowerShell 2.0, SMBv1 (server/client/feature), Secondary Logon, Internet Explorer, netsh portproxy entries (audit plus removal). |
-| W6 | win | W5 | todo | The remaining CAT II registry rules: UAC (SO-000245..275), lock screen and camera, IP source routing, insecure SMB guest logons, PowerShell script-block logging and transcription, RDP client/host settings (gated), RSS, telemetry, SmartScreen, Copilot. The planner will likely split this. |
-| W7 | win | W6 | todo | Account rules: Administrators membership (00-000070 CAT I, README-driven), Backup Operators, password expiration, guest disabled and renamed, administrator renamed, blank passwords restricted to console. Many are likely already Covered; close only the gaps. |
-| L1 | linux | A3 | todo | Packages: purge telnet, rsh-server, nfs-kernel-server (ReadmeGated); ensure libpam-pwquality, apparmor and auditd are installed. Leave the time-sync packages alone (SkipDoD). |
-| L2 | linux | L1 | todo | Kernel and boot: mask ctrl-alt-del.target, including the GUI path (CAT I 211015/271030; Mint and Cinnamon differ), single-user authentication, kernel.dmesg_restrict, core dumps off, ASLR, tcp_syncookies, using sysctl drop-ins. |
-| L3 | linux | L2 | todo | PAM and passwords: pwquality settings, faillock, faildelay, remove `nullok` (CAT I 611060), detect blank passwords (CAT I 611065), login.defs password ages. Don't force SHA512 over yescrypt (FIPS → SkipRisky). |
-| L4 | linux | L3 | todo | SSH drop-in, all ReadmeGated on SSH: PermitEmptyPasswords/PermitUserEnvironment no (CAT I 255025), X11Forwarding no (CAT I 255040), X11UseLocalhost, ClientAlive interval and count, a strong non-FIPS-only cipher/MAC policy. |
-| L5 | linux | L4 | todo | Ownership and modes (232xxx): system command and library dirs and files, /var/log and syslog, journal files, audit tools, sticky bit on public dirs. Audit, then fix through file_ops. |
-| L6 | linux | L5 | todo | auditd: a rules drop-in in `/etc/audit/rules.d/` for the 654xxx command, syscall and file watches, auditd.conf settings (653xxx) and audit file permissions. The planner will likely split this. |
-| L7 | linux | L6 | todo | Accounts and session: direct root login, sudo NOPASSWD and `!authenticate` (432010/432011/654224), TMOUT 900, umask 077, no interactive shell for system accounts, APT `Remove-Unused-Dependencies`. |
-| L8 | linux | L7 | todo | Desktop (Mint Cinnamon/LightDM first, GNOME second): session lock after 10 minutes, lock enabled, USB storage automount off. |
+| F1 | win | A2 | planned | **Safety.** `fix_user_permissions` demotes every enabled admin when the parsed README admin set is empty. Add a guard modelled on `delete_unauthorized_users`, plus a decision test. Also check Linux sudo/adm demotion for the same hole. Patch bump. |
+| F2 | win | F1 | todo | `SERVICE_NAME_MAP`: add IIS/web, SMB/file-sharing and WinRM spellings (WG05, WG06 and WG16 gate on them). `AUDIT_CATEGORIES`: `PNP Activity` should be `Plug and Play Events`. Patch bump. |
+| F3 | linux | A3 | todo | `ClientAliveCountMax 0` → `1` (`knowledge.rs:128`; 0 disables the timeout on OpenSSH ≥ 8.2). `sudo_ops::rewrite` comment lines must not contain the literal tokens `NOPASSWD` or `!authenticate` (the STIG's egrep matches comments). Patch bump. |
+
+### Windows 11 (lane win, serial)
+
+| id | lane | deps | status | brief |
+|----|------|------|--------|-------|
+| WG03 | win | F2 | todo | See `docs/stig/win11-gaps.md` § WG03. secedit `[System Access]` writer, including the AC-000045 reversible-encryption **fix** (CAT I; the answer keys score it, so the git agent bumps the patch version). |
+| P1 | win | WG03 | todo | Prerequisite (roadmap S2, step 1): convert the Windows registry 5-tuple table to a struct and add REG_SZ/REG_MULTI_SZ values, extending `every_registry_row_can_actually_be_applied`. This unblocks SO-000167, CC-000007/050/052/210 and SO-000085, and the NullSession REG_MULTI_SZ fix. |
+| WG01 | win | P1 | todo | See `docs/stig/win11-gaps.md` § WG01.  |
+| WG02 | win | WG01 | todo | See `docs/stig/win11-gaps.md` § WG02.  |
+| WG04 | win | WG02 | todo | See `docs/stig/win11-gaps.md` § WG04.  |
+| WG05 | win | WG04 | todo | See `docs/stig/win11-gaps.md` § WG05.  |
+| WG16 | win | WG05 | todo | See `docs/stig/win11-gaps.md` § WG16.  |
+| WG06 | win | WG16 | todo | See `docs/stig/win11-gaps.md` § WG06.  |
+| WG07 | win | WG06 | todo | See `docs/stig/win11-gaps.md` § WG07. The planner chooses the AU-000505 size for a competition VM. |
+| WG08 | win | WG07 | todo | See `docs/stig/win11-gaps.md` § WG08.  |
+| WG09 | win | WG08 | todo | See `docs/stig/win11-gaps.md` § WG09. Resolve the SO-000250 conflict with the current ConsentPromptBehaviorAdmin=5 row. |
+| WG10 | win | WG09 | todo | See `docs/stig/win11-gaps.md` § WG10.  |
+| WG11 | win | WG10 | todo | See `docs/stig/win11-gaps.md` § WG11.  |
+| WG12 | win | WG11 | todo | See `docs/stig/win11-gaps.md` § WG12.  |
+| WG13 | win | WG12 | todo | See `docs/stig/win11-gaps.md` § WG13.  |
+| WG14 | win | WG13 | todo | See `docs/stig/win11-gaps.md` § WG14.  |
+| WG15 | win | WG14 | todo | See `docs/stig/win11-gaps.md` § WG15.  |
+
+### Ubuntu 22.04 / Mint 21 (lane linux, serial)
+
+| id | lane | deps | status | brief |
+|----|------|------|--------|-------|
+| UG01 | linux | F3 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG01.  |
+| UG02 | linux | UG01 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG02.  |
+| UG03 | linux | UG02 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG03.  |
+| UG04 | linux | UG03 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG04.  |
+| UG05 | linux | UG04 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG05.  |
+| UG06 | linux | UG05 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG06.  |
+| UG07 | linux | UG06 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG07. Except 255030, which F3 fixes. |
+| UG08 | linux | UG07 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG08.  |
+| UG09 | linux | UG08 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG09.  |
+| UG10 | linux | UG09 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG10.  |
+| UG11 | linux | UG10 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG11.  |
+| UG12 | linux | UG11 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG12.  |
+| UG13 | linux | UG12 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG13.  |
+| UG14 | linux | UG13 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG14.  |
+| UG15 | linux | UG14 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG15.  |
+| UG16 | linux | UG15 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG16. AIDE: the planner first decides whether initialising AIDE on a competition VM is SkipRisky, given the time and disk it takes. |
