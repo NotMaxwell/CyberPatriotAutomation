@@ -18,6 +18,11 @@
 //! ALL`, UBTU-22-654224), but the caller decides whether that is safe: it must
 //! leave a person admin with sudo, or nobody could get it back.
 //!
+//! **Only files sudo reads count as evidence.** [`read_by_sudo`] drops
+//! `/etc/sudoers.d/*` unless `/etc/sudoers` includes the directory, so the
+//! admin guards never rely on a file sudo ignores. The edits still cover every
+//! file: editing an unread file is harmless and the STIG greps it.
+//!
 //! **A sudoers syntax error disables sudo entirely**, so every write is checked
 //! with `visudo -c` over the whole configuration and reverted if it fails, and a
 //! configuration that already fails the check is not touched at all - the
@@ -262,6 +267,35 @@ pub async fn files() -> Vec<String> {
     found
 }
 
+/// Does `/etc/sudoers` pull in `/etc/sudoers.d`? `@includedir` or the older
+/// `#includedir` (a directive despite the `#`; `# includedir` is a comment).
+pub fn includes_sudoers_d(sudoers: &str) -> bool {
+    sudoers.lines().any(|line| {
+        let mut tokens = line.split_whitespace();
+        matches!(tokens.next(), Some("@includedir" | "#includedir"))
+            && tokens
+                .next()
+                .is_some_and(|dir| dir.trim_end_matches('/') == SUDOERS_D)
+    })
+}
+
+/// The (path, text) pairs sudo really reads: the `SUDOERS` entry, plus the
+/// `/etc/sudoers.d/*` entries only when that entry includes the directory.
+/// Empty when `/etc/sudoers` itself is missing from `files`. A guard that
+/// counted an admin from a file sudo never reads would over-count, which is
+/// the direction it exists to prevent.
+pub fn read_by_sudo(files: &[(String, String)]) -> Vec<(String, String)> {
+    let Some((_, main)) = files.iter().find(|(p, _)| p == SUDOERS) else {
+        return Vec::new();
+    };
+    let with_dir = includes_sudoers_d(main);
+    files
+        .iter()
+        .filter(|(p, _)| p == SUDOERS || with_dir)
+        .cloned()
+        .collect()
+}
+
 /// Keep the original under [`BACKUP_ROOT`] (dirs 0700, file 0600).
 ///
 /// Written once, and the rule lasts across runs because the root persists: a
@@ -489,6 +523,41 @@ root\tALL=(ALL:ALL) ALL
             assert!(c.contains("password"));
             assert!(!file_ops::is_active(c));
         }
+    }
+
+    #[test]
+    fn sudoers_d_counts_only_when_sudoers_includes_it() {
+        for yes in [
+            "@includedir /etc/sudoers.d",
+            "#includedir /etc/sudoers.d",
+            "@includedir /etc/sudoers.d/",
+        ] {
+            assert!(includes_sudoers_d(yes), "{yes}");
+        }
+        for no in [
+            "# includedir /etc/sudoers.d",
+            "@includedir /etc/other",
+            "root\tALL=(ALL:ALL) ALL\n%sudo\tALL=(ALL:ALL) ALL\n",
+        ] {
+            assert!(!includes_sudoers_d(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn files_sudo_never_reads_are_left_out_of_the_guard() {
+        let mut files = vec![
+            (SUDOERS.to_string(), "root ALL=(ALL:ALL) ALL\n".to_string()),
+            (
+                "/etc/sudoers.d/a".to_string(),
+                "alice ALL=(ALL) ALL\n".to_string(),
+            ),
+        ];
+        let kept = read_by_sudo(&files);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].0, SUDOERS);
+        files[0].1.push_str("@includedir /etc/sudoers.d\n");
+        assert_eq!(read_by_sudo(&files).len(), 2);
+        assert!(read_by_sudo(&files[1..]).is_empty());
     }
 
     /// A copy under /etc/sudoers.d would still match the STIG's recursive grep.

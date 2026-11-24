@@ -301,6 +301,31 @@ pub async fn lock(name: &str, why: &str) -> Result<(), String> {
     .await
 }
 
+/// Lock an account's password and prove it, without expiring the account.
+/// For root and service accounts: an expiry makes pam_unix's account stage
+/// reject them, which stops their cron jobs. `passwd -l` semantics.
+pub async fn lock_password(name: &str, why: &str) -> Result<(), String> {
+    if !is_valid_name(name) {
+        return Err(format!("{name:?} is not a valid account name"));
+    }
+    remediation::apply(
+        &format!("account {name}"),
+        &format!("password locked ({why})"),
+        || async { password_state(name).await },
+        |state| state == "locked",
+        &format!("usermod --lock {name}"),
+        || async {
+            let (ok, _o, e) = command::execute("usermod", Some(&format!("--lock {name}"))).await;
+            if ok {
+                Ok(())
+            } else {
+                Err(e.unwrap_or_else(|| format!("usermod --lock {name} failed")))
+            }
+        },
+    )
+    .await
+}
+
 /// Set an account's password, without a proof.
 ///
 /// Uses [`remediation::apply_unprovable`] deliberately. The shadow file stores
@@ -690,6 +715,12 @@ mallory:x:1002:1002::/home/mallory:/bin/bash
         for bad in ["", "-rf", "a b", "x;y", "$(id)", "12345", "a/b", "it's"] {
             assert!(!is_valid_name(bad), "{bad:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_invalid_name_never_reaches_usermod() {
+        let err = lock_password("bad name", "t").await.unwrap_err();
+        assert!(err.contains("not a valid account name"), "{err}");
     }
 
     #[tokio::test]

@@ -1152,7 +1152,9 @@ pub const ALWAYS_PROHIBITED: &[(&str, &str)] = &[
     ("xprobe", "OS fingerprinting scanner"),
 ];
 
-/// Accounts that must never be removed or locked, whatever the README says.
+/// Accounts that must never be removed or expired, whatever the README says.
+/// A password lock on a *blank* hash is allowed (UBTU-22-611065), because
+/// services never authenticate with a password.
 ///
 /// A README lists the *human* users. Acting on the difference without this
 /// exclusion would delete every system account on the image - which is how a

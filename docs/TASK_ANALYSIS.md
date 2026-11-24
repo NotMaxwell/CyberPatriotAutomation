@@ -14,6 +14,7 @@
 - Checks for unauthorized admin accounts
 - Verifies account security settings
 - Linux: disables sudoers rules giving every account full sudo (UBTU-22-654224); refuses when no person admin, or the invoking user, would keep sudo, or sudoers uses continuations, aliases or `!`
+- Linux: locks every blank-password shadow entry (UBTU-22-611065); people also expired, root and service accounts not; never the invoking or auto-login account; root and sudo accounts only while a person admin with a password keeps sudo
 
 ### 3. User Management Task ✅
 - Deletes unauthorized users
@@ -121,7 +122,8 @@ supplied, so README-driven items are tested against synthetic README data.
   below uid 1000. `Account::is_human` excludes it, so it is never considered for
   removal.
 - [x] **Lock root when its password is blank** (`passwd -l root`). Mint 21 T2,
-  4 pts. Account Permissions locks only passwordless *human* accounts.
+  4 pts. Account Permissions locks root with `usermod --lock` (as `passwd -l`, no
+  expiry) when its hash is blank and a person admin keeps sudo.
 - [x] **Minimum password age 1–3 days.** The key says `PASS_MIN_DAYS` must be 1–3
   inclusive (Ubuntu 22 T2, 3 pts). The tool writes 7.
 
