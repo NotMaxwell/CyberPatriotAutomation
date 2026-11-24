@@ -1,5 +1,6 @@
 //! Configures key Group Policy (gpedit) settings for security hardening.
 
+use crate::policy_ops::{self, SystemAccessSetting};
 use crate::readme_services;
 use crate::registry_ops;
 use crate::service_ops;
@@ -47,6 +48,15 @@ impl Default for GroupPolicyTask {
 const POLICIES_SYSTEM: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
 const LSA_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa";
 
+// STIG: WN11-SO-000140
+/// A secedit `[System Access]` value, not a registry value, so `registry_ops`
+/// cannot set it.
+const NO_ANONYMOUS_NAME_LOOKUP: SystemAccessSetting = SystemAccessSetting {
+    key: "LSAAnonymousNameLookup",
+    value: 0,
+    label: "Network access: Allow anonymous SID/Name translation: Disabled",
+};
+
 /// SMB client settings ("Microsoft network client" in gpedit).
 const LANMAN_WORKSTATION: &str =
     r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters";
@@ -76,12 +86,17 @@ impl Task for GroupPolicyTask {
         let disable_cad = registry_ops::get_dword(POLICIES_SYSTEM, "DisableCAD").await;
         let restrict_anonymous = registry_ops::get_dword(LSA_KEY, "restrictanonymous").await;
 
+        let anon_lookup = policy_ops::read_system_access(NO_ANONYMOUS_NAME_LOOKUP.key)
+            .await
+            .unwrap_or_else(|| "(unreadable)".into());
+
         let describe = |v: Option<u32>| v.map_or("(not set)".to_string(), |n| n.to_string());
         let raw = format!(
-            "dontdisplaylastusername = {}\nDisableCAD = {}\nrestrictanonymous = {}",
+            "dontdisplaylastusername = {}\nDisableCAD = {}\nrestrictanonymous = {}\nLSAAnonymousNameLookup = {}",
             describe(hide_last_user),
             describe(disable_cad),
-            describe(restrict_anonymous)
+            describe(restrict_anonymous),
+            anon_lookup
         );
         SystemInfo {
             raw_output: Some(raw),
@@ -98,7 +113,7 @@ impl Task for GroupPolicyTask {
             return TaskResult {
                 task_name: self.name.clone(),
                 success: true,
-                message: "DRY RUN: Would apply:\n✓ Don't display last user name set\n✓ Require Ctrl+Alt+Del set\n✓ ICS (Internet Connection Sharing) disabled\n✓ Restrict anonymous access set".to_string(),
+                message: "DRY RUN: Would apply:\n✓ Don't display last user name set\n✓ Require Ctrl+Alt+Del set\n✓ ICS (Internet Connection Sharing) disabled\n✓ Restrict anonymous access set\n✓ Anonymous SID/Name translation disabled".to_string(),
                 ..Default::default()
             };
         }
@@ -140,6 +155,15 @@ impl Task for GroupPolicyTask {
             Some(e) => format!("✗ Failed: {e}"),
         });
         all_success &= anon_error.is_none();
+
+        let lookup_error = policy_ops::set_system_access(NO_ANONYMOUS_NAME_LOOKUP)
+            .await
+            .err();
+        details.push(match &lookup_error {
+            None => "✓ Anonymous SID/Name translation disabled".to_string(),
+            Some(e) => format!("✗ Failed: {e}"),
+        });
+        all_success &= lookup_error.is_none();
 
         // Microsoft network client: digitally sign communications (always).
         //
@@ -262,6 +286,14 @@ impl Task for GroupPolicyTask {
             ui::markup_line("[red]✗ Internet Connection Sharing is not disabled[/]");
         }
 
+        let anon_lookup_ok = policy_ops::read_system_access(NO_ANONYMOUS_NAME_LOOKUP.key)
+            .await
+            .as_deref()
+            == Some("0");
+        if !anon_lookup_ok {
+            ui::markup_line("[red]✗ Anonymous SID/Name translation is allowed[/]");
+        }
+
         let client_signing_ok =
             reg_dword_equals(LANMAN_WORKSTATION, "RequireSecuritySignature", 1).await;
         let server_signing_ok =
@@ -285,6 +317,7 @@ impl Task for GroupPolicyTask {
         hide_user_ok
             && cad_ok
             && anon_ok
+            && anon_lookup_ok
             && ics_ok
             && client_signing_ok
             && server_signing_ok
@@ -338,5 +371,11 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Syst
             registry_ops::parse_reg_dword(REG_QUERY_OUTPUT, "DisableCAD"),
             Some(1)
         );
+    }
+
+    #[test]
+    fn anonymous_name_lookup_is_switched_off_through_system_access() {
+        assert_eq!(NO_ANONYMOUS_NAME_LOOKUP.key, "LSAAnonymousNameLookup");
+        assert_eq!(NO_ANONYMOUS_NAME_LOOKUP.value, 0);
     }
 }

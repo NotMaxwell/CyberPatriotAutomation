@@ -156,7 +156,7 @@ so `--help` and a run log read the same way on either.
 | Audit Policy | `-t` | All 9 audit categories to success+failure, 20 security registry values, PowerShell logging, event log sizing |
 | Firewall | `-f` | Enables all profiles, blocks 26 ports, disables risky rules, turns on logging |
 | Security Hardening | `-H` | 46 registry values — UAC, AutoRun, RDP, Defender, LSA, WinRM, memory, browser; Apache `ServerSignature Off` / `ServerTokens Prod` when `httpd.conf` is found |
-| Local Security Policy | `-g` | SMB signing, anonymous enumeration, logon banners, RDP encryption |
+| Local Security Policy | `-g` | SMB signing, anonymous enumeration and SID/name translation, logon banners, RDP encryption |
 | Prohibited Media | `-m` | Finds and permanently deletes media, games and hacking tools under `C:\Users` |
 | Software Management | `--software-management` | Removes prohibited software (including leftover Program Files folders and shortcuts), installs required software, runs a Defender scan |
 | Software Updates | `--software-updates` | Updates installed applications via Chocolatey, including ones Chocolatey did not install; warns if an app moves from its install location |

@@ -20,7 +20,7 @@
 //! ## What is a real decision test and what is a task-row pin
 //!
 //! The task modules are `pub`, so the deciding functions are called directly:
-//! `lockout_threshold_compliant`, `harden_httpd_conf`, `folder_candidates`,
+//! `lockout_threshold_compliant`, `system_access_writes`, `harden_httpd_conf`, `folder_candidates`,
 //! `shortcut_candidates`, `location_shift`, the version and choco helpers, the
 //! media task's `is_prohibited_file`, user management's `accounts_to_delete`
 //! and `admin_changes`, plus the `knowledge` tables and `readme_services`. The
@@ -31,7 +31,8 @@
 
 use pinnacle_core::Task;
 use pinnacle_core::models::{
-    AccountInfo, AuthorizedUser, PasswordPolicyStandards, ReadmeData, SoftwareRequirement,
+    AccountInfo, AuthorizedUser, PasswordPolicyInfo, PasswordPolicyStandards, ReadmeData,
+    SoftwareRequirement,
 };
 use pinnacle_core::platform::{Platform, TaskSpec};
 use pinnacle_core::software_matching::{matches, resolve_package_id};
@@ -327,14 +328,43 @@ fn item_10_minimum_password_length_is_at_least_ten() {
 
 /// **11) Passwords are not stored using reversible encryption.**
 #[test]
-fn item_11_reversible_encryption_is_disabled() {
+fn item_11_reversible_encryption_is_cleared_even_when_complexity_is_on() {
     const { assert!(PasswordPolicyStandards::REVERSIBLE_ENCRYPTION_DISABLED) };
+    // The decision that used to be skipped: complexity already on.
+    let p = PasswordPolicyInfo {
+        complexity_enabled: true,
+        reversible_encryption_disabled: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        password_policy::system_access_writes(&p),
+        vec![password_policy::NO_REVERSIBLE_ENCRYPTION]
+    );
+    assert_eq!(
+        password_policy::NO_REVERSIBLE_ENCRYPTION.key,
+        "ClearTextPassword"
+    );
+    assert_eq!(password_policy::NO_REVERSIBLE_ENCRYPTION.value, 0);
 }
 
 /// **12) Passwords must meet complexity requirements.**
 #[test]
 fn item_12_complexity_is_required() {
     const { assert!(PasswordPolicyStandards::COMPLEXITY_ENABLED) };
+    let p = PasswordPolicyInfo {
+        complexity_enabled: false,
+        reversible_encryption_disabled: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        password_policy::system_access_writes(&p),
+        vec![password_policy::PASSWORD_COMPLEXITY]
+    );
+    assert_eq!(
+        password_policy::PASSWORD_COMPLEXITY.key,
+        "PasswordComplexity"
+    );
+    assert_eq!(password_policy::PASSWORD_COMPLEXITY.value, 1);
 }
 
 /// **13) Microsoft network client: Digitally sign communications (always)

@@ -24,7 +24,7 @@ key, the answer key wins.
 
 ## Cross-cutting findings
 
-- AC-000045 (reversible password encryption, CAT I) is a live defect that two answer keys score. `password_policy.rs:408` clears it only when complexity was off. WG03 is a fix, so the git agent should bump the patch version when it merges.
+- AC-000045 (reversible password encryption, CAT I) is a live defect that two answer keys score. `password_policy.rs:408` clears it only when complexity was off. WG03 is a fix, so the git agent should bump the patch version when it merges. **Resolved by WG03.**
 - `audit_policy.rs:249-265` writes `NullSessionPipes`/`NullSessionShares` as REG_DWORD 0, but Windows stores them as REG_MULTI_SZ. WG01 should check this.
 - REG_SZ/REG_MULTI_SZ support in `REGISTRY_SETTINGS` is a prerequisite for 6 Gap rows (SO-000167, CC-000007, CC-000050, CC-000052, CC-000210, SO-000085). The test `every_registry_row_can_actually_be_applied` (`knowledge.rs:504-524`) allows only REG_DWORD today. SO-000085 was not on the planner's list but the STIG types CachedLogonsCount as REG_SZ.
 - HKCU rows (UC-000015, UC-000020, CC-000390) only reach the user running the tool.

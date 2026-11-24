@@ -7,6 +7,7 @@
 - Sets minimum/maximum password age
 - Configures password history
 - Sets account lockout policy
+- Disables reversible password encryption independently of complexity (secedit [System Access])
 
 ### 2. Account Permissions Task ✅
 - Audits user account permissions
@@ -55,6 +56,7 @@
 - Requires Ctrl+Alt+Del for login
 - Disables Internet Connection Sharing (ICS)
 - Sets additional local security policies (e.g., restrict anonymous access)
+- Disables anonymous SID/Name translation (secedit LSAAnonymousNameLookup)
 
 
 ## Tests

@@ -453,39 +453,43 @@ benchmarks:
 | Minimum age | 1 day | Stops a user cycling straight back to the old password |
 | History | 24 | CIS Level 1 |
 | Complexity | enabled | |
+| Reversible encryption | disabled | CAT I (WN11-AC-000045); scored by both Windows T2 keys |
 | Lockout threshold | 5 attempts | |
 | Lockout duration | 30 minutes | |
 | Observation window | 30 minutes | |
 
 **How it reads the current policy.** On Windows it calls `NetUserModalsGet`
 through the native layer — levels 0 and 3, for the password and lockout halves
-respectively. It falls back to parsing `net accounts` only when that call fails.
+respectively, through `policy_ops::read_policy`. It falls back to parsing
+`net accounts` only when that call fails.
 
 > The fallback is a fallback for a reason. `net accounts` prints a localised
 > table, so on a non-English image every line match fails, the policy stays at
 > its zero defaults, and zero reads as "already compliant" — the tool would
 > report success having changed nothing. The API returns numbers.
 
-Complexity is the exception: there is no API for it, so it is read by exporting
-security policy with `secedit /export` and looking for `PasswordComplexity = 1`.
+Complexity and reversible encryption are the exception: there is no API for
+them, so they are read from `secedit /export` (on the native path too), decoded
+from UTF-16, looking for `PasswordComplexity = 1` and `ClearTextPassword = 0`.
 
-**How it applies changes.** Six `net accounts` calls, one per setting, each
-issued only when the current value falls short. Complexity needs a different
-mechanism — `secedit` has no command-line setter — so it is done by export,
-text-edit, re-import:
+**How it applies changes.** One `policy_ops` setter per numeric value (netapi32,
+with a `net accounts` fallback), each issued only when the current value falls
+short. Complexity and reversible encryption have no setter, so
+`policy_ops::set_system_access` imports a one-key secedit template into a fresh,
+uniquely named database (`/overwrite`) and proves it with a new `secedit /export`:
 
 ```
-secedit /export /cfg %TEMP%\secpol_temp.inf
-  → replace "PasswordComplexity = 0" with "= 1"     (or insert under [System Access])
-  → replace "ClearTextPassword = 1"    with "= 0"   (reversible encryption off)
-secedit /configure /db ... /cfg ... /areas SECURITYPOLICY
+[Unicode] Unicode=yes / [System Access] ClearTextPassword = 0 / [Version] ...
+secedit /configure /db <fresh.sdb> /cfg <template.inf> /areas SECURITYPOLICY /overwrite
 ```
 
-Both temp files are deleted afterwards, on the success and failure paths.
+Each `[System Access]` key is decided on its own (`system_access_writes`):
+reversible encryption used to be cleared only when complexity was off. The
+temp files are deleted afterwards, on the success and failure paths.
 
 **Verify.** Re-reads the policy and checks minimum length, maximum age (non-zero
-*and* within target), complexity, and lockout threshold (non-zero *and* within
-target). The non-zero checks matter: 0 means "no limit" for both, which would
+*and* within target), complexity, reversible encryption, and lockout threshold
+(non-zero *and* within target). The non-zero checks matter: 0 means "no limit" for both, which would
 otherwise pass a naive `<=` comparison.
 
 ---
@@ -1170,6 +1174,7 @@ What it sets:
 | `dontdisplaylastusername` | 1 | Don't show the last user on the logon screen |
 | `DisableCAD` | 0 | Ctrl+Alt+Del **is** required |
 | `restrictanonymous` | 1 | Restrict anonymous enumeration |
+| `LSAAnonymousNameLookup` (secedit `[System Access]`) | 0 | Anonymous SID/Name translation off (WN11-SO-000140) |
 | `SharedAccess` start type | disabled | ICS off, via `sc config` |
 | Workstation `RequireSecuritySignature` | 1 | SMB client signing (always) |
 | Server `RequireSecuritySignature` | 1 | SMB server signing (always) |
