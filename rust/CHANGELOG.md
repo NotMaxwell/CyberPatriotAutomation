@@ -29,6 +29,20 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   groups the Gap rows into chunks with Mint 21 (Cinnamon/LightDM) notes. CSV
   and docs only, no behaviour change to the binary.
 
+## 1.26.0
+
+### Added
+
+- **ctrl-alt-del.target is masked (Ubuntu 22.04 / Mint 21 STIG, UG01).**
+  Service Management masks `ctrl-alt-del.target`, so Ctrl-Alt-Del at the login
+  screen can no longer reboot the machine.
+- **audit=1 on the kernel command line (UG01).** A conservative
+  `/etc/default/grub` editor adds `audit=1` to `GRUB_CMDLINE_LINUX`. It refuses
+  any command-line form it does not understand, and it rolls the file back if
+  `update-grub` fails.
+- **kdump-tools is masked (UG01).** The Ubuntu 22.04 STIG kdump entry is added to
+  the security hardening task.
+
 ## 1.25.0
 
 ### Added

@@ -65,7 +65,7 @@ that section and the CSV rows; the queue holds only order and dependencies.
 
 | id | lane | deps | status | brief |
 |----|------|------|--------|-------|
-| UG01 | linux | F3 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG01.  |
+| UG01 | linux | F3 | merged `fcf2cbd` | See `docs/stig/ubuntu2204-gaps.md` § UG01.  |
 | UG02 | linux | UG01 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG02.  |
 | UG03 | linux | UG02 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG03.  |
 | UG04 | linux | UG03 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG04.  |
