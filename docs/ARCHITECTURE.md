@@ -375,7 +375,7 @@ like `passwd -l`): an expiry makes pam_unix's account stage reject them, which
 stops their cron jobs, and daemons never authenticate with a password anyway.
 The invoking `$SUDO_USER` and a display-manager auto-login account (GDM or
 LightDM) are never locked, only reported with a "set a password by hand" note.
-Root and any account with full sudo are locked only while `usable_sudo_admins`
+Root, any other uid-0 account and any account with full sudo are locked only while `usable_sudo_admins`
 confirms a person with a password keeps sudo, the same guard as the everyone
 rule; an empty set, an unreadable `/etc/shadow` or untrusted sudoers all mean
 "report, don't lock". A shadow entry with no `/etc/passwd` record is reported

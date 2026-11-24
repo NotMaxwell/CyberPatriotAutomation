@@ -228,8 +228,9 @@ pub fn empty_hash_plan(
             plan.orphans.push(name.clone());
             continue;
         };
-        let reaches_root =
-            (name == "root" && root_needs_lock(Some(state))) || full_sudo.contains(name);
+        // By uid, not name: a second uid-0 account is root, and may be the only
+        // way back in.
+        let reaches_root = account.uid == 0 || full_sudo.contains(name);
         if let Some((_, why)) = protected.iter().find(|(n, _)| n == name) {
             plan.kept.push((name.clone(), why.clone()));
         } else if !user_ops::is_valid_name(name) {
@@ -281,9 +282,7 @@ async fn autologin_accounts() -> Vec<String> {
         names.push(user);
     }
     for (_, text) in lightdm_files().await {
-        if let Some(user) = ini_value(&text, None, "autologin-user") {
-            names.push(user);
-        }
+        names.extend(all_ini_values(&text, "autologin-user"));
     }
     names.retain(|n| !n.is_empty());
     names.sort();
@@ -364,6 +363,18 @@ pub fn ini_value(text: &str, section: Option<&str>, key: &str) -> Option<String>
         }
     }
     found
+}
+
+/// Every non-comment `key=` value in any section, not just the last. Used where
+/// over-collecting is the safe direction.
+fn all_ini_values(text: &str, key: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|t| !t.starts_with('#') && !t.starts_with(';'))
+        .filter_map(|t| t.split_once('='))
+        .filter(|(k, _)| k.trim() == key)
+        .map(|(_, v)| v.trim().to_string())
+        .collect()
 }
 
 fn is_true(value: Option<String>) -> bool {
@@ -1449,6 +1460,26 @@ AutomaticLogin=perry
             assert_eq!(p.lock, names(&["erin"]));
             assert_eq!(p.lock_password, names(&["daemon"]));
         }
+    }
+
+    #[test]
+    fn a_blank_second_uid_0_account_is_gated_like_root() {
+        let accounts = [account("toor", 0, "/bin/bash")];
+        for admins in [Ok(vec![]), Err("x".to_string())] {
+            let p = plan(&[("toor", "no password")], &accounts, &[], &[], admins);
+            assert_eq!(p.kept.len(), 1);
+            assert!(p.lock.is_empty() && p.lock_password.is_empty());
+        }
+        let p = plan(&[("toor", "no password")], &accounts, &[], &[], carol());
+        assert_eq!(p.lock_password, names(&["toor"]));
+        assert!(p.lock.is_empty());
+    }
+
+    #[test]
+    fn every_autologin_user_in_a_file_is_collected() {
+        let text =
+            "[Seat:*]\nautologin-user=a\n# autologin-user=z\n[Seat:seat0]\nautologin-user=b\n";
+        assert_eq!(all_ini_values(text, "autologin-user"), names(&["a", "b"]));
     }
 
     #[test]
