@@ -30,3 +30,9 @@ Thumbs.db
 .scratch/
 # Agent worktrees: temporary checkouts, merged by hand, never committed.
 .claude/worktrees/
+
+# DISA STIG zips (downloaded by hand, see docs/STIG_ROADMAP.md). Never committed.
+ReferenceMaterial/stig/
+
+# AssemblyLine handoff files (plans, reviews). Never committed.
+.assemblyline/
