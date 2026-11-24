@@ -240,6 +240,15 @@ fn a_readme_that_requires_file_sharing_or_iis_keeps_them_off_the_disable_list() 
     assert!(!has(&protected, "W3SVC"));
     // IIS cannot run without WAS; stopping WAS would stop W3SVC with it.
     assert!(!has(&protected, "WAS"));
+
+    // Even a README that also asks for WAS to be disabled loses to IIS.
+    let mut task = ServiceManagementTask::new();
+    task.set_readme_data(ReadmeData {
+        critical_services: vec!["IIS".to_string()],
+        prohibited_services: vec!["WAS".to_string()],
+        ..Default::default()
+    });
+    assert!(!has(&task.services_to_disable(), "WAS"));
 }
 
 #[test]

@@ -424,7 +424,9 @@ pub const PACKAGE_IDS: &[(&str, &str)] = &[
 /// key critical, its prerequisites are protected too. Without this, a README
 /// that requires IIS got W3SVC started and then `WAS` stopped with
 /// `Stop-Service -Force` (which stops W3SVC as a dependent) and disabled, so IIS
-/// could not run again after a reboot.
+/// could not run again after a reboot. `IISADMIN` is left out: it is the IIS 6
+/// metabase-compatibility service, not a dependency of W3SVC on IIS 7+, so it
+/// stays disabled.
 pub const SERVICE_DEPENDENCIES: &[(&str, &[&str])] = &[("W3SVC", &["WAS"])];
 
 /// Display names a README might use, mapped to the Windows service name.
@@ -557,6 +559,41 @@ mod tests {
                 REGISTRY_SETTINGS.iter().any(|(_, name, ..)| name == wanted),
                 "{wanted} is in the skip list but nothing in the table sets it"
             );
+        }
+    }
+
+    /// A typo in either column fails silently (a key that never matches puts IIS
+    /// back to being stopped by the WAS disable), so pin the table's shape.
+    #[test]
+    fn service_dependencies_are_well_formed() {
+        use crate::tasks::service_management::SERVICES_TO_DISABLE;
+        let mut keys: Vec<String> = Vec::new();
+        for (service, deps) in SERVICE_DEPENDENCIES {
+            assert!(
+                SERVICE_NAME_MAP
+                    .iter()
+                    .any(|(_, v)| v.eq_ignore_ascii_case(service)),
+                "{service} is not a service a README can name"
+            );
+            let key = service.to_lowercase();
+            assert!(!keys.contains(&key), "{service} appears twice");
+            keys.push(key);
+            let mut seen: Vec<String> = Vec::new();
+            for dep in *deps {
+                assert!(
+                    !dep.eq_ignore_ascii_case(service),
+                    "{service} depends on itself"
+                );
+                assert!(
+                    SERVICES_TO_DISABLE
+                        .iter()
+                        .any(|(s, _)| s.eq_ignore_ascii_case(dep)),
+                    "{dep} is not on the disable list, so protecting it is dead data"
+                );
+                let d = dep.to_lowercase();
+                assert!(!seen.contains(&d), "{dep} listed twice under {service}");
+                seen.push(d);
+            }
         }
     }
 

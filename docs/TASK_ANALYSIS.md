@@ -24,7 +24,7 @@
 ### 4. Service Management Task ✅
 - Disables insecure services (60+ services)
 - Protects critical services
-- Recognises README spellings for Remote Desktop, IIS, file sharing (SMB) and WinRM
+- Recognises README spellings for Remote Desktop, IIS, file sharing (SMB) and WinRM, and protects their prerequisites too
 - Disables Windows features (SMB1, Telnet, etc.)
 
 ### 5. Audit Policy Task ✅

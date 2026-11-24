@@ -645,7 +645,10 @@ protected. The parser enforces the same invariant independently (§5.2).
 CCSClient` — the scoring engine, which must never be stopped. IIS spellings
 resolve to `W3SVC`, SMB/file-sharing spellings to `LanmanServer` and Windows
 Remote Management to `WinRM`. A generic "Web Server" is deliberately unmapped:
-Windows images also ship Apache, and a critical entry is started.
+Windows images also ship Apache, and a critical entry is started. A critical
+service's prerequisites (`SERVICE_DEPENDENCIES`: `W3SVC` needs `WAS`) are
+protected and started with it, because disabling `WAS` with `Stop-Service
+-Force` stops W3SVC as a dependent.
 
 **Four execution steps:**
 
