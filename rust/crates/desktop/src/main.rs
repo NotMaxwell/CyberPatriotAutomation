@@ -31,29 +31,34 @@ compile_error!("PinnacleCyPat has no task set for this operating system.");
 pub(crate) type HostClient = pinnacle_frontend::Client<Host>;
 
 fn main() {
-    gpui_kit::application().run(|cx| {
-        gpui_kit::init(cx);
-        theme::install(cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(1240.), px(820.)),
-                cx,
-            ))),
-            window_min_size: Some(size(px(960.), px(600.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("PinnacleCyPat".into()),
+    // The components draw their icons (a checkbox's tick, a select's chevron)
+    // from these assets; without them every checkbox renders as a filled
+    // square with no mark, ticked or not.
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(|cx| {
+            gpui_kit::init(cx);
+            theme::install(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1240.), px(820.)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(960.), px(600.))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("PinnacleCyPat".into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        };
-        if let Err(e) = gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| app::DesktopApp::new(window, cx))
-        }) {
-            eprintln!("PinnacleCyPat: could not open a window: {e}");
-            cx.quit();
-            return;
-        }
-        cx.activate(true);
-    });
+            };
+            if let Err(e) = gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| app::DesktopApp::new(window, cx))
+            }) {
+                eprintln!("PinnacleCyPat: could not open a window: {e}");
+                cx.quit();
+                return;
+            }
+            cx.activate(true);
+        });
 }
