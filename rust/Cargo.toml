@@ -18,7 +18,8 @@
 #                     client that a native Linux GUI talks to.
 #   pinnacle-cypat    the binary. Selects a platform crate by cfg and knows
 #                     nothing else about either.
-#   pinnacle-cypat-gui the desktop GUI.
+#   pinnacle-cypat-gui the desktop GUI (egui).
+#   pinnacle-cypat-desktop the GPUI desktop app that replaces it once at parity.
 #
 # The split is what makes a second operating system additive rather than a set
 # of `#[cfg]` branches threaded through every task. Two implementations kept in
@@ -31,6 +32,7 @@ members = [
     "crates/frontend",
     "crates/cli",
     "crates/gui",
+    "crates/desktop",
 ]
 resolver = "3"
 
@@ -90,3 +92,19 @@ opt-level = "z"
 panic = "abort"
 # Drop symbols; the binary ships to a competition image, not to a debugger.
 strip = true
+
+# gpui-pre-windows 0.3.14 embeds, in a release build, shader bytecode that its
+# build script compiles with fxc.exe - and only when the build host is Windows
+# with the SDK installed, so a release cross-build from Linux has nothing to
+# embed and fails. With debug-assertions on for that one crate it compiles its
+# HLSL at run time through d3dcompiler_47.dll instead, which is what lets the
+# exe be cross-built at all. This is per package: lto and opt-level "z" still
+# apply to it and to everything else.
+#
+# KNOWN GAP: in that mode the crate reads the HLSL with D3DCompileFromFile from
+# env!("CARGO_MANIFEST_DIR")/src/shaders.hlsl - the crate's path in the build
+# machine's cargo registry - so the exe renders only on a machine where that
+# file exists. Shipping needs the shaders embedded (a patched crate compiling
+# include_str!'d source with D3DCompile, or bytecode built off-Windows).
+[profile.release.package.gpui-pre-windows]
+debug-assertions = true
