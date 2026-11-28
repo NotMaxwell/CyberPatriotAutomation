@@ -25,6 +25,7 @@
 # of `#[cfg]` branches threaded through every task. Two implementations kept in
 # one file drift silently; two crates cannot.
 [workspace]
+exclude = ["vendor"]
 members = [
     "crates/core",
     "crates/windows",
@@ -93,18 +94,12 @@ panic = "abort"
 # Drop symbols; the binary ships to a competition image, not to a debugger.
 strip = true
 
-# gpui-pre-windows 0.3.14 embeds, in a release build, shader bytecode that its
-# build script compiles with fxc.exe - and only when the build host is Windows
-# with the SDK installed, so a release cross-build from Linux has nothing to
-# embed and fails. With debug-assertions on for that one crate it compiles its
-# HLSL at run time through d3dcompiler_47.dll instead, which is what lets the
-# exe be cross-built at all. This is per package: lto and opt-level "z" still
-# apply to it and to everything else.
-#
-# KNOWN GAP: in that mode the crate reads the HLSL with D3DCompileFromFile from
-# env!("CARGO_MANIFEST_DIR")/src/shaders.hlsl - the crate's path in the build
-# machine's cargo registry - so the exe renders only on a machine where that
-# file exists. Shipping needs the shaders embedded (a patched crate compiling
-# include_str!'d source with D3DCompile, or bytecode built off-Windows).
-[profile.release.package.gpui-pre-windows]
-debug-assertions = true
+# gpui-pre-windows 0.3.14, vendored and patched: upstream's release build embeds
+# shader bytecode that only a Windows host with fxc.exe can produce, and its debug
+# build reads the HLSL from the build machine's path at run time (and turns on the
+# D3D debug layer, which fails without Windows' optional Graphics Tools). The
+# patch compiles HLSL embedded in the exe with D3DCompile at start-up, so a
+# release cross-build from Linux runs on any Windows 8.1+ machine. See
+# vendor/gpui-pre-windows/src/directx_renderer.rs (shader_resources).
+[patch.crates-io]
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
