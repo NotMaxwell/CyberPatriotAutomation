@@ -3,8 +3,9 @@
 
 //! The real-run confirmation. The session refuses `start_real` unless its
 //! gate allows it and the confirmation is ticked, so this dialog is the
-//! person's chance to read what will change, not the safety check itself.
-//! Stub: the next pass adds the summary of the dry run being applied.
+//! person's chance to read what will change, not the safety check itself;
+//! the button is still disabled until both hold so it never invites a click
+//! that would be refused. Mirrors `applyModal` in the web page.
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::checkbox::Checkbox;
@@ -12,8 +13,9 @@ use gpui_kit::*;
 use pinnacle_frontend::WebAction;
 
 use crate::session::Session;
+use crate::tabs::run::{apply_enabled, selected_labels};
 use crate::tabs::{act, observe_session};
-use crate::theme::{self, Tone};
+use crate::theme::{self, Tone, c};
 
 pub struct ApplyDialog {
     session: Entity<Session>,
@@ -31,32 +33,64 @@ impl ApplyDialog {
 
 impl Render for ApplyDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let snap = self.session.read(cx).snapshot();
-        let confirmed = snap.as_ref().is_some_and(|s| s.apply_confirmed);
-        let command = snap
+        let Some(snap) = self.session.read(cx).snapshot() else {
+            return theme::dialog(560.);
+        };
+        let can = apply_enabled(snap.gate.ok, snap.apply_confirmed);
+        let confirmed = snap.apply_confirmed;
+        let tasks = selected_labels(&snap).join(", ");
+        let readme = snap
+            .readme
             .as_ref()
-            .map(|s| s.command_line.real.clone())
-            .unwrap_or_default();
+            .and_then(|r| r.source.clone())
+            .unwrap_or_else(|| "none".to_string());
         let (tick, cancel, start) = (
             self.session.clone(),
             self.session.clone(),
             self.session.clone(),
         );
         theme::dialog(560.)
-            .child(theme::page_title(
-                "Apply changes to this machine?",
-                Some("The tasks the dry run previewed will now change the system.".into()),
-            ))
             .child(
-                theme::callout(Tone::Neutral)
-                    .overflow_hidden()
-                    .font_family("monospace")
-                    .text_xs()
-                    .child(div().min_w_0().flex_1().child(command)),
+                div()
+                    .text_2xl()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c(theme::DANGER))
+                    .child("Run for real?"),
+            )
+            // A callout is a flex row, so the text needs its own shrinkable
+            // box to wrap instead of running off the card.
+            .child(
+                theme::callout(Tone::Danger).child(div().flex_1().min_w_0().child(
+                    "This changes the machine and most changes cannot be undone: accounts are \
+                     deleted, passwords reset, packages purged, services masked, files deleted.",
+                )),
             )
             .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Tasks that will run"),
+                    )
+                    .child(div().child(tasks)),
+            )
+            .child(theme::muted(format!("README in use: {readme}")).text_xs())
+            .child(if snap.gate.ok {
+                theme::muted("Matches the dry run you just reviewed.").text_xs()
+            } else {
+                div()
+                    .text_xs()
+                    .text_color(c(theme::DANGER))
+                    .child(snap.gate.reason.clone().unwrap_or_default())
+            })
+            .child(
                 Checkbox::new("apply-confirm")
-                    .label("I have read the dry run and want to apply it")
+                    .label(
+                        "I have answered the forensics questions and I want to change this machine",
+                    )
                     .checked(confirmed)
                     .on_click(move |on: &bool, _, cx| {
                         act(&tick, WebAction::SetApplyConfirmed { on: *on }, cx)
@@ -73,7 +107,7 @@ impl Render for ApplyDialog {
                     )
                     .child(
                         theme::danger_button("apply-start", "Apply changes")
-                            .disabled(!confirmed)
+                            .disabled(!can)
                             .on_click(move |_, _, cx| act(&start, WebAction::StartReal, cx)),
                     ),
             )
