@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # =============================================================================
 #
-# Four crates, split along the line that already existed in the code:
+# The crates, split along the line that already existed in the code:
 #
 #   pinnacle-core     the OS-agnostic half - README parsing, the remediation
 #                     ledger, the run log, the models, the console. Builds and
@@ -13,14 +13,25 @@
 #   pinnacle-windows  Win32 bindings, the *_ops wrappers, the hardening tables
 #                     and the Windows tasks.
 #   pinnacle-linux    the same shape for Linux: /etc, systemd, PAM, apt.
+#   pinnacle-frontend the session behind the graphical front ends: the
+#                     controller, its JSON, and the root-helper protocol and
+#                     client that a native Linux GUI talks to.
 #   pinnacle-cypat    the binary. Selects a platform crate by cfg and knows
 #                     nothing else about either.
+#   pinnacle-cypat-gui the desktop GUI.
 #
 # The split is what makes a second operating system additive rather than a set
 # of `#[cfg]` branches threaded through every task. Two implementations kept in
 # one file drift silently; two crates cannot.
 [workspace]
-members = ["crates/core", "crates/windows", "crates/linux", "crates/cli", "crates/gui"]
+members = [
+    "crates/core",
+    "crates/windows",
+    "crates/linux",
+    "crates/frontend",
+    "crates/cli",
+    "crates/gui",
+]
 resolver = "3"
 
 [workspace.package]
@@ -40,6 +51,7 @@ publish = false
 pinnacle-core = { path = "crates/core" }
 pinnacle-windows = { path = "crates/windows" }
 pinnacle-linux = { path = "crates/linux" }
+pinnacle-frontend = { path = "crates/frontend" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "fs"] }
 async-trait = "0.1"

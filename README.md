@@ -304,6 +304,7 @@ These are the same on both platforms:
 | `--help` | `-h` | Show the flag table and exit |
 | `--web` | | Open the web UI in a browser, served from `127.0.0.1` (Linux) |
 | `--port <n>` | | With `--web`, listen on port `<n>` instead of a random one |
+| `--helper` | | Serve the native GUI over stdin/stdout; started as root by `pkexec` ([protocol](docs/helper-protocol.md)) |
 | `--version` | `-V` | Print version and build date, then exit |
 | `--readme <path>` | `-r` | Read the competition README at `<path>` |
 | `--auto-readme` | `-R` | Find the README automatically |

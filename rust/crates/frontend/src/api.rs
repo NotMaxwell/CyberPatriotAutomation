@@ -1,19 +1,27 @@
 // Copyright 2026 Maxwell McCormick
 // SPDX-License-Identifier: Apache-2.0
 
-//! The JSON the page and the server exchange: the action it posts and the
-//! snapshot it is sent.
+//! The JSON a front end and the controller exchange: the action it sends and
+//! the snapshot it is sent.
 //!
 //! The snapshot is built afresh from [`AppState`] every time rather than kept
-//! in step with it, so the page can never show a state the session is not in.
-//! The key names are the contract the page is written against
-//! (`.scratch/web-api.md`); the tests at the bottom pin them.
+//! in step with it, so a front end can never show a state the session is not
+//! in. The key names are the contract the web page is written against
+//! (`.scratch/web-api.md`), and the root helper sends the same snapshot
+//! (`docs/helper-protocol.md`); the tests at the bottom pin them.
+//!
+//! Every type here also deserialises, because a native GUI talking to the
+//! helper reads back what the helper wrote. Fixed strings are therefore
+//! [`Text`] rather than `&'static str`: borrowed when built from the task
+//! table, owned when read off the pipe, and the same JSON either way.
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use pinnacle_core::app_config::{self, ReadmeCandidate};
 use pinnacle_core::directives::{Directive, Handling};
 use pinnacle_core::engine::{Phase, RunSummary};
+use pinnacle_core::files::Listing;
 use pinnacle_core::models::{FixOutcome, ReadmeData};
 use pinnacle_core::platform::Concurrency;
 use pinnacle_core::session::{AppState, OutputLine, RunKind, RunRecord, Tab, TaskStatus};
@@ -26,6 +34,9 @@ pub const OUTPUT_LINES: usize = 400;
 /// Shown next to a task that cannot be ticked without a README; the desktop
 /// GUI's wording, so the two front ends read the same.
 const NEEDS_README: &str = "Needs a README: load one on the README tab first.";
+
+/// A fixed string in a snapshot: see the module comment for why not `&'static str`.
+pub type Text = Cow<'static, str>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -82,7 +93,8 @@ impl From<RunKind> for KindName {
 
 /// What the page asks for. Mirrors `session::Action` plus the edits the
 /// desktop GUI makes directly on `AppState`, which a browser cannot.
-#[derive(Debug, Clone, Deserialize)]
+/// Serialisable too, for the helper client that sends it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WebAction {
     Discover,
@@ -104,13 +116,13 @@ pub enum WebAction {
     DismissError,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub version: String,
-    pub platform: &'static str,
+    pub platform: Text,
     pub privileged: bool,
-    pub privileged_role: &'static str,
-    pub elevation_hint: &'static str,
+    pub privileged_role: Text,
+    pub elevation_hint: Text,
     pub tab: TabName,
     pub discovering: bool,
     pub candidates: Option<Vec<ReadmeCandidate>>,
@@ -134,7 +146,7 @@ pub struct Snapshot {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReadmeView {
     pub source: Option<String>,
     pub parsed: Option<ReadmeData>,
@@ -144,52 +156,52 @@ pub struct ReadmeView {
     pub directives: Vec<DirectiveView>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DirectiveView {
-    pub subject: &'static str,
+    pub subject: Text,
     pub sentence: String,
-    pub handling: &'static str,
-    pub detail: &'static str,
+    pub handling: Text,
+    pub detail: Text,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManualItem {
-    pub subject: &'static str,
-    pub detail: &'static str,
+    pub subject: Text,
+    pub detail: Text,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskView {
     pub index: usize,
-    pub flag: &'static str,
-    pub label: &'static str,
-    pub detail: &'static str,
+    pub flag: Text,
+    pub label: Text,
+    pub detail: Text,
     pub needs_readme: bool,
     pub concurrent: bool,
     pub selected: bool,
     pub enabled: bool,
-    pub disabled_reason: Option<&'static str>,
+    pub disabled_reason: Option<Text>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Gate {
     pub ok: bool,
     pub reason: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommandLines {
     pub preview: String,
     pub real: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToastView {
     pub text: String,
     pub success: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunView {
     pub kind: KindName,
     pub finished: bool,
@@ -201,23 +213,23 @@ pub struct RunView {
     pub summary: Option<SummaryView>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RowView {
     pub name: String,
     pub concurrent: bool,
-    pub status: &'static str,
+    pub status: Text,
     pub message: Option<String>,
     pub secs: Option<f64>,
     pub success: Option<bool>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LineView {
     pub section: bool,
     pub text: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SummaryView {
     pub cancelled: bool,
     pub log_path: String,
@@ -226,7 +238,7 @@ pub struct SummaryView {
     pub fixes: Vec<FixView>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResultView {
     pub task: String,
     pub success: bool,
@@ -239,19 +251,28 @@ pub struct ResultView {
     pub error_details: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FixView {
     pub task: String,
     pub target: String,
     pub intent: String,
     pub before: Option<String>,
     pub action: String,
-    pub outcome: &'static str,
+    pub outcome: Text,
     pub evidence: String,
 }
 
+/// A directory listing plus the roots to offer beside it: what the web UI's
+/// `/api/ls` and the helper's `ls` op both return.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirListing {
+    #[serde(flatten)]
+    pub listing: Listing,
+    pub roots: Vec<String>,
+}
+
 /// Why task `i` cannot be ticked now, if it cannot. The same rule
-/// [`crate::web::controller`] enforces when the page asks to tick it.
+/// [`crate::controller`] enforces when the page asks to tick it.
 pub fn task_blocked(state: &AppState, i: usize) -> Option<&'static str> {
     (state.tasks[i].needs_readme && state.readme_data().is_none()).then_some(NEEDS_README)
 }
@@ -260,10 +281,10 @@ pub fn snapshot(state: &AppState, platform: &'static str, now: Instant) -> Snaps
     let gate = state.real_run_gate();
     Snapshot {
         version: app_config::version_string(),
-        platform,
+        platform: platform.into(),
         privileged: state.privileged,
-        privileged_role: state.privileged_role,
-        elevation_hint: state.elevation_hint,
+        privileged_role: state.privileged_role.into(),
+        elevation_hint: state.elevation_hint.into(),
         tab: state.tab.into(),
         discovering: state.discovering,
         candidates: state.candidates.clone(),
@@ -283,8 +304,8 @@ pub fn snapshot(state: &AppState, platform: &'static str, now: Instant) -> Snaps
             .manual_directives()
             .iter()
             .map(|d| ManualItem {
-                subject: d.subject,
-                detail: d.handling.detail(),
+                subject: d.subject.into(),
+                detail: d.handling.detail().into(),
             })
             .collect(),
         tasks: state
@@ -295,14 +316,14 @@ pub fn snapshot(state: &AppState, platform: &'static str, now: Instant) -> Snaps
                 let blocked = task_blocked(state, index);
                 TaskView {
                     index,
-                    flag: spec.flag,
-                    label: spec.label,
-                    detail: spec.detail,
+                    flag: spec.flag.into(),
+                    label: spec.label.into(),
+                    detail: spec.detail.into(),
                     needs_readme: spec.needs_readme,
                     concurrent: spec.concurrency == Concurrency::Concurrent,
                     selected: state.selected.get(index).copied().unwrap_or(false),
                     enabled: blocked.is_none(),
-                    disabled_reason: blocked,
+                    disabled_reason: blocked.map(Into::into),
                 }
             })
             .collect(),
@@ -331,14 +352,15 @@ pub fn snapshot(state: &AppState, platform: &'static str, now: Instant) -> Snaps
 
 fn directive(d: &Directive) -> DirectiveView {
     DirectiveView {
-        subject: d.subject,
+        subject: d.subject.into(),
         sentence: d.sentence.clone(),
         handling: match d.handling {
             Handling::Automated(_) => "automated",
             Handling::SafeByInaction(_) => "not_touched",
             Handling::Manual(_) => "manual",
-        },
-        detail: d.handling.detail(),
+        }
+        .into(),
+        detail: d.handling.detail().into(),
     }
 }
 
@@ -368,7 +390,7 @@ fn run_view(run: &RunRecord, now: Instant) -> RunView {
                 RowView {
                     name: row.name.clone(),
                     concurrent: row.concurrent,
-                    status,
+                    status: status.into(),
                     message,
                     secs: row.time(now).map(|d| d.as_secs_f64()),
                     success,
@@ -427,7 +449,8 @@ fn summary_view(s: &RunSummary) -> SummaryView {
                     FixOutcome::Failed => "failed",
                     FixOutcome::Unverified => "unverified",
                     FixOutcome::Skipped => "skipped",
-                },
+                }
+                .into(),
                 evidence: f.evidence.clone(),
             })
             .collect(),
@@ -435,9 +458,9 @@ fn summary_view(s: &RunSummary) -> SummaryView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::web::test_support::{TASKS, state};
+    use crate::test_support::{TASKS, state};
     use pinnacle_core::engine::RunEvent;
     use pinnacle_core::models::{FixRecord, TaskResult};
     use pinnacle_core::ui;
@@ -449,31 +472,32 @@ mod tests {
         serde_json::from_str(json).unwrap_or_else(|e| panic!("{json}: {e}"))
     }
 
-    #[test]
-    fn every_action_in_the_contract_parses() {
-        let cases = [
-            r#"{"type":"discover"}"#,
-            r#"{"type":"use_readme","path":"/opt/CyberPatriot/README.html"}"#,
-            r#"{"type":"continue_without_readme"}"#,
-            r#"{"type":"set_selected","index":3,"on":true}"#,
-            r#"{"type":"select_all","on":true}"#,
-            r#"{"type":"set_readme","data":{"title":"t","operating_system":"","scenario":"",
+    pub(crate) const CONTRACT_ACTIONS: [&str; 17] = [
+        r#"{"type":"discover"}"#,
+        r#"{"type":"use_readme","path":"/opt/CyberPatriot/README.html"}"#,
+        r#"{"type":"continue_without_readme"}"#,
+        r#"{"type":"set_selected","index":3,"on":true}"#,
+        r#"{"type":"select_all","on":true}"#,
+        r#"{"type":"set_readme","data":{"title":"t","operating_system":"","scenario":"",
                 "administrators":[],"users":[],"required_software":[],"prohibited_software":[],
                 "critical_services":["ssh"],"prohibited_services":[],"group_requirements":[],
                 "users_to_create":[],"guidelines":[],"actionable_items":[],"sections":{}}}"#,
-            r#"{"type":"revert_readme"}"#,
-            r#"{"type":"set_hand_done","index":0,"on":true}"#,
-            r#"{"type":"start_preview"}"#,
-            r#"{"type":"open_apply"}"#,
-            r#"{"type":"close_apply"}"#,
-            r#"{"type":"set_apply_confirmed","on":true}"#,
-            r#"{"type":"start_real"}"#,
-            r#"{"type":"cancel"}"#,
-            r#"{"type":"set_tab","tab":"results"}"#,
-            r#"{"type":"set_results_kind","kind":"real"}"#,
-            r#"{"type":"dismiss_error"}"#,
-        ];
-        let parsed: Vec<WebAction> = cases.iter().map(|c| parse(c)).collect();
+        r#"{"type":"revert_readme"}"#,
+        r#"{"type":"set_hand_done","index":0,"on":true}"#,
+        r#"{"type":"start_preview"}"#,
+        r#"{"type":"open_apply"}"#,
+        r#"{"type":"close_apply"}"#,
+        r#"{"type":"set_apply_confirmed","on":true}"#,
+        r#"{"type":"start_real"}"#,
+        r#"{"type":"cancel"}"#,
+        r#"{"type":"set_tab","tab":"results"}"#,
+        r#"{"type":"set_results_kind","kind":"real"}"#,
+        r#"{"type":"dismiss_error"}"#,
+    ];
+
+    #[test]
+    fn every_action_in_the_contract_parses() {
+        let parsed: Vec<WebAction> = CONTRACT_ACTIONS.iter().map(|c| parse(c)).collect();
         assert!(
             matches!(&parsed[1], WebAction::UseReadme { path } if path.ends_with("README.html"))
         );
@@ -675,5 +699,52 @@ mod tests {
         assert_eq!(v["tab"], "results");
         assert_eq!(v["toast"]["success"], false);
         assert_eq!(v["gate"]["ok"], true);
+    }
+
+    /// The helper client sends actions as well as the page, so serialising one
+    /// must give back JSON that parses to the same action.
+    #[test]
+    fn every_action_survives_a_round_trip_through_json() {
+        for case in CONTRACT_ACTIONS {
+            let action = parse(case);
+            let again = serde_json::to_string(&action).unwrap();
+            assert_eq!(
+                format!("{:?}", parse(&again)),
+                format!("{action:?}"),
+                "{case} -> {again}"
+            );
+        }
+    }
+
+    /// A native GUI reads back the snapshot the helper wrote; anything that
+    /// does not survive the trip would show as missing in the window.
+    #[test]
+    fn a_snapshot_with_a_finished_run_reads_back_unchanged() {
+        let mut s = state(true);
+        let now = Instant::now();
+        let plan = s
+            .plan(
+                RunKind::Preview,
+                PathBuf::from("log.txt"),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .unwrap();
+        s.begin_run(RunKind::Preview, &plan, now);
+        s.apply_event(RunEvent::Line(ui::Line::Section("s".into())), now);
+        s.apply_event(
+            RunEvent::Finished(RunSummary {
+                results: vec![TaskResult::default()],
+                fixes: Vec::new(),
+                log_path: PathBuf::from("log.txt"),
+                log_error: None,
+                cancelled: true,
+            }),
+            now,
+        );
+        let written = serde_json::to_value(snapshot(&s, "Linux", now)).unwrap();
+        let read: Snapshot = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&read).unwrap(), written);
+        assert_eq!(read.platform, "Linux");
+        assert!(read.preview.unwrap().summary.unwrap().cancelled);
     }
 }

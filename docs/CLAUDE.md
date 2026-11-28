@@ -28,7 +28,7 @@ The full reference — every task, why it exists, what it changes and how — is
 
 ## Architecture
 
-`rust/` is a Cargo workspace of five crates. The split is along the line that
+`rust/` is a Cargo workspace of six crates. The split is along the line that
 already existed in the code, and it is what makes a second operating system
 additive rather than a set of `#[cfg]` branches threaded through every task.
 
@@ -64,9 +64,12 @@ rust/
     │   └── tasks/
     ├── gui/           pinnacle-cypat-gui — Windows desktop GUI (eframe/egui)
     │   └── app.rs · screens/ · theme.rs · state.rs · backend.rs
+    ├── frontend/      pinnacle-frontend — the session behind the graphical front ends
+    │   ├── controller.rs · api.rs       owns AppState; Action and Snapshot JSON
+    │   └── protocol.rs · helper.rs · client.rs   --helper over stdio, and the GUI's client
     └── cli/           pinnacle-cypat    — the binary
         ├── main.rs                      argument parsing; bare launch opens a front end
-        └── web/                         Linux web UI: server, api, controller, index.html
+        └── web/                         Linux web UI: HTTP server, index.html
 ```
 
 **Which crate does a change belong in?** If it names Windows or Linux, it is not
@@ -113,7 +116,10 @@ There are three, all thin: the CLI, the Windows GUI (`crates/gui`) and the Linux
 web UI (`crates/cli/src/web/`, `--web`). None runs tasks itself. Each builds a
 `RunPlan` and displays the `RunEvent`s from `pinnacle_core::engine`; the GUI and web
 UI share `pinnacle_core::session` (`AppState`, `Action`, `real_run_gate`) and
-`pinnacle_core::files`. Keep run logic in the engine and rules about *when* a run is
+`pinnacle_core::files`. The web UI's controller and JSON live in
+`crates/frontend`, which also serves them over stdio as `--helper` for a native
+Linux GUI that runs as the person and starts the helper through `pkexec`
+(`docs/helper-protocol.md`); the server in `web/` is only HTTP and its checks. Keep run logic in the engine and rules about *when* a run is
 allowed in `session`; a rule implemented in only one front end is a rule the other
 one lacks. The real run must stay locked until a finished, uncancelled dry run of
 the same selection and README. The GUI crate also builds on Linux (glow renderer,

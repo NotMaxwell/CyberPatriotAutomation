@@ -75,6 +75,11 @@ const GLOBAL_FLAGS: &[(&str, &str, &str)] = &[
         "With --web, listen on port <n> instead of a random one",
     ),
     (
+        "--helper",
+        "",
+        "Serve the desktop GUI over stdin/stdout (started by pkexec)",
+    ),
+    (
         "--version",
         "-V",
         "Print the version and build date, then exit",
@@ -257,6 +262,31 @@ async fn run_automation() {
     if has_flag(&cli_args, &["--help", "-h", "-?", "/?"]) {
         print_help();
         return;
+    }
+
+    // The GUI's root helper: like the web UI it owns the whole session, and
+    // unlike it, stdout is the GUI's protocol stream, so every message here
+    // goes to stderr.
+    if has_flag(&cli_args, &["--helper"]) {
+        if let Some(unknown) = first_unknown_argument(&cli_args) {
+            eprintln!("Unrecognised argument: {unknown}");
+            std::process::exit(2);
+        }
+        if has_flag(&cli_args, &["--web"]) {
+            eprintln!("--helper and --web cannot be combined.");
+            std::process::exit(2);
+        }
+        let code = match pinnacle_frontend::helper::serve_stdio::<Host>().await {
+            Ok(_) => 0,
+            Err(e) => {
+                eprintln!("Could not start the helper: {e}");
+                1
+            }
+        };
+        // Exit outright rather than return: tokio reads stdin on a blocking
+        // thread that cannot be cancelled, so after a `quit` with the pipe
+        // still open, dropping the runtime would wait on that read forever.
+        std::process::exit(code);
     }
 
     // The web UI owns the whole session: everything below is the command-line

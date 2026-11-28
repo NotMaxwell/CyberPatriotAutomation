@@ -2035,6 +2035,7 @@ dependencies = [
  "async-trait",
  "indicatif",
  "pinnacle-core",
+ "pinnacle-frontend",
  "pinnacle-linux",
  "pinnacle-windows",
  "serde",
@@ -2054,6 +2055,18 @@ dependencies = [
  "pinnacle-core",
  "pinnacle-linux",
  "pinnacle-windows",
+ "tokio",
+]
+
+[[package]]
+name = "pinnacle-frontend"
+version = "1.23.0"
+dependencies = [
+ "async-trait",
+ "libc",
+ "pinnacle-core",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

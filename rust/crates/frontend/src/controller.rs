@@ -2,12 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The desktop GUI's `App`, without the window: owns the session, carries out
-//! the page's actions, and tells the event streams when something changed.
+//! a front end's actions, and tells its watchers when something changed.
 //!
 //! Discovery, README inspection and runs go on tokio tasks; each folds its
-//! result into the state under the lock and bumps a version counter. Event
-//! streams watch that counter rather than receiving every change, so a burst of
-//! engine events collapses into the one snapshot sent after it.
+//! result into the state under the lock and bumps a version counter. Watchers
+//! (the web UI's event streams, the helper's stdout, an in-process GUI) watch
+//! that counter rather than receiving every change, so a burst of engine
+//! events collapses into the one snapshot sent after it.
+//!
+//! The transport-neutral surface is [`Controller::subscribe`],
+//! [`Controller::snapshot`], [`Controller::act`], [`Controller::ls`] and
+//! [`Controller::log`]; everything else is lifecycle the transports share.
 
 use std::marker::PhantomData;
 use std::path::PathBuf;
@@ -17,12 +22,13 @@ use std::time::{Duration, Instant};
 
 use pinnacle_core::app_config;
 use pinnacle_core::engine::{self, ReadmeChoice, ReadmeInspection};
+use pinnacle_core::files;
 use pinnacle_core::platform::Platform;
 use pinnacle_core::session::{self, AppState, RunKind, Tab};
 use pinnacle_core::ui;
 use tokio::sync::{Notify, watch};
 
-use super::api::{self, WebAction};
+use crate::api::{self, DirListing, KindName, Snapshot, WebAction};
 
 pub struct Controller<P> {
     state: Mutex<AppState>,
@@ -35,6 +41,9 @@ pub struct Controller<P> {
     running: AtomicBool,
     streams: Mutex<Streams>,
     quit: Notify,
+    /// Where run logs go instead of the Desktop; only tests set it, so a test
+    /// run does not litter the Desktop of whoever ran it.
+    log_dir: Option<PathBuf>,
     _platform: PhantomData<fn() -> P>,
 }
 
@@ -83,8 +92,15 @@ impl<P: Platform + 'static> Controller<P> {
             running: AtomicBool::new(false),
             streams: Mutex::new(Streams::default()),
             quit: Notify::new(),
+            log_dir: None,
             _platform: PhantomData,
         }
+    }
+
+    /// Write run logs into `dir` rather than the Desktop.
+    pub fn with_log_dir(mut self, dir: PathBuf) -> Self {
+        self.log_dir = Some(dir);
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, AppState> {
@@ -102,14 +118,56 @@ impl<P: Platform + 'static> Controller<P> {
         self.version.send_modify(|v| *v = v.wrapping_add(1));
     }
 
+    /// A receiver whose value changes whenever the state does. The value is a
+    /// counter, not the state: read [`Self::snapshot`] when it moves.
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.version.subscribe()
     }
 
+    pub fn snapshot(&self) -> Snapshot {
+        api::snapshot(&self.lock(), P::NAME, Instant::now())
+    }
+
     pub fn snapshot_json(&self) -> String {
-        let state = self.lock();
-        let snapshot = api::snapshot(&state, P::NAME, Instant::now());
-        serde_json::to_string(&snapshot).unwrap_or_else(|_| "{}".to_string())
+        serde_json::to_string(&self.snapshot()).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    /// List a directory for the file browser; `None` starts where the
+    /// browsers start. The path must be absolute: a relative one would be
+    /// resolved against wherever this process happened to start, which as a
+    /// root helper is nowhere the person chose.
+    pub async fn ls(&self, path: Option<String>, readme_only: bool) -> Result<DirListing, String> {
+        let dir = match path {
+            Some(p) if !p.is_empty() => {
+                if !std::path::Path::new(&p).is_absolute() {
+                    return Err("The path must be absolute.".to_string());
+                }
+                PathBuf::from(p)
+            }
+            _ => files::start_dir(),
+        };
+        let listed = tokio::task::spawn_blocking(move || files::list_dir(&dir, readme_only))
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(DirListing {
+            listing: listed.map_err(|e| e.to_string())?,
+            roots: files::roots(),
+        })
+    }
+
+    /// The text of the given run's log, once it has been written.
+    pub async fn log(&self, kind: KindName) -> Result<String, String> {
+        let kind = RunKind::from(kind);
+        let Some(path) = self.log_path(kind) else {
+            return Err(format!(
+                "There is no {} log yet.",
+                kind.title().to_lowercase()
+            ));
+        };
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// The run log of the given run, once it has been written.
@@ -177,6 +235,15 @@ impl<P: Platform + 'static> Controller<P> {
         }
     }
 
+    /// Before exiting: cancel any run and wait for its current task, so the
+    /// run stops between tasks and its summary and log are written.
+    pub async fn stop_run(&self) {
+        if self.run_in_progress() {
+            self.cancel_active();
+            self.wait_idle().await;
+        }
+    }
+
     /// Once a second: expire the toast and move the elapsed-time counters.
     /// Engine events alone would leave a long task's timer frozen.
     pub async fn tick(self: Arc<Self>) {
@@ -195,9 +262,10 @@ impl<P: Platform + 'static> Controller<P> {
         }
     }
 
-    /// Carry out one action from the page. `Err` is shown to the person; the
-    /// state is unchanged by a refused action.
-    pub fn perform(self: &Arc<Self>, action: WebAction) -> Result<(), String> {
+    /// Carry out one action from a front end. `Err` is shown to the person;
+    /// the state is unchanged by a refused action. Must be called inside a
+    /// tokio runtime: discovery, inspection and runs are spawned onto it.
+    pub fn act(self: &Arc<Self>, action: WebAction) -> Result<(), String> {
         let result = self.apply(action);
         self.changed();
         result
@@ -356,7 +424,11 @@ impl<P: Platform + 'static> Controller<P> {
             return Err("Wait for the README to finish loading.".to_string());
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        let plan = state.plan(kind, session::default_log_path(), cancel)?;
+        let log_path = match &self.log_dir {
+            Some(dir) => dir.join(session::default_log_path().file_name().unwrap_or_default()),
+            None => session::default_log_path(),
+        };
+        let plan = state.plan(kind, log_path, cancel)?;
         state.begin_run(kind, &plan, Instant::now());
         self.running.store(true, Ordering::SeqCst);
         drop(state);
@@ -400,7 +472,7 @@ fn idle(state: &AppState) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::web::test_support::{TestPlatform, state};
+    use crate::test_support::{TestPlatform, state};
     use pinnacle_core::engine::{RunEvent, RunSummary};
 
     fn controller(privileged: bool) -> Arc<Controller<TestPlatform>> {
@@ -408,7 +480,7 @@ mod tests {
     }
 
     fn act(c: &Arc<Controller<TestPlatform>>, json: &str) -> Result<(), String> {
-        c.perform(serde_json::from_str(json).unwrap())
+        c.act(serde_json::from_str(json).unwrap())
     }
 
     /// Stand in for the engine finishing a preview, without starting one.

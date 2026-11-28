@@ -15,18 +15,14 @@
 //! 127.0.0.1), and `Origin` on POST (a cross-site form post carries no token
 //! but would otherwise get as far as the parser).
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use pinnacle_core::files;
 use pinnacle_core::platform::Platform;
-use pinnacle_core::session::RunKind;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use super::api::WebAction;
-use super::controller::Controller;
+use pinnacle_frontend::{Controller, KindName, MIN_PUSH_GAP, WebAction};
 
 pub const INDEX_HTML: &str = include_str!("index.html");
 
@@ -38,9 +34,6 @@ const MAX_HEAD: usize = 16 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Keeps proxies and the browser from deciding an idle stream is dead.
 const PING_EVERY: Duration = Duration::from_secs(15);
-/// At most five snapshots a second per stream: a run emits lines far faster
-/// than anyone reads them, and every snapshot carries 400 lines of output.
-const MIN_PUSH_GAP: Duration = Duration::from_millis(200);
 
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; \
                    script-src 'self' 'unsafe-inline'; connect-src 'self'";
@@ -411,22 +404,19 @@ async fn dispatch<P: Platform + 'static>(
                 400,
                 serde_json::json!({"ok": false, "error": format!("Malformed action: {e}")}),
             ),
-            Ok(action) => match ctl.perform(action) {
+            Ok(action) => match ctl.act(action) {
                 Ok(()) => Response::json(200, serde_json::json!({"ok": true})),
                 Err(e) => Response::json(200, serde_json::json!({"ok": false, "error": e})),
             },
         },
-        Route::Ls => list(req).await,
+        Route::Ls => list(req, ctl).await,
         Route::Log => {
             let kind = match req.query("kind") {
-                Some("preview") => RunKind::Preview,
-                Some("real") => RunKind::Real,
+                Some("preview") => KindName::Preview,
+                Some("real") => KindName::Real,
                 _ => return Response::error(404),
             };
-            let Some(path) = ctl.log_path(kind) else {
-                return Response::error(404);
-            };
-            match tokio::fs::read(&path).await {
+            match ctl.log(kind).await {
                 Ok(text) => Response::new(200, "text/plain; charset=utf-8", text),
                 Err(_) => Response::error(404),
             }
@@ -439,29 +429,12 @@ async fn dispatch<P: Platform + 'static>(
     }
 }
 
-async fn list(req: &Request) -> Response {
+async fn list<P: Platform + 'static>(req: &Request, ctl: &Controller<P>) -> Response {
     let readme_only = req.query("readme_only") == Some("1");
-    let dir = match req.query("path") {
-        Some(p) if !p.is_empty() => {
-            if !Path::new(p).is_absolute() {
-                return Response::json(
-                    400,
-                    serde_json::json!({"error": "The path must be absolute."}),
-                );
-            }
-            p.into()
-        }
-        _ => files::start_dir(),
-    };
-    let listed = tokio::task::spawn_blocking(move || files::list_dir(&dir, readme_only)).await;
-    match listed {
-        Ok(Ok(listing)) => {
-            let mut v = serde_json::to_value(listing).unwrap_or_default();
-            v["roots"] = serde_json::json!(files::roots());
-            Response::json(200, v)
-        }
-        Ok(Err(e)) => Response::json(400, serde_json::json!({"error": e.to_string()})),
-        Err(e) => Response::json(400, serde_json::json!({"error": e.to_string()})),
+    let path = req.query("path").map(str::to_string);
+    match ctl.ls(path, readme_only).await {
+        Ok(listing) => Response::json(200, serde_json::to_value(listing).unwrap_or_default()),
+        Err(e) => Response::json(400, serde_json::json!({"error": e})),
     }
 }
 

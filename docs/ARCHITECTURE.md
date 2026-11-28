@@ -1850,9 +1850,13 @@ PNG. No hook can start a real run.
 
 ### 8.4 The Linux web UI
 
-`--web [--port N]`, in `rust/crates/cli/src/web/`: `server.rs` (HTTP), `api.rs`
-(the JSON contract), `controller.rs` (owns the session and the run),
-`index.html` (the page, embedded with `include_str!`). It is a page and not a
+`--web [--port N]`, in `rust/crates/cli/src/web/`: `server.rs` (HTTP) and
+`index.html` (the page, embedded with `include_str!`). The JSON contract
+(`api.rs`) and the controller that owns the session and the run
+(`controller.rs`) are in `rust/crates/frontend/`, shared with `--helper`: the
+same controller served over stdin/stdout to a native GUI that runs as the person
+and starts the helper as root through `pkexec`
+([helper-protocol.md](helper-protocol.md)). It is a page and not a
 window because the shipping binary is static musl, which cannot load X11, Wayland
 or GL, and because Ubuntu's Wayland session refuses a window opened by root. The
 server is hand-rolled on tokio's `TcpListener`, so the binary stays static musl

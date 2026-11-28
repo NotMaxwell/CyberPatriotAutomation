@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 pub const README_EXTENSIONS: &[&str] = &["html", "htm", "url", "lnk", "desktop"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Entry {
     pub name: String,
     pub path: String,
@@ -28,7 +28,7 @@ pub struct Entry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Listing {
     /// The directory listed, as an absolute path.
     pub path: String,

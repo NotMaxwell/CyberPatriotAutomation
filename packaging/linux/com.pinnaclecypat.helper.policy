@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright 2026 Maxwell McCormick
+  SPDX-License-Identifier: Apache-2.0
+
+  Lets the PinnacleCyPat GUI start its root helper through pkexec with a prompt
+  that says what it is for. Install to /usr/share/polkit-1/actions/; see
+  README.md beside this file.
+
+  No org.freedesktop.policykit.exec.allow_gui: the helper opens no window and
+  talks only over its stdin and stdout, so it needs no DISPLAY or XAUTHORITY.
+-->
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>PinnacleCyPat</vendor>
+  <vendor_url>https://github.com/NotMaxwell/CyberPatriotAutomation</vendor_url>
+
+  <action id="com.pinnaclecypat.helper">
+    <description>Run the PinnacleCyPat hardening helper</description>
+    <message>PinnacleCyPat needs administrator rights to inspect and harden this system.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/pinnacle-cypat</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--helper</annotate>
+  </action>
+</policyconfig>
