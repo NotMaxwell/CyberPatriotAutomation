@@ -15,6 +15,11 @@
 //! Values with no API (`[System Access]` in secedit: complexity, reversible
 //! encryption, anonymous SID translation) are written by importing a one-key
 //! secedit template and proved by a fresh `secedit /export`.
+//!
+//! User rights (User Rights Assignment) are read and written through LSA
+//! (`native::user_rights`), not secedit `[Privilege Rights]`, which names
+//! holders by localised account name. The proof is a fresh enumeration of the
+//! holders.
 
 use pinnacle_core::command;
 use pinnacle_core::models::PasswordPolicyInfo;
@@ -394,6 +399,294 @@ pub async fn set_system_access(setting: SystemAccessSetting) -> Result<(), Strin
     .await
 }
 
+// --- User rights ---
+
+/// What kind of account holds a right, from LookupAccountSidW's SID_NAME_USE.
+/// WG04b strips CAT I rights assigned directly to a user account but keeps
+/// rights held through a group, so the two must never be confused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HolderKind {
+    /// SidTypeUser (1): an individual account, local or domain.
+    User,
+    /// SidTypeAlias (4): a local group, e.g. BUILTIN\Administrators.
+    LocalGroup,
+    /// SidTypeGroup (2): a domain group. Its members are not readable locally.
+    DomainGroup,
+    /// SidTypeWellKnownGroup (5): Everyone, SYSTEM, LOCAL SERVICE, NT SERVICE\x ...
+    WellKnown,
+    /// The SID maps to no account (ERROR_NONE_MAPPED) or SidTypeDeletedAccount (6).
+    Unresolved,
+    /// The lookup failed for another reason. Never treat this as Unresolved.
+    LookupFailed,
+    /// Any other SID_NAME_USE (domain, computer, label, invalid, unknown ...).
+    Other(i32),
+}
+
+impl HolderKind {
+    pub fn from_sid_name_use(u: i32) -> HolderKind {
+        match u {
+            1 => HolderKind::User,
+            4 => HolderKind::LocalGroup,
+            2 => HolderKind::DomainGroup,
+            5 => HolderKind::WellKnown,
+            6 => HolderKind::Unresolved,
+            n => HolderKind::Other(n),
+        }
+    }
+
+    pub fn is_group(self) -> bool {
+        matches!(self, HolderKind::LocalGroup | HolderKind::DomainGroup)
+    }
+
+    pub fn is_user_account(self) -> bool {
+        self == HolderKind::User
+    }
+
+    /// For ledger text.
+    pub fn describe(self) -> String {
+        match self {
+            HolderKind::User => "user account".to_string(),
+            HolderKind::LocalGroup => "local group".to_string(),
+            HolderKind::DomainGroup => "domain group".to_string(),
+            HolderKind::WellKnown => "well-known group".to_string(),
+            HolderKind::Unresolved => "unresolved SID".to_string(),
+            HolderKind::LookupFailed => "SID lookup failed".to_string(),
+            HolderKind::Other(n) => format!("SID type {n}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holder {
+    /// As ConvertSidToStringSidW printed it (upper case `S-1-...`).
+    pub sid: String,
+    /// `DOMAIN\name`, or `name` when the domain is empty. `None` when unresolved.
+    pub account: Option<String>,
+    pub kind: HolderKind,
+}
+
+impl Holder {
+    /// The account's name after the last `\`, the form README names are matched in.
+    pub fn name_part(&self) -> Option<&str> {
+        self.account.as_deref().map(name_part)
+    }
+}
+
+/// The text after the last `\` (the whole string when there is none).
+pub fn name_part(account: &str) -> &str {
+    account.rsplit('\\').next().unwrap_or(account)
+}
+
+/// How a right nobody holds reads. A readable state, not a failure.
+pub const NO_HOLDERS: &str = "(none)";
+
+/// Canonical state text: sorted by upper-cased SID, `SID=account` or a bare
+/// `SID`, joined by "; ". `;` and `=` in a name become `_`: Windows forbids
+/// both in account names, but this string came from the machine and the SIDs
+/// are parsed back out of it.
+pub fn format_holders(holders: &[Holder]) -> String {
+    if holders.is_empty() {
+        return NO_HOLDERS.to_string();
+    }
+    let mut entries: Vec<(String, String)> = holders
+        .iter()
+        .map(|h| {
+            let sid = h.sid.to_ascii_uppercase();
+            let text = match &h.account {
+                Some(a) => format!("{sid}={}", a.replace([';', '='], "_")),
+                None => sid.clone(),
+            };
+            (sid, text)
+        })
+        .collect();
+    entries.sort();
+    entries
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The SIDs in a `format_holders` string. `NO_HOLDERS` gives an empty Vec.
+pub fn sids_in_state(state: &str) -> Vec<String> {
+    if state == NO_HOLDERS {
+        return Vec::new();
+    }
+    state
+        .split(';')
+        .map(|e| e.split('=').next().unwrap_or("").trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// One right's planned change. `remove` and `add` are SID strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RightChange {
+    pub right: &'static str,
+    pub label: &'static str,
+    pub remove: Vec<String>,
+    pub add: Vec<String>,
+}
+
+impl RightChange {
+    pub fn is_empty(&self) -> bool {
+        self.remove.is_empty() && self.add.is_empty()
+    }
+
+    /// No SID in `remove` is present and every SID in `add` is (ASCII
+    /// case-insensitive). This means the planned change holds, not that the
+    /// right is STIG-clean: holders WG04b keeps may remain.
+    pub fn satisfied_by(&self, sids: &[String]) -> bool {
+        let has = |s: &String| sids.iter().any(|x| x.eq_ignore_ascii_case(s));
+        !self.remove.iter().any(has) && self.add.iter().all(has)
+    }
+
+    /// The ledger target.
+    pub fn target(&self) -> String {
+        format!("User right: {} ({})", self.label, self.right)
+    }
+
+    /// "remove A, B; add C", "remove A", "add C", or "nothing" when empty.
+    pub fn action(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.remove.is_empty() {
+            parts.push(format!("remove {}", self.remove.join(", ")));
+        }
+        if !self.add.is_empty() {
+            parts.push(format!("add {}", self.add.join(", ")));
+        }
+        if parts.is_empty() {
+            "nothing".to_string()
+        } else {
+            parts.join("; ")
+        }
+    }
+}
+
+/// Everyone who holds `right`, with each holder's account and kind. `None`
+/// means the SID list could not be read. A failed name lookup keeps the SID
+/// as `LookupFailed`, because the list itself was read.
+pub async fn read_user_right(right: &str) -> Option<Vec<Holder>> {
+    #[cfg(windows)]
+    {
+        let sids = crate::native::user_rights::holders(right)?;
+        let mut out = Vec::with_capacity(sids.len());
+        for sid in sids {
+            let (account, kind) = match crate::native::user_rights::lookup(&sid) {
+                Ok(Some((acct, u))) => (Some(acct), HolderKind::from_sid_name_use(u)),
+                Ok(None) => (None, HolderKind::Unresolved),
+                Err(_) => (None, HolderKind::LookupFailed),
+            };
+            out.push(Holder { sid, account, kind });
+        }
+        Some(out)
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = right;
+        None
+    }
+}
+
+/// The account a SID names and its kind, or `None` when it cannot be resolved.
+pub async fn account_of(sid: &str) -> Option<(String, HolderKind)> {
+    #[cfg(windows)]
+    {
+        let (account, u) = crate::native::user_rights::lookup(sid).ok().flatten()?;
+        Some((account, HolderKind::from_sid_name_use(u)))
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = sid;
+        None
+    }
+}
+
+/// The SID of the account this process runs as.
+pub async fn running_account_sid() -> Option<String> {
+    #[cfg(windows)]
+    {
+        crate::native::user_rights::running_account_sid()
+    }
+
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Members of the local group `sid` names. `None` means unreadable (not a
+/// local group, or the lookup failed) and the caller must keep the holder.
+/// Only local groups are enumerated: a domain group's name part would look up
+/// the *local* group of the same name. Don't use `tasks::local_group_members`
+/// here, because it returns an empty Vec on failure.
+pub async fn group_members_of(sid: &str) -> Option<Vec<String>> {
+    let (account, kind) = account_of(sid).await?;
+    if kind != HolderKind::LocalGroup {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        crate::native::accounts::group_members(name_part(&account))
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = account;
+        None
+    }
+}
+
+async fn read_user_right_state(right: &'static str) -> Option<String> {
+    read_user_right(right).await.map(|h| format_holders(&h))
+}
+
+async fn write_user_right(change: &RightChange) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let mut errors = Vec::new();
+        for sid in &change.remove {
+            if let Err(e) = crate::native::user_rights::remove(change.right, sid) {
+                errors.push(format!("remove {sid}: {e}"));
+            }
+        }
+        for sid in &change.add {
+            if let Err(e) = crate::native::user_rights::add(change.right, sid) {
+                errors.push(format!("add {sid}: {e}"));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = change;
+        Err("user rights can only be changed on Windows".to_string())
+    }
+}
+
+/// Apply one right's change and prove it with a fresh enumeration of the
+/// holders. `remediation::apply` never writes in a dry run, and an empty
+/// change reads as AlreadyCompliant.
+pub async fn set_user_right(change: &RightChange, intent: &str) -> Result<(), String> {
+    remediation::apply(
+        &change.target(),
+        intent,
+        || read_user_right_state(change.right),
+        |state| change.satisfied_by(&sids_in_state(state)),
+        &change.action(),
+        || write_user_right(change),
+    )
+    .await
+}
+
 async fn set_min_password_length_core(characters: i32) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -499,6 +792,187 @@ fn clamp(value: i32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn h(sid: &str, account: Option<&str>, kind: HolderKind) -> Holder {
+        Holder {
+            sid: sid.to_string(),
+            account: account.map(str::to_string),
+            kind,
+        }
+    }
+
+    fn strs(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn change(remove: &[&str], add: &[&str]) -> RightChange {
+        RightChange {
+            right: "SeDebugPrivilege",
+            label: "Debug programs",
+            remove: strs(remove),
+            add: strs(add),
+        }
+    }
+
+    #[test]
+    fn holder_state_round_trips_to_the_same_sids() {
+        let hs = [
+            h(
+                "S-1-5-32-544",
+                Some("BUILTIN\\Administrators"),
+                HolderKind::LocalGroup,
+            ),
+            h("S-1-5-21-1-2-3-1001", None, HolderKind::Unresolved),
+            h("S-1-1-0", Some("Everyone"), HolderKind::WellKnown),
+        ];
+        assert_eq!(
+            sids_in_state(&format_holders(&hs)),
+            ["S-1-1-0", "S-1-5-21-1-2-3-1001", "S-1-5-32-544"]
+        );
+    }
+
+    #[test]
+    fn the_state_is_sorted_so_the_same_holders_always_read_the_same() {
+        let a = h("S-1-1-0", Some("Everyone"), HolderKind::WellKnown);
+        let b = h(
+            "S-1-5-32-544",
+            Some("BUILTIN\\Administrators"),
+            HolderKind::LocalGroup,
+        );
+        assert_eq!(
+            format_holders(&[a.clone(), b.clone()]),
+            format_holders(&[b, a])
+        );
+    }
+
+    #[test]
+    fn an_empty_right_reads_as_none_and_parses_to_no_sids() {
+        assert_eq!(format_holders(&[]), NO_HOLDERS);
+        assert!(sids_in_state(NO_HOLDERS).is_empty());
+    }
+
+    #[test]
+    fn unresolved_holders_render_as_a_bare_sid() {
+        let s = format_holders(&[
+            h("S-1-5-21-1-2-3-1001", None, HolderKind::Unresolved),
+            h("S-1-5-21-1-2-3-1002", None, HolderKind::LookupFailed),
+        ]);
+        assert!(!s.contains('='), "{s}");
+    }
+
+    #[test]
+    fn separators_in_an_account_name_cannot_split_the_state() {
+        let s = format_holders(&[h(
+            "S-1-5-21-1-2-3-1001",
+            Some("EVIL;S-1-5-32-544=x"),
+            HolderKind::User,
+        )]);
+        assert!(s.contains("EVIL_S-1-5-32-544_x"), "{s}");
+        assert_eq!(sids_in_state(&s), ["S-1-5-21-1-2-3-1001"]);
+    }
+
+    #[test]
+    fn a_change_is_satisfied_only_when_every_removal_and_addition_holds() {
+        let c = change(&["S-1-1-0"], &["S-1-5-32-546"]);
+        assert!(c.satisfied_by(&strs(&["S-1-5-32-546"])));
+        assert!(!c.satisfied_by(&strs(&["S-1-1-0", "S-1-5-32-546"])));
+        assert!(!c.satisfied_by(&strs(&[])));
+        assert!(!c.satisfied_by(&strs(&["S-1-1-0"])));
+    }
+
+    #[test]
+    fn an_empty_change_is_satisfied_by_any_state() {
+        let c = change(&[], &[]);
+        assert!(c.is_empty());
+        assert!(c.satisfied_by(&[]));
+        assert!(c.satisfied_by(&strs(&["S-1-1-0"])));
+    }
+
+    #[test]
+    fn sid_comparison_ignores_case() {
+        let r = change(&["S-1-5-21-1-2-3-1001"], &[]);
+        assert!(!r.satisfied_by(&strs(&["s-1-5-21-1-2-3-1001"])));
+        let a = change(&[], &["S-1-5-32-546"]);
+        assert!(a.satisfied_by(&strs(&["s-1-5-32-546"])));
+    }
+
+    #[test]
+    fn the_action_names_every_removal_and_addition() {
+        assert_eq!(
+            change(&["S-1-1-0", "S-1-5-32-551"], &["S-1-5-32-546"]).action(),
+            "remove S-1-1-0, S-1-5-32-551; add S-1-5-32-546"
+        );
+        assert_eq!(change(&["S-1-1-0"], &[]).action(), "remove S-1-1-0");
+        assert_eq!(change(&[], &["S-1-5-32-546"]).action(), "add S-1-5-32-546");
+        assert_eq!(change(&[], &[]).action(), "nothing");
+    }
+
+    #[test]
+    fn the_target_names_the_label_and_the_constant() {
+        assert_eq!(
+            change(&[], &[]).target(),
+            "User right: Debug programs (SeDebugPrivilege)"
+        );
+    }
+
+    #[test]
+    fn sid_name_use_keeps_user_accounts_apart_from_groups() {
+        assert_eq!(HolderKind::from_sid_name_use(1), HolderKind::User);
+        assert_eq!(HolderKind::from_sid_name_use(4), HolderKind::LocalGroup);
+        assert_eq!(HolderKind::from_sid_name_use(2), HolderKind::DomainGroup);
+        assert_eq!(HolderKind::from_sid_name_use(5), HolderKind::WellKnown);
+        assert_eq!(HolderKind::from_sid_name_use(6), HolderKind::Unresolved);
+        for n in [3, 7, 8, 9, 10, 11] {
+            assert_eq!(HolderKind::from_sid_name_use(n), HolderKind::Other(n));
+        }
+    }
+
+    #[test]
+    fn only_user_accounts_are_direct_user_assignments_and_only_groups_are_groups() {
+        let kinds = [
+            HolderKind::User,
+            HolderKind::LocalGroup,
+            HolderKind::DomainGroup,
+            HolderKind::WellKnown,
+            HolderKind::Unresolved,
+            HolderKind::LookupFailed,
+            HolderKind::Other(9),
+        ];
+        for k in kinds {
+            assert_eq!(k.is_user_account(), k == HolderKind::User, "{k:?}");
+            assert_eq!(
+                k.is_group(),
+                matches!(k, HolderKind::LocalGroup | HolderKind::DomainGroup),
+                "{k:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_kind_describes_its_sid_type() {
+        let kinds = [
+            HolderKind::User,
+            HolderKind::LocalGroup,
+            HolderKind::DomainGroup,
+            HolderKind::WellKnown,
+            HolderKind::Unresolved,
+            HolderKind::LookupFailed,
+            HolderKind::Other(9),
+        ];
+        let texts: std::collections::HashSet<String> = kinds.iter().map(|k| k.describe()).collect();
+        assert_eq!(texts.len(), kinds.len());
+        assert!(texts.iter().all(|t| !t.is_empty()));
+        assert!(HolderKind::Other(9).describe().contains('9'));
+    }
+
+    #[test]
+    fn the_name_part_is_after_the_last_backslash() {
+        assert_eq!(name_part("BUILTIN\\Administrators"), "Administrators");
+        assert_eq!(name_part("NT SERVICE\\W3SVC"), "W3SVC");
+        assert_eq!(name_part("Everyone"), "Everyone");
+        assert_eq!(name_part("A\\B\\c"), "c");
+        assert_eq!(h("S-1-1-0", None, HolderKind::Unresolved).name_part(), None);
+    }
 
     const EXPORT: &str = "[Unicode]\r\nUnicode=yes\r\n[System Access]\r\nMinimumPasswordAge = 1\r\nPasswordComplexity = 1\r\nClearTextPassword = 1\r\n[Registry Values]\r\nMACHINE\\X\\PasswordComplexity=4,0\r\n";
 

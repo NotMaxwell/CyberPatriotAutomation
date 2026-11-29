@@ -111,7 +111,7 @@ pub(crate) fn win32_code_of(hresult: i32) -> i32 {
 }
 
 #[cfg(windows)]
-mod win32 {
+pub(crate) mod win32 {
     use std::ffi::c_void;
     use std::io;
     use std::os::windows::ffi::OsStrExt;
@@ -151,8 +151,8 @@ mod win32 {
         }
     }
 
-    /// Memory Windows allocated with LocalAlloc.
-    struct LocalBox(*mut c_void);
+    /// Memory Windows allocated with LocalAlloc. Also used by `native::user_rights`.
+    pub(crate) struct LocalBox(pub(crate) *mut c_void);
     impl Drop for LocalBox {
         fn drop(&mut self) {
             if !self.0.is_null() {
@@ -171,7 +171,8 @@ mod win32 {
             .collect()
     }
 
-    fn sid_string(sid: PSID) -> io::Result<String> {
+    /// Also used by `native::user_rights`.
+    pub(crate) fn sid_string(sid: PSID) -> io::Result<String> {
         let mut s = PWSTR::null();
         // SAFETY: `sid` points at a valid SID owned by a live buffer in the caller.
         unsafe { ConvertSidToStringSidW(sid, &mut s) }.map_err(io_error)?;
@@ -181,7 +182,8 @@ mod win32 {
             .ok_or_else(|| io::Error::other("a SID had no string form"))
     }
 
-    fn token_user_sid() -> io::Result<String> {
+    /// Also used by `native::user_rights`.
+    pub(crate) fn token_user_sid() -> io::Result<String> {
         let mut raw = HANDLE::default();
         // SAFETY: `raw` is a valid out pointer; the pseudo-handle needs no closing.
         unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) }
