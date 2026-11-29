@@ -38,6 +38,12 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   reads and writes the `SeXxxPrivilege` rights through the LSA policy API, and
   `policy_ops` wraps each write in `remediation::apply` so it is read back as
   proof. No caller yet and no behaviour change to the binary.
+- Windows user-rights planner (WG04b): `knowledge::USER_RIGHTS` lists the 15
+  CAT I/II rights and a pure planner in `user_rights.rs` decides what to strip.
+  A CAT I right held directly by an individual user account is stripped, while
+  rights held through a group, service accounts and service SIDs are left alone,
+  and `LookupFailed` holders are never treated as orphans. No caller yet and no
+  behaviour change to the binary.
 
 ### Changed
 
