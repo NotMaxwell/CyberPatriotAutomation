@@ -270,10 +270,10 @@ is no row for it — and a test asserts that.
 | `--user-management`, `-u` | User Management | `useradd`, `userdel`, `groupadd`, `gpasswd`; README group requirements; people hidden below uid 1000; refuses to delete or demote when the README parsed no accounts / administrators |
 | `--service-management`, `-s` | Service Management | `systemctl` mask/enable |
 | `--audit-policy`, `-t` | Audit Policy | `auditd`, `rsyslog`, `rules.d` |
-| `--firewall`, `-f` | Firewall | `ufw` |
+| `--firewall`, `-f` | Firewall | `ufw` (installed via `apt` if missing) |
 | `--security-hardening`, `-H` | Security Hardening | `sysctl.d`, `sshd_config.d/00-pinnacle.conf`, `login.defs`, `modprobe.d`, banners; contrary lines in `sysctl.conf`, `sshd_config` and other drop-ins rewritten; Apache `security.conf`; `audit=1` in `/etc/default/grub`, then `update-grub`; dconf `local.d/00-pinnacle` plus lock and `dconf update` (desktop keys) |
 | `--media-scan`, `-m` | Prohibited Media | filesystem scan of `/home`, `/root`, `/srv`, `/opt`, `/tmp`; hacking-tool names also under `/usr/games` and `/usr/local`; critical services' data report-only |
-| `--software-updates` | Software Updates | `apt upgrade`, `unattended-upgrades`; `mintupdate-automation upgrade enable` on Linux Mint |
+| `--software-updates` | Software Updates | `apt upgrade`, `unattended-upgrades`; `mintupdate-automation upgrade enable` on Linux Mint; apt.conf.d/99-pinnacle.conf (AllowUnauthenticated "false", contrary lines rewritten); 50unattended-upgrades removal keys |
 | `--backdoors` | Backdoor Listeners | `ss -Htlnup`, `/proc/<pid>`, `dpkg -S`; kill, delete, cron and unit clean-up (§4.16) |
 | `--software-management` | Software Management | `apt purge` / `apt install` |
 | `--hosts-file` | Hosts File Audit | `/etc/hosts` |
@@ -463,6 +463,22 @@ purged (UBTU-22-431010, 412025). `apparmor.service` is enabled, and the
 break a README service. Software Management needs a README, so a run
 without one installs neither package.
 
+**APT and the firewall (UG04b).** apt reads `apt.conf.d` in order and then
+`/etc/apt/apt.conf`, and the last value wins, so Software Updates writes
+`APT::Get::AllowUnauthenticated "false"` to `99-pinnacle.conf` and also
+rewrites any contrary active line in the other files apt reads (chosen the way
+apt chooses them, so our own `.pinnacle.bak`/`.tmp` files are ignored). Nested
+forms such as `APT { Get { ... } }` are reported for hand fixing, never edited
+(UBTU-22-214010). This runs before the upgrade and the unattended-upgrades
+install. The two `Remove-Unused-*` keys are set in `50unattended-upgrades` only
+when it exists after that install: creating it first would make dpkg keep our
+copy under `--force-confold` and lose the package's `Allowed-Origins`
+(UBTU-22-214015). A missing `ufw` is installed through `apt::install` before any
+rule; the install leaves it disabled (UBTU-22-251010). Firewall ports now cover
+every README-critical service plus its `SERVICE_DEPENDENCIES` (NFS gets 2049
+and rpcbind's 111); NFSv3 dynamic-port daemons are not opened. A dry run of
+Software Updates no longer runs `apt-get update`.
+
 **Desktop keys go through the dconf system database, and are locked.**
 Masking `ctrl-alt-del.target` covers only the console; under GNOME or Cinnamon
 the key opens the logout dialog (UBTU-22-271030). Four pieces are written
@@ -542,7 +558,8 @@ forced the Win32 path on Windows does not arise. Disabling is stop, disable
   default-deny policy and no allow rule drops the SSH connection the run is
   happening over, and no further command reaches the machine. Port 22 is opened
   whether or not the README mentions SSH, and the task refuses to enable the
-  firewall at all if no allow rule landed.
+  firewall at all if no allow rule landed. A missing ufw is installed first;
+  the install leaves it disabled, so the order is unchanged.
 - **Service protection runs before anything is masked.** The prohibited list and
   the README's critical list overlap by design — a round may require Apache or
   Samba — and resolving that after the fact means the service is masked and then

@@ -176,6 +176,7 @@ supplied, so README-driven items are tested against synthetic README data.
   nfs-kernel-server alias; apparmor and vlock installed; apparmor.service
   enabled, enforce-mode profiles reported (UBTU-22-255010, 215040, 412025,
   431010, 431015).
+- [x] **STIG UG04b: APT and firewall.** apt refuses unsigned packages (drop-in plus contrary lines rewritten); unattended-upgrades removes unused kernels and dependencies; ufw installed when missing; firewall opens every README-critical service's ports, including NFS 2049 and rpcbind 111; Software Updates no longer runs `apt-get update` in a dry run (UBTU-22-214010, 214015, 251010).
 
 ### Linux: backdoors and prohibited files
 - [x] **Backdoor listeners.** Ubuntu 22 T2: `nc.traditional` listening on 1337,

@@ -18,6 +18,12 @@
 //! same run. Without it, upgrading `openssh-server` silently reverts
 //! `sshd_config` - and the run reports both the hardening and the upgrade as
 //! successes.
+//!
+//! Unsigned packages are refused (`APT::Get::AllowUnauthenticated "false"`),
+//! and that is set before the upgrade so neither it nor the
+//! unattended-upgrades install can bring in a package apt cannot verify.
+//! `50unattended-upgrades` is edited only when it is present after that
+//! install, never created.
 
 use pinnacle_core::models::{SystemInfo, TaskResult};
 use pinnacle_core::task::Task;
@@ -68,6 +74,180 @@ pub const PERIODIC_SETTINGS: &[(&str, &str, &str)] = &[
         "clear the downloaded package cache weekly so the disk does not fill",
     ),
 ];
+
+/// Does this run refresh the package lists? Never in a dry run: the refresh
+/// writes /var/lib/apt/lists.
+pub fn refreshes_package_lists(dry_run: bool) -> bool {
+    !dry_run
+}
+
+/// Our apt drop-in. `99` so it sorts after the vendor files.
+// STIG: UBTU-22-214010
+pub const APT_DROPIN: &str = "/etc/apt/apt.conf.d/99-pinnacle.conf";
+const APT_CONF_DIR: &str = "/etc/apt/apt.conf.d";
+/// Read after every apt.conf.d file, so a value here beats the drop-in. A
+/// planted `AllowUnauthenticated "true"` here would silently undo ours.
+const APT_MAIN_CONF: &str = "/etc/apt/apt.conf";
+pub const ALLOW_UNAUTHENTICATED: &str = "APT::Get::AllowUnauthenticated";
+const SIGNED_WHY: &str = "STIG UBTU-22-214010: apt refuses packages it cannot verify";
+/// The only file the STIG checks for 214015.
+pub const UNATTENDED_CONF: &str = "/etc/apt/apt.conf.d/50unattended-upgrades";
+// STIG: UBTU-22-214015
+pub const UNATTENDED_REMOVAL_SETTINGS: &[(&str, &str, &str)] = &[
+    (
+        "Unattended-Upgrade::Remove-Unused-Kernel-Packages",
+        "true",
+        "STIG UBTU-22-214015: old kernels are removed once a newer one is installed",
+    ),
+    (
+        "Unattended-Upgrade::Remove-Unused-Dependencies",
+        "true",
+        "STIG UBTU-22-214015: packages nothing depends on any more are removed after an upgrade",
+    ),
+];
+
+/// Would apt read this file name from `apt.conf.d`?
+///
+/// apt's `GetListOfFilesInDir(dir, "conf", AllowNoExt)` keeps a name only if
+/// every character is in `[A-Za-z0-9_.-]` and the name either has no `.` or
+/// ends in `.conf`. That excludes our own `.pinnacle.bak`,
+/// `.pinnacle.partial.bak` and `.pinnacle.tmp` files, so we never edit a file
+/// that cannot change apt's behaviour.
+pub fn apt_reads_file(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && (!name.contains('.') || name.ends_with(".conf"))
+}
+
+/// apt's `StringToBool`: these read as false, whatever the case.
+pub fn apt_false(value: &str) -> bool {
+    let v = value.trim();
+    ["false", "no", "0", "off", "without", "disable"]
+        .iter()
+        .any(|f| v.eq_ignore_ascii_case(f))
+}
+
+/// What to do about contrary `AllowUnauthenticated` lines in other apt files.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SigningPlan {
+    /// Files holding an active contrary line in the form `Style::AptConf` parses.
+    pub rewrite: Vec<String>,
+    /// `(path, line)` in a form this tool does not edit (nested or scoped).
+    pub by_hand: Vec<(String, String)>,
+}
+
+/// Decide which files re-allow unsigned packages. apt reads `apt.conf.d` in
+/// order and then `/etc/apt/apt.conf`, and the last value wins, so a drop-in
+/// alone loses to a planted line.
+pub fn signing_plan(files: &[(String, String)]) -> SigningPlan {
+    let mut plan = SigningPlan::default();
+    for (path, text) in files {
+        if file_ops::active_values(text, Style::AptConf, ALLOW_UNAUTHENTICATED)
+            .iter()
+            .any(|v| !apt_false(v))
+        {
+            plan.rewrite.push(path.clone());
+        }
+        for line in text.lines() {
+            let lower = line.to_ascii_lowercase();
+            if !file_ops::is_active(line)
+                || line.trim_start().starts_with("//")
+                || !lower.contains("allowunauthenticated")
+            {
+                continue;
+            }
+            let first = line.split_whitespace().next().unwrap_or("");
+            if first.eq_ignore_ascii_case(ALLOW_UNAUTHENTICATED) {
+                continue;
+            }
+            let at =
+                lower.rfind("allowunauthenticated").unwrap_or(0) + "allowunauthenticated".len();
+            let value = line[at..]
+                .trim_matches(|c: char| c.is_whitespace() || matches!(c, '"' | ';' | '}' | '{'));
+            if !apt_false(value) {
+                plan.by_hand.push((path.clone(), line.trim().to_string()));
+            }
+        }
+    }
+    plan
+}
+
+/// The apt files other than our drop-in, with their text, in apt's read order.
+/// Paths are not canonicalized: `write_atomically` replaces a link instead of
+/// following it, so a planted `apt.conf.d/x -> /etc/shadow` can't redirect a
+/// write.
+async fn other_apt_conf_files() -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    if let Ok(mut entries) = tokio::fs::read_dir(APT_CONF_DIR).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path().to_string_lossy().to_string();
+            if !apt_reads_file(&name) || path == APT_DROPIN {
+                continue;
+            }
+            if !tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
+                continue;
+            }
+            if let Ok(text) = tokio::fs::read_to_string(&path).await {
+                found.push((path, text));
+            }
+        }
+    }
+    found.sort();
+    if let Ok(text) = tokio::fs::read_to_string(APT_MAIN_CONF).await {
+        found.push((APT_MAIN_CONF.to_string(), text));
+    }
+    found
+}
+
+/// UBTU-22-214010: refuse unsigned packages, in our drop-in and anywhere else
+/// apt would read a contrary line.
+async fn require_signed_packages(result: &mut TaskResult) {
+    result.items_attempted += 1;
+    set_signed(result, APT_DROPIN, SIGNED_WHY).await;
+    let plan = signing_plan(&other_apt_conf_files().await);
+    for path in &plan.rewrite {
+        result.items_attempted += 1;
+        set_signed(
+            result,
+            path,
+            "another apt file must not re-allow unsigned packages",
+        )
+        .await;
+    }
+    for (path, line) in &plan.by_hand {
+        result.items_attempted += 1;
+        remediation::record_finding(
+            &format!("{path}:{ALLOW_UNAUTHENTICATED}"),
+            "apt refuses unsigned packages",
+            false,
+            &format!(
+                "`{line}` is in a form this tool does not rewrite; set it to \"false\" by hand"
+            ),
+        );
+        ui::markup_line(&format!(
+            "[yellow]⚠ {}: {} must be set to \"false\" by hand[/]",
+            ui::escape(path),
+            ui::escape(line)
+        ));
+    }
+}
+
+async fn set_signed(result: &mut TaskResult, path: &str, why: &str) {
+    match file_ops::set(path, Style::AptConf, ALLOW_UNAUTHENTICATED, "false", why).await {
+        Ok(()) => result.items_succeeded += 1,
+        Err(e) => {
+            result.success = false;
+            ui::markup_line(&format!(
+                "[red]✗ {}: {}[/]",
+                ui::escape(path),
+                ui::escape(&e)
+            ));
+        }
+    }
+}
 
 /// Update Manager's "Apply updates automatically" switch is two things, per
 /// `usr/bin/mintupdate-automation` in github.com/linuxmint/mintupdate (what the
@@ -203,7 +383,13 @@ impl Task for SoftwareUpdateTask {
             return result;
         }
 
-        if !apt::update_lists().await {
+        if !refreshes_package_lists(self.dry_run) {
+            // `apt-get update` rewrites /var/lib/apt/lists as root: a write.
+            ui::markup_line(
+                "[cyan]Would refresh the package lists (apt-get update); the count \
+                 below uses the index as it is now[/]",
+            );
+        } else if !apt::update_lists().await {
             // Expected on an image with no network, and worth saying plainly:
             // "0 packages to upgrade" on an unpatched machine otherwise reads
             // as good news.
@@ -240,9 +426,35 @@ impl Task for SoftwareUpdateTask {
         }
 
         if self.dry_run {
+            ui::markup_line(&format!(
+                "[cyan]Would set {ALLOW_UNAUTHENTICATED} \"false\" in {APT_DROPIN}[/]"
+            ));
+            let plan = signing_plan(&other_apt_conf_files().await);
+            for path in &plan.rewrite {
+                ui::markup_line(&format!(
+                    "[cyan]Would rewrite the contrary AllowUnauthenticated line in {}[/]",
+                    ui::escape(path)
+                ));
+            }
+            for (path, line) in &plan.by_hand {
+                ui::markup_line(&format!(
+                    "[yellow]⚠ {}: {} must be set to \"false\" by hand[/]",
+                    ui::escape(path),
+                    ui::escape(line)
+                ));
+            }
+            ui::markup_line(
+                "[cyan]Would set Remove-Unused-Kernel-Packages and Remove-Unused-Dependencies \
+                 to \"true\" in 50unattended-upgrades (only if it exists after the \
+                 unattended-upgrades install)[/]",
+            );
             result.message = format!("DRY RUN: {} packages would be upgraded.", pending.len());
             return result;
         }
+
+        // Before the upgrade and the unattended-upgrades install, so neither
+        // can bring in a package apt cannot verify.
+        require_signed_packages(&mut result).await;
 
         if pending.is_empty() {
             remediation::record_finding(
@@ -313,6 +525,33 @@ impl Task for SoftwareUpdateTask {
         }
         result.items_attempted += PERIODIC_SETTINGS.len() as i32;
 
+        // After the install above, never before: a 50unattended-upgrades we
+        // created first would be kept by dpkg under --force-confold, and the
+        // package's Allowed-Origins would be lost - unattended-upgrades would
+        // then do nothing.
+        if std::path::Path::new(UNATTENDED_CONF).exists() {
+            for (key, value, why) in UNATTENDED_REMOVAL_SETTINGS {
+                match file_ops::set(UNATTENDED_CONF, Style::AptConf, key, value, why).await {
+                    Ok(()) => result.items_succeeded += 1,
+                    Err(e) => {
+                        result.success = false;
+                        ui::markup_line(&format!(
+                            "[red]✗ {}: {}[/]",
+                            ui::escape(key),
+                            ui::escape(&e)
+                        ));
+                    }
+                }
+            }
+            result.items_attempted += UNATTENDED_REMOVAL_SETTINGS.len() as i32;
+        } else {
+            remediation::record_skipped(
+                UNATTENDED_CONF,
+                "remove unused kernels and dependencies after upgrades (UBTU-22-214015)",
+                "the file is absent (unattended-upgrades is not installed); creating it would replace the package's own copy",
+            );
+        }
+
         result
     }
 
@@ -326,6 +565,30 @@ impl Task for SoftwareUpdateTask {
                 != Some(*value)
             {
                 return false;
+            }
+        }
+        if file_ops::read(APT_DROPIN, Style::AptConf, ALLOW_UNAUTHENTICATED)
+            .await
+            .as_deref()
+            != Some("false")
+        {
+            return false;
+        }
+        if !signing_plan(&other_apt_conf_files().await)
+            .rewrite
+            .is_empty()
+        {
+            return false;
+        }
+        if std::path::Path::new(UNATTENDED_CONF).exists() {
+            for (key, value, _why) in UNATTENDED_REMOVAL_SETTINGS {
+                if file_ops::read(UNATTENDED_CONF, Style::AptConf, key)
+                    .await
+                    .as_deref()
+                    != Some(*value)
+                {
+                    return false;
+                }
             }
         }
         if on_linux_mint().await
@@ -372,6 +635,130 @@ mod tests {
             assert!(value.parse::<u32>().is_ok(), "{key} takes a number of days");
             assert!(!why.is_empty(), "{key} has no reason recorded");
         }
+    }
+
+    fn one(path: &str, text: &str) -> Vec<(String, String)> {
+        vec![(path.to_string(), text.to_string())]
+    }
+
+    #[test]
+    fn apt_reads_only_the_files_apt_itself_reads() {
+        for ok in [
+            "20auto-upgrades",
+            "50unattended-upgrades",
+            "99-pinnacle.conf",
+            "01-vendor-ubuntu",
+        ] {
+            assert!(apt_reads_file(ok), "{ok}");
+        }
+        for bad in [
+            "50unattended-upgrades.pinnacle.bak",
+            "99-pinnacle.conf.pinnacle.tmp",
+            "x.pinnacle.partial.bak",
+            "20auto-upgrades.dpkg-old",
+            "foo.save",
+            "bad name",
+            "",
+        ] {
+            assert!(!apt_reads_file(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_contrary_allow_unauthenticated_is_found_in_the_main_file() {
+        let plan = signing_plan(&one(
+            "/etc/apt/apt.conf",
+            "APT::Get::AllowUnauthenticated \"true\";\n",
+        ));
+        assert_eq!(plan.rewrite, ["/etc/apt/apt.conf"]);
+        assert!(plan.by_hand.is_empty());
+        let plan = signing_plan(&one("/x", "apt::get::allowunauthenticated \"1\";\n"));
+        assert_eq!(plan.rewrite, ["/x"]);
+    }
+
+    #[test]
+    fn a_false_or_absent_allow_unauthenticated_is_left_alone() {
+        let mut files = Vec::new();
+        for (i, v) in ["false", "no", "0", "Off"].iter().enumerate() {
+            files.push((
+                format!("/f{i}"),
+                format!("APT::Get::AllowUnauthenticated \"{v}\";\n"),
+            ));
+        }
+        files.push((
+            "/c1".to_string(),
+            "// APT::Get::AllowUnauthenticated \"true\";\n".to_string(),
+        ));
+        files.push((
+            "/c2".to_string(),
+            "# APT::Get::AllowUnauthenticated \"true\";\n".to_string(),
+        ));
+        files.push((
+            "/none".to_string(),
+            "APT::Get::Assume-Yes \"true\";\n".to_string(),
+        ));
+        assert_eq!(signing_plan(&files), SigningPlan::default());
+    }
+
+    #[test]
+    fn a_nested_allow_unauthenticated_is_reported_not_edited() {
+        let plan = signing_plan(&one(
+            "/n",
+            "APT { Get { AllowUnauthenticated \"true\"; }; };\n",
+        ));
+        assert!(plan.rewrite.is_empty());
+        assert_eq!(plan.by_hand.len(), 1);
+        let plan = signing_plan(&one(
+            "/n",
+            "APT { Get { AllowUnauthenticated \"false\"; }; };\n",
+        ));
+        assert_eq!(plan, SigningPlan::default());
+    }
+
+    #[test]
+    fn the_stock_commented_removal_lines_are_not_settings() {
+        let snippet = "// Remove unused automatically installed kernel-related packages\n//Unattended-Upgrade::Remove-Unused-Kernel-Packages \"true\";\n//Unattended-Upgrade::Remove-Unused-Dependencies \"false\";\n";
+        for (key, _, _) in UNATTENDED_REMOVAL_SETTINGS {
+            assert!(file_ops::active_values(snippet, Style::AptConf, key).is_empty());
+            let out = file_ops::rewrite(snippet, Style::AptConf, key, "true");
+            assert!(out.contains("//Unattended-Upgrade::"), "{out}");
+            assert!(out.ends_with(&format!("{key} \"true\";\n")), "{out}");
+        }
+    }
+
+    #[test]
+    fn the_removal_settings_are_the_two_the_stig_checks() {
+        let keys: Vec<_> = UNATTENDED_REMOVAL_SETTINGS.iter().map(|s| s.0).collect();
+        assert_eq!(
+            keys,
+            [
+                "Unattended-Upgrade::Remove-Unused-Kernel-Packages",
+                "Unattended-Upgrade::Remove-Unused-Dependencies"
+            ]
+        );
+        for (_, value, why) in UNATTENDED_REMOVAL_SETTINGS {
+            assert_eq!(*value, "true");
+            assert!(why.contains("UBTU-22-214015"));
+        }
+        assert!(UNATTENDED_CONF.ends_with("/50unattended-upgrades"));
+    }
+
+    #[test]
+    fn the_signing_drop_in_sorts_last_and_apt_reads_it() {
+        let name = APT_DROPIN.rsplit('/').next().unwrap();
+        assert!(apt_reads_file(name));
+        assert!(APT_DROPIN.starts_with("/etc/apt/apt.conf.d/99"));
+        assert_eq!(ALLOW_UNAUTHENTICATED, "APT::Get::AllowUnauthenticated");
+    }
+
+    /// `apt-get update` rewrites /var/lib/apt/lists as root, so a dry run must
+    /// not issue it. `execute` asks this function before calling
+    /// `apt::update_lists`, and there is no other apt writer ahead of the
+    /// dry-run return (`apt::upgradable` is `--just-print`).
+    #[test]
+    fn a_dry_run_issues_no_apt_update() {
+        assert!(!refreshes_package_lists(true));
+        assert!(refreshes_package_lists(false));
     }
 
     #[test]
