@@ -445,6 +445,24 @@ when a kernel entry lacks it, the edit is rolled back if `update-grub` fails, an
 (UBTU-22-212010): with `set superusers`, Ubuntu's menu entries ask for it at
 every boot, and the image can't reboot unattended.
 
+**Packages the STIG wants, gated on the README.** When the README marks
+SSH critical, Service Management installs `openssh-server` before it
+protects anything (UBTU-22-255010), because Firewall and Security
+Hardening run next and an sshd installed by Software Management at the
+end of the run would miss the `sshd_config.d` drop-in on Mint. Without
+that README line no SSH server is installed. `nfs-kernel-server` is
+purged unless the README needs NFS (UBTU-22-215040; `apt purge`, never
+`autoremove`). A README that needs NFS also keeps the
+`nfs-kernel-server.service` alias and `rpcbind` unmasked and running
+(`SERVICE_DEPENDENCIES`, resolved by `core::readme_services::required_dependencies`
+with the Linux table passed in). Before this fix both were masked under a
+README that required NFS. `apparmor` and `vlock` are installed and never
+purged (UBTU-22-431010, 412025). `apparmor.service` is enabled, and the
+`aa-status` enforce-mode count is reported but never changed
+(UBTU-22-431015): forcing profiles to enforce mode is per-site work and can
+break a README service. Software Management needs a README, so a run
+without one installs neither package.
+
 **Desktop keys go through the dconf system database, and are locked.**
 Masking `ctrl-alt-del.target` covers only the console; under GNOME or Cinnamon
 the key opens the logout dialog (UBTU-22-271030). Four pieces are written

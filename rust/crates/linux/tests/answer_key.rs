@@ -330,6 +330,20 @@ async fn penalty_01_sshd_is_never_masked() {
         !prohibited.iter().any(|(name, _)| name == "openssh-server"),
         "openssh-server must not be purged"
     );
+
+    // STIG UBTU-22-255010: a README that needs sshd gets the server installed,
+    // not merely spared - by Service Management, before Firewall and Hardening.
+    assert!(
+        software_management::critical_unit_packages(Some(&data))
+            .iter()
+            .any(|(package, _)| *package == "openssh-server"),
+        "the README calls sshd critical, so openssh-server must be installed"
+    );
+    let (required, _) = software_management::required_packages(&data);
+    assert!(
+        required.iter().any(|p| p == "openssh-server"),
+        "openssh-server must be a required package; got {required:?}"
+    );
 }
 
 /// **Penalty 2) Firefox has been removed: -5 pts.**

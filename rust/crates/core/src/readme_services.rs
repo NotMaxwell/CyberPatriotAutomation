@@ -61,6 +61,32 @@ pub fn is_critical(
         .any(|entry| resolve(aliases, entry).eq_ignore_ascii_case(&wanted))
 }
 
+/// Per-OS table of prerequisites: `(service, [services it cannot run without])`.
+pub type ServiceDependencies = &'static [(&'static str, &'static [&'static str])];
+
+/// The services the README's critical services cannot run without.
+///
+/// A key counts when [`is_critical`] says the README needs it, so the key may
+/// be spelled any way the alias table knows. Each dependency appears once, in
+/// table order.
+pub fn required_dependencies(
+    aliases: ServiceAliases,
+    dependencies: ServiceDependencies,
+    readme: Option<&ReadmeData>,
+) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for (service, deps) in dependencies {
+        if is_critical(aliases, readme, service) {
+            for dep in *deps {
+                if !out.contains(dep) {
+                    out.push(dep);
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +128,19 @@ mod tests {
     #[test]
     fn nothing_is_critical_without_a_readme() {
         assert!(!is_critical(ALIASES, None, "TermService"));
+    }
+
+    #[test]
+    fn a_critical_service_brings_its_dependencies() {
+        const DEPS: ServiceDependencies = &[
+            ("TermService", &["UmRdpService", "SessionEnv"]),
+            ("Other", &["SessionEnv"]),
+        ];
+        let deps = required_dependencies(ALIASES, DEPS, Some(&readme_with(&["RDP", "Other"])));
+        assert_eq!(deps, ["UmRdpService", "SessionEnv"]);
+        assert!(required_dependencies(ALIASES, DEPS, None).is_empty());
+        assert!(
+            required_dependencies(ALIASES, DEPS, Some(&readme_with(&["CCS Client"]))).is_empty()
+        );
     }
 }

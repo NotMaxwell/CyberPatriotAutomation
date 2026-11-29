@@ -170,6 +170,12 @@ supplied, so README-driven items are tested against synthetic README data.
   `lock-delay` 0, `idle-delay` 600, locked in the dconf system database;
   skipped while an auto-login account has no usable password (UBTU-22-271020,
   271025).
+- [x] **STIG UG04a: packages and gated services.** openssh-server installed
+  when the README needs SSH (before Firewall and Hardening); nfs-kernel-server
+  purged unless the README needs NFS, which now also keeps rpcbind and the
+  nfs-kernel-server alias; apparmor and vlock installed; apparmor.service
+  enabled, enforce-mode profiles reported (UBTU-22-255010, 215040, 412025,
+  431010, 431015).
 
 ### Linux: backdoors and prohibited files
 - [x] **Backdoor listeners.** Ubuntu 22 T2: `nc.traditional` listening on 1337,

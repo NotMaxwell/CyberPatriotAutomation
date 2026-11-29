@@ -25,7 +25,8 @@ use pinnacle_core::task::Task;
 use pinnacle_core::{impl_task_meta, models::ReadmeData, ui};
 
 use crate::knowledge::PROHIBITED_SERVICES;
-use crate::{readme_services, systemd_ops};
+use crate::tasks::software_management;
+use crate::{apt, readme_services, systemd_ops};
 use async_trait::async_trait;
 
 pub struct ServiceManagementTask {
@@ -49,17 +50,26 @@ impl ServiceManagementTask {
         self.readme_data = Some(data);
     }
 
-    /// The units the README wants running, resolved to unit names.
+    /// The units the README wants running, resolved to unit names, plus the
+    /// units they cannot run without (`SERVICE_DEPENDENCIES`), so a
+    /// prerequisite masked by an earlier run is unmasked and started too.
+    /// The README's own units come first, then their dependencies.
     pub fn required_units(&self) -> Vec<String> {
-        self.readme_data
-            .as_ref()
-            .map(|r| {
-                r.critical_services
-                    .iter()
-                    .map(|s| readme_services::resolve(s))
-                    .collect()
-            })
-            .unwrap_or_default()
+        let mut out: Vec<String> = Vec::new();
+        if let Some(r) = self.readme_data.as_ref() {
+            for s in &r.critical_services {
+                let unit = readme_services::resolve(s);
+                if !out.contains(&unit) {
+                    out.push(unit);
+                }
+            }
+        }
+        for dep in readme_services::required_dependencies(self.readme_data.as_ref()) {
+            if !out.iter().any(|u| u == dep) {
+                out.push(dep.to_string());
+            }
+        }
+        out
     }
 
     /// The units to mask: the prohibited list, minus anything protected.
@@ -104,9 +114,24 @@ impl Task for ServiceManagementTask {
 
         let required = self.required_units();
         let to_mask = self.units_to_mask();
-        result.items_attempted = (required.len() + to_mask.len()) as i32;
+        // A read, so fine in a dry run.
+        let mut to_install: Vec<(&'static str, &'static str)> = Vec::new();
+        for (package, why) in software_management::critical_unit_packages(self.readme_data.as_ref())
+        {
+            if !apt::is_installed(package).await {
+                to_install.push((package, why));
+            }
+        }
+        result.items_attempted = (required.len() + to_mask.len() + to_install.len()) as i32;
 
         if self.dry_run {
+            for (package, why) in &to_install {
+                ui::markup_line(&format!(
+                    "[cyan]Would install: {} ({})[/]",
+                    ui::escape(package),
+                    ui::escape(why)
+                ));
+            }
             for unit in &required {
                 ui::markup_line(&format!(
                     "[cyan]Would ensure running: {}[/]",
@@ -123,16 +148,51 @@ impl Task for ServiceManagementTask {
                 }
             }
             result.message = format!(
-                "DRY RUN: would protect {} services and mask up to {}.",
+                "DRY RUN: would install {}, protect {} services and mask up to {}.",
+                to_install.len(),
                 required.len(),
                 to_mask.len()
             );
             return result;
         }
 
+        let mut failures: Vec<String> = Vec::new();
+
+        // Installed here, not only in Software Management (which runs last):
+        // Firewall and Security Hardening run in between, and hardening's
+        // sshd_config.d drop-in fails on an image (Mint) that has no sshd yet,
+        // leaving the server installed later with stock settings.
+        // STIG: UBTU-22-255010
+        if !to_install.is_empty() {
+            if apt::is_available().await {
+                // One list refresh, not per package: a stale index fails with
+                // "unable to locate package" for something available.
+                apt::update_lists().await;
+                for (package, why) in &to_install {
+                    match apt::install(package, why).await {
+                        Ok(()) => {
+                            result.items_succeeded += 1;
+                            ui::markup_line(&format!(
+                                "[green]✓ Installed: {}[/]",
+                                ui::escape(package)
+                            ));
+                        }
+                        Err(e) => failures.push(format!("{package}: {e}")),
+                    }
+                }
+            } else {
+                for (package, _) in &to_install {
+                    ui::markup_line(&format!(
+                        "[yellow]⚠ apt is not available; install {} by hand.[/]",
+                        ui::escape(package)
+                    ));
+                    result.items_skipped += 1;
+                }
+            }
+        }
+
         // Protection first - see the module comment. A service the README
         // requires must never be masked even momentarily.
-        let mut failures: Vec<String> = Vec::new();
         for unit in &required {
             if !systemd_ops::exists(unit).await {
                 ui::markup_line(&format!(
@@ -185,6 +245,15 @@ impl Task for ServiceManagementTask {
     }
 
     async fn verify(&mut self) -> bool {
+        if apt::is_available().await {
+            for (package, _why) in
+                software_management::critical_unit_packages(self.readme_data.as_ref())
+            {
+                if !apt::is_installed(package).await {
+                    return false;
+                }
+            }
+        }
         for (unit, _why) in self.units_to_mask() {
             if !systemd_ops::exists(unit).await {
                 continue;
@@ -211,6 +280,45 @@ mod tests {
             critical_services: critical.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_readme_that_needs_nfs_keeps_nfs_and_rpcbind_running() {
+        let mut task = ServiceManagementTask::new();
+        task.set_readme_data(readme(&["NFS"]));
+        let masked: Vec<&str> = task.units_to_mask().iter().map(|(u, _)| *u).collect();
+        for unit in [
+            "nfs-server.service",
+            "nfs-kernel-server.service",
+            "rpcbind.service",
+            "rpcbind.socket",
+        ] {
+            assert!(!masked.contains(&unit), "{unit} would be masked");
+        }
+        assert_eq!(
+            task.required_units(),
+            ["nfs-server.service", "rpcbind.service", "rpcbind.socket"]
+        );
+    }
+
+    #[test]
+    fn rpcbind_and_the_nfs_alias_are_masked_without_nfs() {
+        let task = ServiceManagementTask::new();
+        let masked: Vec<&str> = task.units_to_mask().iter().map(|(u, _)| *u).collect();
+        for unit in [
+            "rpcbind.service",
+            "rpcbind.socket",
+            "nfs-kernel-server.service",
+        ] {
+            assert!(masked.contains(&unit), "{unit} is not masked by default");
+        }
+    }
+
+    #[test]
+    fn a_critical_service_named_twice_is_protected_once() {
+        let mut task = ServiceManagementTask::new();
+        task.set_readme_data(readme(&["SSH", "sshd"]));
+        assert_eq!(task.required_units(), ["ssh.service"]);
     }
 
     /// The overlap the task exists to resolve. A round that requires a web
@@ -293,5 +401,16 @@ mod tests {
         let result = pinnacle_core::ui::capture(task.execute()).await.0;
         assert!(result.success);
         assert!(result.message.starts_with("DRY RUN"), "{}", result.message);
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_with_ssh_critical_reports_the_install_without_changing_anything() {
+        let _dry_run = pinnacle_core::run_log::dry_run_for_test();
+        let mut task = ServiceManagementTask::new();
+        task.set_readme_data(readme(&["SSH"]));
+        task.set_dry_run(true);
+        let result = pinnacle_core::ui::capture(task.execute()).await.0;
+        assert!(result.success);
+        assert!(result.message.starts_with("DRY RUN"));
     }
 }
