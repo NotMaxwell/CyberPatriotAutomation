@@ -270,7 +270,7 @@ is no row for it — and a test asserts that.
 | `--service-management`, `-s` | Service Management | `systemctl` mask/enable |
 | `--audit-policy`, `-t` | Audit Policy | `auditd`, `rsyslog`, `rules.d` |
 | `--firewall`, `-f` | Firewall | `ufw` |
-| `--security-hardening`, `-H` | Security Hardening | `sysctl.d`, `sshd_config.d/00-pinnacle.conf`, `login.defs`, `modprobe.d`, banners; contrary lines in `sysctl.conf`, `sshd_config` and other drop-ins rewritten; Apache `security.conf`; `audit=1` in `/etc/default/grub`, then `update-grub` |
+| `--security-hardening`, `-H` | Security Hardening | `sysctl.d`, `sshd_config.d/00-pinnacle.conf`, `login.defs`, `modprobe.d`, banners; contrary lines in `sysctl.conf`, `sshd_config` and other drop-ins rewritten; Apache `security.conf`; `audit=1` in `/etc/default/grub`, then `update-grub`; dconf `local.d/00-pinnacle` plus lock and `dconf update` (desktop keys) |
 | `--media-scan`, `-m` | Prohibited Media | filesystem scan of `/home`, `/root`, `/srv`, `/opt`, `/tmp`; hacking-tool names also under `/usr/games` and `/usr/local`; critical services' data report-only |
 | `--software-updates` | Software Updates | `apt upgrade`, `unattended-upgrades`; `mintupdate-automation upgrade enable` on Linux Mint |
 | `--backdoors` | Backdoor Listeners | `ss -Htlnup`, `/proc/<pid>`, `dpkg -S`; kill, delete, cron and unit clean-up (§4.16) |
@@ -443,6 +443,22 @@ when a kernel entry lacks it, the edit is rolled back if `update-grub` fails, an
 `grub.cfg`'s 0600 mode is restored afterwards. No GRUB password is ever set
 (UBTU-22-212010): with `set superusers`, Ubuntu's menu entries ask for it at
 every boot, and the image can't reboot unattended.
+
+**Desktop keys go through the dconf system database, and are locked.**
+Masking `ctrl-alt-del.target` covers only the console; under GNOME or Cinnamon
+the key opens the logout dialog (UBTU-22-271030). Four pieces are written
+together because none works alone: `/etc/dconf/profile/user` must name
+`system-db:local` (Ubuntu ships no profile, so the STIG's own fix is inert),
+`local.d/00-pinnacle` holds the value, `local.d/locks/00-pinnacle` locks it (a
+value planted in the user's own dconf database would otherwise win), and `dconf
+update` compiles them. Each row is gated on `gsettings range` reporting the
+expected type, so Ubuntu gets the GNOME row, Mint gets the Cinnamon row and a
+machine without a GUI is recorded Skipped. Contrary lines in other `local.d`
+files are commented out in place with no backup beside them, because dconf
+compiles every file in that directory and a `.bak` would bring the value back.
+Symlinks and non-regular files there are never opened. The proof is structural
+(files, locks, a compiled database not older than its sources) and effective
+(`gsettings get`). A missing dconf-cli is Failed and never installed.
 
 Media files are also reported rather than deleted unless the README's scenario
 text actually prohibits them — a round set at a media production company does

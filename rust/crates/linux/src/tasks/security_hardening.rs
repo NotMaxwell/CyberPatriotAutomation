@@ -43,6 +43,11 @@
 //! is rolled back so the next kernel update is not the first to meet it. The
 //! tool never sets a GRUB password (UBTU-22-212010): the image could no longer
 //! reboot unattended.
+//!
+//! The desktop keys in `DESKTOP_SETTINGS` go to the dconf system database
+//! through `dconf_ops`, and are locked. Each row applies only where its schema
+//! exists (GNOME on Ubuntu, Cinnamon on Mint, nothing without a GUI). A missing
+//! dconf-cli is a failure, never an install.
 
 use pinnacle_core::models::{SystemInfo, TaskResult};
 use pinnacle_core::task::Task;
@@ -50,10 +55,10 @@ use pinnacle_core::{impl_task_meta, models::ReadmeData, ui};
 
 use crate::file_ops::{self, Style};
 use crate::knowledge::{
-    HARDENING_SETTINGS, KERNEL_BOOT_ARGS, MODPROBE_DROPIN, MODULES_TO_BLOCK, SSHD_DROPIN,
-    SSHD_LEGACY_DROPIN, SYSCTL_DROPIN,
+    DESKTOP_SETTINGS, DesktopSetting, HARDENING_SETTINGS, KERNEL_BOOT_ARGS, MODPROBE_DROPIN,
+    MODULES_TO_BLOCK, SSHD_DROPIN, SSHD_LEGACY_DROPIN, SYSCTL_DROPIN,
 };
-use crate::{readme_services, systemd_ops};
+use crate::{dconf_ops, readme_services, systemd_ops};
 use async_trait::async_trait;
 use pinnacle_core::remediation;
 
@@ -90,6 +95,15 @@ impl Default for SecurityHardeningTask {
     }
 }
 
+/// The desktop rows this run enforces. Every row today. This is called from
+/// `read_system_state`, the dry run, the real run and `verify`, so it must not
+/// record anything: a row that must not apply on this machine is dropped by the
+/// caller that records it (only the `execute` paths), not here, or each Skipped
+/// would be logged several times per run.
+fn desktop_rows() -> Vec<&'static DesktopSetting> {
+    DESKTOP_SETTINGS.iter().collect()
+}
+
 #[async_trait]
 impl Task for SecurityHardeningTask {
     impl_task_meta!();
@@ -107,6 +121,10 @@ impl Task for SecurityHardeningTask {
             grub_default_state()
                 .await
                 .unwrap_or_else(|| "unreadable".into())
+        ));
+        lines.push(format!(
+            "dconf desktop settings: {}",
+            dconf_ops::describe(&desktop_rows()).await
         ));
         SystemInfo {
             raw_output: Some(lines.join("\n")),
@@ -144,6 +162,8 @@ impl Task for SecurityHardeningTask {
             let _ = harden_apache().await;
             // update-grub sits inside remediation::apply's write, so it cannot run here.
             let _ = enable_boot_audit().await;
+            // Every write is inside remediation::apply, so this records and skips.
+            let _ = dconf_ops::enforce(&desktop_rows()).await;
             result.message = format!(
                 "DRY RUN: would apply {} hardening settings.",
                 HARDENING_SETTINGS.len()
@@ -260,6 +280,13 @@ impl Task for SecurityHardeningTask {
             Err(e) => failures.push(format!("GRUB {} ({e})", args_text(KERNEL_BOOT_ARGS))),
         }
 
+        // --- desktop ------------------------------------------------------------
+        result.items_attempted += 1;
+        match dconf_ops::enforce(&desktop_rows()).await {
+            Ok(()) => result.items_succeeded += 1,
+            Err(e) => failures.push(format!("dconf desktop settings ({e})")),
+        }
+
         // A written sysctl file changes nothing until it is loaded. Without
         // this the settings are correct on the next boot and wrong right now,
         // and a scored check that reads the live value sees the old one.
@@ -332,6 +359,7 @@ impl Task for SecurityHardeningTask {
         sysctl_conflicts_on_disk().await.is_empty()
             && sshd_conflicts_on_disk().await.is_empty()
             && boot_audit_holds().await
+            && dconf_ops::holds(&desktop_rows()).await
     }
 }
 
@@ -1372,6 +1400,16 @@ mod tests {
         assert!(
             !std::path::Path::new(SYSCTL_DROPIN).exists(),
             "the dry run created {SYSCTL_DROPIN}"
+        );
+        assert!(
+            !std::path::Path::new(dconf_ops::KEYFILE).exists(),
+            "the dry run created {}",
+            dconf_ops::KEYFILE
+        );
+        assert!(
+            !std::path::Path::new(dconf_ops::LOCKFILE).exists(),
+            "the dry run created {}",
+            dconf_ops::LOCKFILE
         );
         // update-grub sits inside remediation::apply's write, so it can't run in
         // a dry run, and neither can the backup of /etc/default/grub.
