@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app_config;
+use crate::bounded_read;
 use crate::directives::{self, Directive};
 use crate::models::{FixOutcome, FixRecord, ReadmeData, TaskResult};
 use crate::platform::{Concurrency, Platform, TaskSpec};
@@ -187,7 +188,7 @@ pub async fn inspect_readme(choice: &ReadmeChoice) -> ReadmeInspection {
     inspection.data = Some(readme_parser::parse_html_readme_async(&source).await);
     // The directives come from the same document the parser read, rather than
     // a second resolution of the path that might disagree about which file.
-    if let Ok(html) = tokio::fs::read_to_string(&source).await {
+    if let Ok(html) = bounded_read::read_utf8(Path::new(&source), bounded_read::README_CAP) {
         inspection.directives = directives::extract(&html);
     }
     inspection.source = Some(source);
@@ -204,7 +205,9 @@ pub fn report_directives(inspection: &ReadmeInspection) -> bool {
     };
     // No directives can also mean the document could not be read at all, and
     // "nothing recognised" would then be a false all-clear.
-    if inspection.directives.is_empty() && std::fs::read(source).is_err() {
+    if inspection.directives.is_empty()
+        && bounded_read::read(Path::new(source), bounded_read::README_CAP).is_err()
+    {
         ui::markup_line(&format!(
             "[yellow]⚠ Could not re-read {} to scan for round-specific instructions.[/]",
             ui::escape(source)

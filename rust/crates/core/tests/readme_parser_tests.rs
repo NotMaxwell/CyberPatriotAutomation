@@ -459,3 +459,23 @@ async fn group_member_is_parsed_from_the_add_the_user_to_the_group_phrasing() {
         .expect("pioneers group");
     assert_eq!(group.members, ["mariya"]);
 }
+
+#[tokio::test]
+async fn a_readme_over_the_size_cap_is_refused_not_truncated() {
+    let path = std::env::temp_dir().join(format!("cpa_big_readme_{}.html", uuid_like()));
+    std::fs::write(&path, INLINE_README).unwrap();
+    // Sparse, so this is instant.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(pinnacle_core::bounded_read::README_CAP + 1)
+        .unwrap();
+    let data = readme_parser::parse_html_readme_async(&path.to_string_lossy()).await;
+    let _ = std::fs::remove_file(&path);
+
+    // Refusing keeps the authorised set empty, which the tasks treat as
+    // "parse failed, delete nothing". A truncated read would have parsed.
+    assert_eq!(data.title, "");
+    assert!(data.administrators.is_empty());
+}
