@@ -46,6 +46,31 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.36.0
+
+### Added
+
+- **Ubuntu 22.04 packages and gated services (STIG UG04a).** openssh-server is
+  installed only when the README marks SSH critical, before Firewall and
+  Security Hardening run (UBTU-22-255010). nfs-kernel-server is purged unless
+  the README needs NFS (UBTU-22-215040; `apt purge`). vlock and apparmor are
+  installed and never purged (UBTU-22-412025, 431010). apparmor.service is
+  enabled, and the enforce-mode profile count is reported but never changed
+  (UBTU-22-431015), since forcing complain-mode profiles can break a README
+  service. A run without a README installs neither package.
+
+### Fixed
+
+- **A README that needs NFS keeps rpcbind and the nfs-kernel-server alias
+  running (UG04a).** Both were masked under such a README, which broke NFS
+  for the scoring engine's required service. They are now resolved through
+  `SERVICE_DEPENDENCIES` and `readme_services::required_dependencies`.
+- **A stopped unit is no longer treated as enabled and running (UG04a).**
+  `systemd_ops::enable` matched the read-back state with `ends_with("active")`,
+  so `enabled, inactive` passed and the unit was never started. The check now
+  requires exactly `enabled` and `active`. Decision tests cover stopped and
+  masked units.
+
 ## 1.35.2
 
 ### Fixed
