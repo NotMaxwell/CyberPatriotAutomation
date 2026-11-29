@@ -42,6 +42,19 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.33.0
+
+### Added
+
+- **Windows: nine STIG policy-key registry rows (STIG WG02).** SEHOP
+  (WN11-00-000150), Remote Assistance policy key (WN11-CC-000155), AutoPlay for
+  non-volume devices (WN11-CC-000180), Windows Installer elevated-install and
+  user-control and web-install prompts (WN11-CC-000315, -000310, -000320), and
+  WDigest (WN11-CC-000038) are now applied as registry rows. The existing
+  CC-000155 row on the non-policy key is kept. WinRM settings (CC-000355,
+  -000360) are not stopped or gated. Remote Assistance is not RDP, so it is not
+  README-gated.
+
 ## 1.32.2
 
 ### Fixed
