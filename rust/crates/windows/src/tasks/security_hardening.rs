@@ -2,6 +2,7 @@
 
 use crate::knowledge::{
     FEATURES_TO_DISABLE, REGISTRY_SETTINGS, REMOTE_DESKTOP_VALUES, RegistrySetting,
+    WINRM_SHELL_VALUES,
 };
 use crate::readme_services;
 use crate::registry_ops::{self, DomainRole, RowOutcome};
@@ -11,15 +12,10 @@ use indicatif::{ProgressBar, ProgressStyle};
 use pinnacle_core::Task;
 use pinnacle_core::command;
 use pinnacle_core::impl_task_meta;
-use pinnacle_core::models::{SystemInfo, TaskResult};
+use pinnacle_core::models::{ReadmeData, SystemInfo, TaskResult};
 use pinnacle_core::run_log;
 use pinnacle_core::ui;
 
-/// The values that turn Remote Desktop off.
-///
-/// Named rather than filtered by path: the Terminal Server key also carries
-/// `fAllowToGetHelp`, which disables Remote *Assistance* - a different feature,
-/// never required by a README, and still worth turning off.
 /// The two keys the state read and the verify step check by hand, named so the
 /// paths are not repeated character by character between them.
 const POLICIES_SYSTEM_KEY: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
@@ -36,6 +32,51 @@ const APACHE_PARENT_DIRS: &[&str] = &[r"C:\Program Files", r"C:\Program Files (x
 
 /// The suffix `.pinnacle.bak` keeps the original beside the file we change.
 const BACKUP_SUFFIX: &str = ".pinnacle.bak";
+
+/// The service name every README spelling of WinRM resolves to
+/// (`SERVICE_NAME_MAP`).
+const WINRM_SERVICE: &str = "WinRM";
+
+/// Why the README leaves a registry row alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadmeGate {
+    /// A `REMOTE_DESKTOP_VALUES` row; the README calls Remote Desktop critical.
+    RemoteDesktop,
+    /// A `WINRM_SHELL_VALUES` row; the README calls WinRM critical.
+    WinRm,
+}
+
+impl ReadmeGate {
+    /// The reason, as the ledger and the diagnostic log show it.
+    pub fn why(self) -> &'static str {
+        match self {
+            ReadmeGate::RemoteDesktop => "the README lists Remote Desktop as a critical service",
+            ReadmeGate::WinRm => {
+                "the README lists Windows Remote Management as a critical service, and refusing remote shells would break it"
+            }
+        }
+    }
+}
+
+/// The README gate that leaves `setting` alone, or `None` when it applies.
+///
+/// Denying RDP, or refusing WinRM shells, on an image whose README requires
+/// the service leaves it running with every connection refused: the worst
+/// of both, and a lost scored item. Service management already protects
+/// both services in that case.
+pub fn readme_gate(setting: &RegistrySetting, readme: Option<&ReadmeData>) -> Option<ReadmeGate> {
+    if REMOTE_DESKTOP_VALUES.contains(&setting.name)
+        && readme_services::is_remote_desktop_required(readme)
+    {
+        return Some(ReadmeGate::RemoteDesktop);
+    }
+    if WINRM_SHELL_VALUES.contains(&setting.name)
+        && readme_services::is_critical(readme, WINRM_SERVICE)
+    {
+        return Some(ReadmeGate::WinRm);
+    }
+    None
+}
 
 /// Rewrite `ServerSignature` and `ServerTokens` to the hardened values.
 ///
@@ -269,11 +310,15 @@ impl SecurityHardeningTask {
         // other hardening step still applies, so honour the README here rather
         // than fighting the service management task, which already protects
         // TermService in the same situation.
-        let skip_remote_desktop =
-            readme_services::is_remote_desktop_required(self.readme_data.as_ref());
-        if skip_remote_desktop {
+        // WinRM remote shells get the same treatment.
+        if readme_services::is_remote_desktop_required(self.readme_data.as_ref()) {
             ui::markup_line(
                 "[yellow]! Leaving Remote Desktop enabled: the README lists it as a critical service[/]",
+            );
+        }
+        if readme_services::is_critical(self.readme_data.as_ref(), WINRM_SERVICE) {
+            ui::markup_line(
+                "[yellow]! Leaving WinRM remote shells allowed: the README lists Windows Remote Management as a critical service[/]",
             );
         }
 
@@ -314,17 +359,19 @@ impl SecurityHardeningTask {
                 description,
                 ..
             } = setting;
-            // Leave Remote Desktop alone when the README calls it critical.
-            // Service management already protects TermService in that case;
-            // denying connections here as well would leave the service running
-            // with every connection refused.
-            if skip_remote_desktop && REMOTE_DESKTOP_VALUES.contains(name) {
-                run_log::diagnostic(
-                    "hardening",
-                    &format!(
-                        "skipped {name}: the README lists Remote Desktop as a critical service"
-                    ),
+            // Leave Remote Desktop and WinRM remote shells alone when the README
+            // calls the service critical. Service management already protects
+            // both services in that case; denying connections here as well
+            // would leave the service running with every connection refused.
+            if let Some(gate) = readme_gate(setting, self.readme_data.as_ref()) {
+                // In the ledger as Skipped, like the domain-role skips, so the run
+                // shows the decision rather than a silent absence.
+                pinnacle_core::remediation::record_skipped(
+                    &format!("{path}\\{name}"),
+                    &format!("{} ({description})", setting.value),
+                    gate.why(),
                 );
+                run_log::diagnostic("hardening", &format!("skipped {name}: {}", gate.why()));
                 skipped_count += 1;
                 bar.inc(1);
                 continue;
@@ -356,7 +403,7 @@ impl SecurityHardeningTask {
         ui::markup_line(&format!("[green]✓ Applied {success_count} settings[/]"));
         if skipped_count > 0 {
             ui::markup_line(&format!(
-                "[dim]{skipped_count} Remote Desktop settings skipped at the README's request[/]"
+                "[dim]{skipped_count} settings left alone at the README's request[/]"
             ));
         }
         if role_skipped > 0 {
@@ -631,6 +678,124 @@ impl Task for SecurityHardeningTask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn readme_with(critical: &[&str]) -> ReadmeData {
+        ReadmeData {
+            critical_services: critical.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn table_row(name: &str) -> &'static RegistrySetting {
+        REGISTRY_SETTINGS
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("{name} is not in the table"))
+    }
+
+    #[test]
+    fn winrm_remote_shells_are_left_on_when_the_readme_requires_winrm() {
+        for spelling in [
+            "Windows Remote Management",
+            "Windows Remote Management (WS-Management)",
+            "WS-Management",
+            "WinRM",
+        ] {
+            assert_eq!(
+                readme_gate(
+                    table_row("AllowRemoteShellAccess"),
+                    Some(&readme_with(&[spelling]))
+                ),
+                Some(ReadmeGate::WinRm),
+                "spelling: {spelling}"
+            );
+        }
+    }
+
+    #[test]
+    fn winrm_remote_shells_are_refused_when_the_readme_does_not_require_winrm() {
+        let readme = readme_with(&["CCS Client", "Remote Desktop"]);
+        assert_eq!(
+            readme_gate(table_row("AllowRemoteShellAccess"), Some(&readme)),
+            None
+        );
+    }
+
+    #[test]
+    fn winrm_remote_shells_are_refused_without_a_readme() {
+        let row = table_row("AllowRemoteShellAccess");
+        assert_eq!(readme_gate(row, None), None);
+        assert_eq!(readme_gate(row, Some(&readme_with(&[]))), None);
+    }
+
+    #[test]
+    fn the_winrm_authentication_rows_apply_even_when_the_readme_requires_winrm() {
+        let readme = readme_with(&["WinRM"]);
+        let mut checked = 0;
+        for row in REGISTRY_SETTINGS {
+            if row.path.to_ascii_lowercase().contains("\\winrm\\")
+                && row.name != "AllowRemoteShellAccess"
+            {
+                assert_eq!(readme_gate(row, Some(&readme)), None, "{}", row.name);
+                checked += 1;
+            }
+        }
+        assert!(checked >= 6, "only {checked} WinRM rows checked");
+    }
+
+    #[test]
+    fn remote_desktop_and_winrm_gates_do_not_cross() {
+        let rdp = readme_with(&["Remote Desktop"]);
+        let winrm = readme_with(&["WinRM"]);
+        assert_eq!(
+            readme_gate(table_row("fDenyTSConnections"), Some(&rdp)),
+            Some(ReadmeGate::RemoteDesktop)
+        );
+        assert_eq!(
+            readme_gate(table_row("AllowRemoteShellAccess"), Some(&rdp)),
+            None
+        );
+        assert_eq!(
+            readme_gate(table_row("fDenyTSConnections"), Some(&winrm)),
+            None
+        );
+        for row in REGISTRY_SETTINGS
+            .iter()
+            .filter(|s| s.name == "fAllowToGetHelp")
+        {
+            assert_eq!(readme_gate(row, Some(&rdp)), None);
+            assert_eq!(readme_gate(row, Some(&winrm)), None);
+        }
+    }
+
+    #[test]
+    fn only_the_named_rows_are_ever_readme_gated() {
+        let readme = readme_with(&["Remote Desktop", "Windows Remote Management"]);
+        let mut gated: Vec<&str> = REGISTRY_SETTINGS
+            .iter()
+            .filter(|s| readme_gate(s, Some(&readme)).is_some())
+            .map(|s| s.name)
+            .collect();
+        gated.sort_unstable();
+        gated.dedup();
+        let mut expected = vec![
+            "AllowRemoteShellAccess",
+            "AllowTSConnections",
+            "fDenyTSConnections",
+        ];
+        expected.sort_unstable();
+        assert_eq!(gated, expected);
+    }
+
+    #[test]
+    fn the_ledger_reason_names_the_service() {
+        assert!(
+            ReadmeGate::WinRm
+                .why()
+                .contains("Windows Remote Management")
+        );
+        assert!(ReadmeGate::RemoteDesktop.why().contains("Remote Desktop"));
+    }
 
     #[test]
     fn missing_directives_are_appended() {

@@ -388,7 +388,9 @@ fn item_14_ctrl_alt_del_is_required() {
 
 /// **15) Windows Remote Management service does not send or receive
 /// unencrypted traffic.** The key sets the service policy; the client side and
-/// Basic authentication go with it.
+/// Basic authentication go with it. Not README-gated: a README that requires
+/// WinRM still gets the encryption and Basic rows; only the remote-shell row is
+/// skipped.
 #[test]
 fn item_15_winrm_refuses_unencrypted_traffic() {
     for side in ["Service", "Client"] {
@@ -403,6 +405,21 @@ fn item_15_winrm_refuses_unencrypted_traffic() {
             Some(RegValue::Dword(0)),
             "{side}"
         );
+        let needs_winrm = ReadmeData {
+            critical_services: vec!["Windows Remote Management".to_string()],
+            ..readme()
+        };
+        for name in ["AllowUnencryptedTraffic", "AllowBasic"] {
+            let row = REGISTRY_SETTINGS
+                .iter()
+                .find(|s| s.path.eq_ignore_ascii_case(&path) && s.name == name)
+                .unwrap();
+            assert_eq!(security_hardening::readme_gate(row, Some(&readme())), None);
+            assert_eq!(
+                security_hardening::readme_gate(row, Some(&needs_winrm)),
+                None
+            );
+        }
     }
 }
 

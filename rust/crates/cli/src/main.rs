@@ -485,6 +485,31 @@ async fn show_events(mut receiver: mpsc::UnboundedReceiver<RunEvent>) {
 mod tests {
     use super::*;
 
+    /// `main`'s body, cut from this file's source. Only the body is searched:
+    /// this test names the call too, so a whole-file search always finds it.
+    fn main_body(src: &str) -> &str {
+        let start = src.find("fn main()").expect("main.rs defines main");
+        let end = start + src[start..].find("\n}").expect("main has a closing brace");
+        &src[start..end]
+    }
+
+    /// Without the install, `private_temp` silently falls back to
+    /// `DirGuard::STD`: on Windows an unprotected directory in
+    /// C:\Windows\Temp (P5b review). The web UI runs inside this binary,
+    /// started from `run_automation`, so this covers it as well.
+    #[test]
+    fn the_cli_installs_the_platform_dir_guard_before_anything_runs() {
+        let body = main_body(include_str!("main.rs"));
+        let install = body
+            .find("private_temp::install(Host::PRIVATE_DIR)")
+            .expect("main must install the platform DirGuard");
+        let run = body.find("run_automation(").expect("main runs the app");
+        assert!(
+            install < run,
+            "the DirGuard is installed after the app starts"
+        );
+    }
+
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
     }

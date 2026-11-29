@@ -949,13 +949,22 @@ connections not logged. `netsh advfirewall` is the fallback.
 | Explorer | `Hidden=1`, `ShowSuperHidden=1` — show hidden and system files, so a later manual sweep can see them |
 | Browser | SmartScreen `EnabledV9=1`, `DisablePasswordCaching=1`, `WarnonBadCertRecving=1`, `WarnOnPostRedirect=1`, `DoNotTrack=1` |
 | Windows Installer (STIG) | `AlwaysInstallElevated=0`, `EnableUserControl=0`, `SafeForScripting=0` |
-| WinRM | `AllowRemoteShellAccess=0`; `AllowUnencryptedTraffic=0` and `AllowBasic=0` on service and client; service `DisableRunAs=1`, client `AllowDigest=0` (STIG) |
+| WinRM | `AllowRemoteShellAccess=0` (README-gated, below); `AllowUnencryptedTraffic=0` and `AllowBasic=0` on service and client; service `DisableRunAs=1`, client `AllowDigest=0` (STIG) |
 
 Several overlap with the audit-policy task deliberately. Both are idempotent, and
 running either alone should leave the machine in the hardened state.
 
-**Not README-gated.** The anonymous-access, LM/NTLM, domain-protocol, Remote Assistance and WinRM
-rows apply whatever the README says:
+**README-gated.** `readme_gate` skips two sets of rows, by value name.
+`REMOTE_DESKTOP_VALUES` (`fDenyTSConnections`, `AllowTSConnections`) is skipped
+when the README calls Remote Desktop critical, and `WINRM_SHELL_VALUES`
+(`AllowRemoteShellAccess`) when it calls WinRM critical, under any spelling
+`readme_services` resolves to `WinRM`. Each skipped row goes into the ledger as
+Skipped with the reason. Without a README, both apply. Denying the service while
+service management keeps it running would leave it up with every connection
+refused.
+
+**Not README-gated.** The anonymous-access, LM/NTLM, domain-protocol, Remote
+Assistance and WinRM authentication rows apply whatever the README says:
 
 - Most are already the Windows 11 defaults and only undo a weakened value.
 - `LmCompatibilityLevel=5` only adds refusing LM/NTLMv1 replies (Windows 11
@@ -969,7 +978,9 @@ rows apply whatever the README says:
   not in `REMOTE_DESKTOP_VALUES`, so it is turned off even when the README
   requires RDP.
 - The WinRM rows (no Basic, no cleartext, no stored RunAs credentials, no client
-  Digest) change how WinRM authenticates, not whether it runs.
+  Digest) change how WinRM authenticates, not whether it runs. Only
+  `AllowRemoteShellAccess`, which refuses remote shells outright, is
+  README-gated.
 
 **Domain controllers.** `ProductType` is read once per run as
 `DomainController`, `NotDomainController` or `Unknown`.
@@ -1506,23 +1517,23 @@ terminates a shortcut that points at itself.
   why it is unit-testable.
 - `.lnk` is resolved through the `WScript.Shell` COM object.
 - A remote target is downloaded into a private directory the run creates under
-  the temp directory (`pinnaclecypat-<random>\readme-<n>.html`). The directory is
-  created exclusively, with an unpredictable name (0700 on Linux; on Windows an owner-only,
-  protected access list: the run's account is owner and sole grantee, and
-  nothing is inherited from the temp folder), and an
-  existing file or symlink under a candidate name is skipped, never followed.
-  The directory is checked again before each use (still a plain directory, the
-  same one, 0700 and the same owner on Linux; on Windows still owned by the
-  run's account with only that access list). If it changed, the run warns and
-  makes a new one instead of writing into it. The secedit export and template
-  use the same directory. The Windows guard is
-  `pinnacle_windows::native::private_dir`, installed at startup from
-  `Platform::PRIVATE_DIR`; a directory that fails the check right after
-  creation is removed and the download or secedit read fails closed.
-  The old fixed `/tmp/pinnaclecypat_readme.html` let any local user choose the
-  README a root run trusted. **The URL
-  is read from the shortcut at run time and never hard-coded** — it is unique per
-  image and changes every competition.
+  the temp directory (`pinnaclecypat-<random>\readme-<n>.html`). The directory
+  is created exclusively, with an unpredictable name (0700 on Linux; on Windows
+  an owner-only, protected access list: the run's account is owner and sole
+  grantee, and nothing is inherited from the temp folder), and an existing file
+  or symlink under a candidate name is skipped, never followed. The directory is
+  checked again before each use (still a plain directory, the same one, 0700 and
+  the same owner on Linux; on Windows still owned by the run's account with only
+  that access list). If it changed, the run warns and makes a new one instead of
+  writing into it. The secedit export and template use the same directory. The
+  Windows guard is `pinnacle_windows::native::private_dir`, installed at startup
+  from `Platform::PRIVATE_DIR` (a test in each binary's `main.rs` fails if
+  `main` stops installing it before the app starts); a directory that fails the
+  check right after creation is removed and the download or secedit read fails
+  closed. The old fixed `/tmp/pinnaclecypat_readme.html` let any local user
+  choose the README a root run trusted. **The URL is read from the shortcut at
+  run time and never hard-coded** — it is unique per image and changes every
+  competition.
 - Files are read leniently: UTF-16 LE/BE and UTF-8 BOMs are all handled, because
   Windows tools routinely write UTF-16.
 - Shortcuts come from every user's desktop, which any local user can write, so
