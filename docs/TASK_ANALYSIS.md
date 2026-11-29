@@ -165,6 +165,10 @@ supplied, so README-driven items are tested against synthetic README data.
 - [x] **STIG UG03a: desktop Ctrl-Alt-Del.** GNOME and Cinnamon `logout`
   binding set to `@as []` and locked in the dconf system database
   (UBTU-22-271030).
+- [x] **STIG UG03b: desktop session lock.** GNOME and Cinnamon screen lock on,
+  `lock-delay` 0, `idle-delay` 600, locked in the dconf system database;
+  skipped while an auto-login account has no usable password (UBTU-22-271020,
+  271025).
 
 ### Linux: backdoors and prohibited files
 - [x] **Backdoor listeners.** Ubuntu 22 T2: `nc.traditional` listening on 1337,

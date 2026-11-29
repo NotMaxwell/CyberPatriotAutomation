@@ -896,6 +896,11 @@ impl DesktopSetting {
 /// (`gsettings range`), so GNOME and Cinnamon rows sit side by side: Ubuntu
 /// gets the GNOME row, Linux Mint (Cinnamon, not GNOME) gets the Cinnamon row,
 /// and a machine with no GUI gets neither.
+///
+/// The `session_lock` rows (UBTU-22-271020, 271025) are dropped for the whole
+/// run when an auto-login account has no usable password (Security Hardening
+/// decides this, not `dconf_ops`). The values are typed because the keys are
+/// uint32.
 pub const DESKTOP_SETTINGS: &[DesktopSetting] = &[
     // STIG: UBTU-22-271030
     DesktopSetting {
@@ -914,6 +919,60 @@ pub const DESKTOP_SETTINGS: &[DesktopSetting] = &[
         gtype: "as",
         session_lock: false,
         why: "Ctrl-Alt-Delete in a Cinnamon session (Linux Mint) does nothing, rather than opening the log-out dialog",
+    },
+    // STIG: UBTU-22-271020
+    DesktopSetting {
+        schema: "org.gnome.desktop.screensaver",
+        key: "lock-enabled",
+        value: "true",
+        gtype: "b",
+        session_lock: true,
+        why: "the GNOME screen saver locks the session, which stays locked until the user's password is entered",
+    },
+    // STIG: UBTU-22-271025
+    DesktopSetting {
+        schema: "org.gnome.desktop.screensaver",
+        key: "lock-delay",
+        value: "uint32 0",
+        gtype: "u",
+        session_lock: true,
+        why: "the GNOME session locks the moment the screen saver starts, with no grace period",
+    },
+    // STIG: UBTU-22-271025
+    DesktopSetting {
+        schema: "org.gnome.desktop.session",
+        key: "idle-delay",
+        value: "uint32 600",
+        gtype: "u",
+        session_lock: true,
+        why: "a GNOME session idle for 10 minutes starts the screen saver, and so locks",
+    },
+    // STIG: UBTU-22-271020
+    DesktopSetting {
+        schema: "org.cinnamon.desktop.screensaver",
+        key: "lock-enabled",
+        value: "true",
+        gtype: "b",
+        session_lock: true,
+        why: "the Cinnamon screen saver (Linux Mint) locks the session until the user's password is entered",
+    },
+    // STIG: UBTU-22-271025
+    DesktopSetting {
+        schema: "org.cinnamon.desktop.screensaver",
+        key: "lock-delay",
+        value: "uint32 0",
+        gtype: "u",
+        session_lock: true,
+        why: "the Cinnamon session locks the moment the screen saver starts",
+    },
+    // STIG: UBTU-22-271025
+    DesktopSetting {
+        schema: "org.cinnamon.desktop.session",
+        key: "idle-delay",
+        value: "uint32 600",
+        gtype: "u",
+        session_lock: true,
+        why: "a Cinnamon session idle for 10 minutes starts the screen saver, and so locks",
     },
 ];
 
@@ -1429,6 +1488,48 @@ mod tests {
                 .unwrap_or_else(|| panic!("no logout row for {schema}"));
             assert_eq!(row.value, "@as []");
             assert_eq!(row.gtype, "as");
+        }
+    }
+
+    #[test]
+    fn the_session_lock_rows_match_the_stig_on_gnome_and_cinnamon() {
+        let find = |schema: &str, key: &str| {
+            DESKTOP_SETTINGS
+                .iter()
+                .find(|r| r.schema == schema && r.key == key)
+                .unwrap_or_else(|| panic!("no {key} row for {schema}"))
+        };
+        for schema in [
+            "org.gnome.desktop.screensaver",
+            "org.cinnamon.desktop.screensaver",
+        ] {
+            let on = find(schema, "lock-enabled");
+            assert_eq!((on.value, on.gtype), ("true", "b"));
+            let delay = find(schema, "lock-delay");
+            assert_eq!((delay.value, delay.gtype), ("uint32 0", "u"));
+            assert!(on.session_lock && delay.session_lock);
+        }
+        for schema in ["org.gnome.desktop.session", "org.cinnamon.desktop.session"] {
+            let idle = find(schema, "idle-delay");
+            assert_eq!((idle.value, idle.gtype), ("uint32 600", "u"));
+            assert!(idle.session_lock);
+        }
+    }
+
+    #[test]
+    fn only_the_screen_lock_rows_are_marked_session_lock() {
+        let lock_keys = ["lock-enabled", "lock-delay", "idle-delay"];
+        for r in DESKTOP_SETTINGS {
+            assert_eq!(
+                r.session_lock,
+                lock_keys.contains(&r.key),
+                "{} {}",
+                r.schema,
+                r.key
+            );
+            if r.key == "logout" {
+                assert!(!r.session_lock);
+            }
         }
     }
 

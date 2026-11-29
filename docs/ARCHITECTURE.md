@@ -454,12 +454,23 @@ together because none works alone: `/etc/dconf/profile/user` must name
 value planted in the user's own dconf database would otherwise win), and `dconf
 update` compiles them. Each row is gated on `gsettings range` reporting the
 expected type, so Ubuntu gets the GNOME row, Mint gets the Cinnamon row and a
-machine without a GUI is recorded Skipped. Contrary lines in other `local.d`
+machine without a GUI is recorded Skipped. The screen lock (UBTU-22-271020/271025:
+`lock-enabled`, `lock-delay=uint32 0`, `idle-delay=uint32 600`, typed because the
+keys are uint32) goes the same way. Contrary lines in other `local.d`
 files are commented out in place with no backup beside them, because dconf
 compiles every file in that directory and a `.bak` would bring the value back.
 Symlinks and non-regular files there are never opened. The proof is structural
 (files, locks, a compiled database not older than its sources) and effective
-(`gsettings get`). A missing dconf-cli is Failed and never installed.
+(`gsettings get`). The lock rows are left out, recorded Skipped once, when a
+GDM or LightDM auto-login account has no usable password (no password, locked or
+unreadable): a lock there would leave the desktop locked with nothing that
+unlocks it, the same accounts Account Permissions refuses to lock. Our keyfile
+and lock file must hold exactly the enforced rows, so a lock from an earlier run
+is withdrawn. A path under `/etc/dconf` that resolves outside it through a
+symbolic link is refused (Failed, nothing written), so a planted `profile/user ->
+/etc/shadow` is never copied into a world-readable file. Only `/etc/dconf`,
+`profile` and `db` are made o+rx; compiled databases rebuilt by `dconf update`
+are made o+r. A missing dconf-cli is Failed and never installed.
 
 Media files are also reported rather than deleted unless the README's scenario
 text actually prohibits them — a round set at a media production company does

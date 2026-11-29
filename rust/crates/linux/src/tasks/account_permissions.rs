@@ -523,7 +523,9 @@ async fn read_sudo_texts() -> Vec<(String, String)> {
 }
 
 /// GDM's AutomaticLogin/TimedLogin when enabled, and every LightDM autologin-user.
-async fn autologin_accounts() -> Vec<String> {
+/// Security Hardening also reads it: a screen lock on one of these accounts with
+/// no password would lock the desktop for good.
+pub(crate) async fn autologin_accounts() -> Vec<String> {
     let mut names = Vec::new();
     if let Ok(text) = tokio::fs::read_to_string(GDM_CONF).await
         && let Some(user) = gdm_autologin(&text)
