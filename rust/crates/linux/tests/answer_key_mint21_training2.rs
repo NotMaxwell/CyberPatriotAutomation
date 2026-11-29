@@ -33,7 +33,7 @@ use pinnacle_linux::knowledge::{
     ALWAYS_PROHIBITED, HARDENING_SETTINGS, PACKAGE_IDS, SYSCTL_DROPIN,
 };
 use pinnacle_linux::tasks::account_permissions::{
-    empty_hash_plan, full_sudo_accounts, root_needs_lock, usable_sudo_admins,
+    empty_hash_plan, full_sudo_accounts, readme_accounts, root_needs_lock, usable_sudo_admins,
 };
 use pinnacle_linux::tasks::backdoor_listeners::{self, Kind, Ownership, ProcessFacts};
 use pinnacle_linux::tasks::prohibited_media::{self, Disposition, Found};
@@ -350,12 +350,66 @@ fn item_10_blank_root_is_locked_without_expiry_while_an_admin_remains() {
         ("kirk".to_string(), "set".to_string()),
     ];
     let texts = ["%sudo ALL=(ALL:ALL) ALL\n".to_string()];
-    let admins = usable_sudo_admins(&texts, &accounts, &groups, Some(&shadow));
+    let readme = readme_accounts(Some(&readme())).expect("the key's README names admins");
+    let admins = usable_sudo_admins(
+        &texts,
+        &accounts,
+        &groups,
+        Some(&shadow),
+        Some(&readme.admins),
+    );
     let full = full_sudo_accounts(&texts, &accounts, &groups);
     let plan = empty_hash_plan(&shadow, &accounts, &[], &full, &admins);
     assert_eq!(plan.lock_password, vec!["root".to_string()]);
     assert!(plan.lock.is_empty());
     assert!(plan.kept.is_empty());
+}
+
+/// Item 6 says `ham` is not an administrator, and User Management removes him
+/// from sudo after this task runs, so his sudo can't be what keeps the machine
+/// administrable: root and kirk are reported, not locked.
+#[test]
+fn item_10_root_is_not_locked_while_only_ham_would_keep_sudo() {
+    let acct = |name: &str, uid: u32| user_ops::Account {
+        name: name.to_string(),
+        uid,
+        gid: uid,
+        comment: String::new(),
+        home: format!("/home/{name}"),
+        shell: "/bin/bash".to_string(),
+    };
+    let accounts = [acct("root", 0), acct("kirk", 1000), acct("ham", 1002)];
+    let groups = vec![(
+        "sudo".to_string(),
+        27,
+        vec!["kirk".to_string(), "ham".to_string()],
+    )];
+    let shadow = vec![
+        ("root".to_string(), "no password".to_string()),
+        ("kirk".to_string(), "no password".to_string()),
+        ("ham".to_string(), "set".to_string()),
+    ];
+    let texts = ["%sudo ALL=(ALL:ALL) ALL\n".to_string()];
+    let full = full_sudo_accounts(&texts, &accounts, &groups);
+    let readme = readme_accounts(Some(&readme())).expect("the key's README names admins");
+
+    let admins = usable_sudo_admins(
+        &texts,
+        &accounts,
+        &groups,
+        Some(&shadow),
+        Some(&readme.admins),
+    );
+    let plan = empty_hash_plan(&shadow, &accounts, &[], &full, &admins);
+    assert!(plan.lock.is_empty() && plan.lock_password.is_empty());
+    let kept: Vec<&str> = plan.kept.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(kept.contains(&"root") && kept.contains(&"kirk"), "{kept:?}");
+
+    // Without the README the plan locks both: what the README prevents.
+    let admins = usable_sudo_admins(&texts, &accounts, &groups, Some(&shadow), None);
+    let plan = empty_hash_plan(&shadow, &accounts, &[], &full, &admins);
+    assert_eq!(plan.lock_password, vec!["root".to_string()]);
+    assert_eq!(plan.lock, vec!["kirk".to_string()]);
 }
 
 /// **11) A minimum password length is required: 3 pts.**
