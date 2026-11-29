@@ -42,6 +42,40 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.35.0
+
+### Added
+
+- **Ubuntu 22.04 screen lock (UBTU-22-271020, UBTU-22-271025, UG03b).** Security
+  Hardening writes `lock-enabled=true`, `lock-delay=uint32 0` and
+  `idle-delay=uint32 600` into the dconf system database and locks them, so a
+  session locks after 10 minutes of inactivity and stays locked until the user
+  re-authenticates. Each row is gated on the schema key existing: GNOME on
+  Ubuntu, the Cinnamon equivalents on Mint 21, N/A without a GUI. The rows are
+  Skipped, with the reason, while a GDM or LightDM auto-login account has no
+  usable password, since a lock there would leave nothing that unlocks the
+  desktop. A lock written by an earlier run is withdrawn once it is no longer
+  enforced. `docs/stig/ubuntu2204.csv` marks both rules Covered.
+
+### Fixed
+
+- **Temp-file symlink write-through in `write_atomically` (safety fix, UG03b).**
+  The shared Linux `file_ops::write_atomically` wrote to `<path>.pinnacle.tmp`
+  with a plain `write`, which follows a symlink at that name and truncates its
+  target. A planted `x.pinnacle.tmp -> /etc/shadow` would have been overwritten.
+  The temp name is now removed first (which removes a link, never its target)
+  and recreated with `create_new`, which refuses a link at the final component.
+  A regression test plants the link and asserts the target is untouched. Affects
+  every Linux write that goes through `write_atomically`.
+- **dconf paths are refused when they escape `/etc/dconf` (UG03b).** A path under
+  `/etc/dconf` that resolves outside it through a symlink is refused (Failed,
+  nothing written), and hardlinked files are refused, so a planted
+  `profile/user -> /etc/shadow` is never copied into a world-readable file.
+  Temp files are created exclusively.
+- **Unreadable DM config blocks the lock (UG03b).** If the GDM or LightDM config
+  cannot be read, the lock rows are not written, so an unknown auto-login state
+  never leaves the desktop locked.
+
 ## 1.34.1
 
 ### Fixed
