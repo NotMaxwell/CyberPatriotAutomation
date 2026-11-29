@@ -42,6 +42,22 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.35.2
+
+### Fixed
+
+- **Linux file writers no longer follow links or leave files briefly wide open
+  (STIG safety, F4).** `file_ops::back_up` wrote through an existing `*.bak`
+  symlink, dangling or live, so a planted link could redirect the backup.
+  Backups are now created exclusively and never follow an existing path, the
+  same fix as UG03b's `write_atomically`. Backups are now 0600.
+  `write_atomically` sets the temp file's mode when it creates the file
+  (`OpenOptionsExt::mode`) instead of chmod-ing it afterwards, so it is never
+  briefly wider than the final mode. The other `file_ops` and `sudo_ops`
+  writers got the same treatment. dconf `holds` and `describe` now report a
+  stale keyfile or lock when no row applies. Decision tests use planted links
+  in a temp dir.
+
 ## 1.35.1
 
 ### Fixed
