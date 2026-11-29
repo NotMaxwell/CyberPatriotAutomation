@@ -34,6 +34,10 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   `RegValue` variant. `registry_row_problems` reports a table row that is
   malformed before any write is attempted. Existing rows behave identically;
   no new settings.
+- Windows LSA user-rights reader and writer (P4a): a new `native/user_rights.rs`
+  reads and writes the `SeXxxPrivilege` rights through the LSA policy API, and
+  `policy_ops` wraps each write in `remediation::apply` so it is read back as
+  proof. No caller yet and no behaviour change to the binary.
 
 ### Changed
 
