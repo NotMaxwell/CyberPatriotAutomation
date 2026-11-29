@@ -42,6 +42,22 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.34.1
+
+### Fixed
+
+- **Private temp directory owner-only on Windows (safety fix, P5b).** The
+  directory that holds the secedit export and import files is created with an
+  owner-only, protected DACL: the token user is owner and sole grantee, and
+  no `C:\Windows\Temp` entries are inherited. Creation is verified, and the
+  directory is re-verified before each later use. A failed check replaces the
+  directory (or refuses the file) rather than trusting it. Unix dev/ino/uid
+  re-verify checks now have their own tests. No change on Linux.
+- **Not yet released.** The Windows VM checks in `.assemblyline/plans/P5b.md`
+  (Acceptance: Administrator and SYSTEM `--dry-run` runs, `Get-Acl` output,
+  GUI run, standard-user negative test) are pending. Do not publish a Windows
+  build from this version until they pass.
+
 ## 1.34.0
 
 ### Added
