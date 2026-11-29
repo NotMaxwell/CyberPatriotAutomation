@@ -15,35 +15,44 @@
 //! administrator root without a password.
 //!
 //! **Every blank `/etc/shadow` hash is locked** (UBTU-22-611065). People are
-//! locked and expired; root and service accounts are only password-locked, since
-//! an expiry would stop their cron jobs. The invoking `$SUDO_USER` and a
+//! locked and expired; root and service accounts are only password-locked,
+//! since an expiry would stop their cron jobs. The invoking `$SUDO_USER` and a
 //! display-manager auto-login account are reported, never locked, and root and
-//! accounts with full sudo are locked only while a person admin with a password
-//! remains. When the
-//! README names administrators, only they count as that admin.
+//! accounts with full sudo are locked only while a person admin with a
+//! password remains. When the README names administrators, only they count as
+//! that admin.
 //!
-//! A sudoers rule that gives *every* account full sudo (`ALL ALL=(ALL) ALL`) is
-//! commented out, but only while a person admin with a password (and the
-//! invoking `$SUDO_USER`) would keep sudo (only a README administrator, when the README names any);
-//! otherwise it is reported and kept.
+//! A sudoers rule that gives *every* account full sudo (`ALL ALL=(ALL) ALL`)
+//! is commented out, but only while a person admin with a password (only a
+//! README administrator, when the README names any) and the invoking
+//! `$SUDO_USER` would keep sudo; otherwise it is reported and kept.
+//!
+//! **System accounts lose their shell** (UBTU-22-412040): an account with
+//! `0 < uid < 1000` whose shell doesn't end in `nologin` or `false` gets
+//! `/usr/sbin/nologin`. People hiding below uid 1000, admins, README-authorised
+//! names, `$SUDO_USER`, auto-login accounts and restricted shells (`git-shell`
+//! and the like) are reported, never changed. `INACTIVE=35` is set for new
+//! accounts (UBTU-22-411035). Every shared uid is reported (UBTU-22-411015).
 //!
 //! Display-manager auto-login is reported, not changed: the README usually
-//! says the primary account auto-logs in on purpose, and the README parser doesn't
-//! read that wording. LightDM guest sessions are turned off, because no README wants
-//! an anonymous login and the round scores "Guest account is disabled".
+//! says the primary account auto-logs in on purpose, and the README parser
+//! doesn't read that wording. LightDM guest sessions are turned off, because no
+//! README wants an anonymous login and the round scores "Guest account is
+//! disabled".
 //!
 //! Unlike User Management, this task needs no README. Given one, it uses only
 //! the administrator list, to narrow who counts as an admin who keeps sudo,
-//! never to delete or demote anyone. That is why it is careful to change only things that are wrong on any image, and to *report*
-//! rather than act where a legitimate configuration exists. A second uid 0
-//! account is reported, not deleted: it may be the image's own administrator,
-//! and removing the only account someone can log in as would end the round.
+//! never to delete or demote anyone. That is why it is careful to change only
+//! things that are wrong on any image, and to *report* rather than act where a
+//! legitimate configuration exists. A second uid 0 account is reported, not
+//! deleted: it may be the image's own administrator, and removing the only
+//! account someone can log in as would end the round.
 
 use pinnacle_core::models::{ReadmeData, SystemInfo, TaskResult};
 use pinnacle_core::task::Task;
 use pinnacle_core::{impl_task_meta, remediation, ui};
 
-use crate::knowledge::SYSTEM_ACCOUNTS;
+use crate::knowledge::{FIRST_HUMAN_UID, SYSTEM_ACCOUNTS};
 use crate::sudo_ops;
 use crate::tasks::user_management::{self, Authorised};
 use crate::user_ops::{self, Account};
@@ -57,6 +66,11 @@ use std::collections::HashSet;
 const MAX_DAYS: u32 = 90;
 const MIN_DAYS: u32 = 2;
 const WARN_DAYS: u32 = 14;
+/// Days after a password expires before `useradd` disables the account, for
+/// accounts created from now on. The STIG's value (UBTU-22-411035); it never
+/// locks an existing account, so nothing locks during a round.
+// STIG: UBTU-22-411035
+const INACTIVE_DAYS: u32 = 35;
 
 pub struct AccountPermissionsTask {
     name: String,
@@ -107,21 +121,193 @@ pub fn duplicate_superusers(accounts: &[Account]) -> Vec<String> {
         .collect()
 }
 
-/// System accounts that have been given a login shell.
-///
-/// `www-data` with `/bin/bash` is a backdoor wearing a familiar name, and it is
-/// a favourite because it survives a glance at the user list.
-pub fn service_accounts_with_shells(accounts: &[Account]) -> Vec<String> {
-    accounts
-        .iter()
-        .filter(|a| !a.is_human() && a.name != "root" && a.can_log_in())
-        .filter(|a| {
-            SYSTEM_ACCOUNTS
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(&a.name))
-        })
-        .map(|a| a.name.clone())
-        .collect()
+// STIG: UBTU-22-411015
+/// Every uid other than 0 that more than one account has, with the names, in
+/// uid order. Reported only: renumbering orphans the account's files.
+pub fn duplicate_uids(accounts: &[Account]) -> Vec<(u32, Vec<String>)> {
+    let mut by_uid: std::collections::BTreeMap<u32, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for a in accounts.iter().filter(|a| a.uid != 0) {
+        by_uid.entry(a.uid).or_default().push(a.name.clone());
+    }
+    by_uid.into_iter().filter(|(_, n)| n.len() > 1).collect()
+}
+
+/// Names the STIG's awk exempts (`$1 !~ /^(halt|sync|shutdown)$/`).
+const SHELL_EXEMPT_NAMES: [&str; 3] = ["halt", "sync", "shutdown"];
+/// Non-interactive shells a service may need (git over SSH, scp/sftp-only
+/// logins): reported, never replaced.
+const RESTRICTED_SHELLS: [&str; 4] = ["git-shell", "rssh", "scponly", "sftp-server"];
+
+/// The STIG's `$7 !~ /(nologin|false)$/`: an empty field is /bin/sh, so it
+/// counts. Wider than `user_ops::is_nologin_shell`, which also accepts `true`,
+/// `sync`, `halt`, `shutdown` and the empty string.
+pub fn stig_interactive_shell(shell: &str) -> bool {
+    !(shell.ends_with("nologin") || shell.ends_with("false"))
+}
+
+/// Does an account have SSH keys, given what reading its `authorized_keys`
+/// and `authorized_keys2` returned (`Err` carries the error kind)? Any file
+/// with non-blank content counts, and so does any read error other than
+/// NotFound (an unreadable home or key file is "has keys", never "no keys").
+pub fn has_ssh_keys(reads: &[Result<String, std::io::ErrorKind>]) -> bool {
+    reads.iter().any(|r| match r {
+        Ok(text) => !text.trim().is_empty(),
+        Err(kind) => *kind != std::io::ErrorKind::NotFound,
+    })
+}
+
+/// The most of a key file that is read. A regular file larger than this counts
+/// as having keys without being read (a planted giant file must not stall the
+/// run); a file whose first 64 KiB are blank but which is larger is therefore
+/// also "has keys", the safe side.
+const KEY_FILE_CAP: u64 = 64 * 1024;
+
+/// What to do with a key file once it is open, from its metadata.
+#[derive(Debug, PartialEq, Eq)]
+pub enum KeyFileKind {
+    /// Empty regular file: no keys, nothing to read.
+    Blank,
+    /// Small regular file: read it and look for content.
+    Read,
+    /// Not a regular file (FIFO, device, directory) or over the cap: counts as
+    /// keys, never read.
+    Keys,
+}
+
+pub fn classify_key_file(is_file: bool, len: u64) -> KeyFileKind {
+    if !is_file || len > KEY_FILE_CAP {
+        KeyFileKind::Keys
+    } else if len == 0 {
+        KeyFileKind::Blank
+    } else {
+        KeyFileKind::Read
+    }
+}
+
+/// Read one key file without letting a hostile path hang or exhaust the run.
+/// `home` comes from /etc/passwd and a service's home is writable by the
+/// service, so `authorized_keys` may be a FIFO (a plain open blocks forever,
+/// uncancellably) or a symlink to `/dev/zero` (a read never ends). The file is
+/// opened `O_NONBLOCK | O_NOCTTY` and judged by `fstat` on the open handle, so
+/// there is no stat-then-open race, and only a small regular file is read.
+/// NotFound is `Err(NotFound)`; every other failure counts as keys.
+pub fn read_key_file(path: &std::path::Path) -> Result<String, std::io::ErrorKind> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    // O_NONBLOCK (0o4000) | O_NOCTTY (0o400): Linux values on x86 and arm.
+    const FLAGS: i32 = 0o4000 | 0o400;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FLAGS)
+        .open(path)
+        .map_err(|e| e.kind())?;
+    let meta = file.metadata().map_err(|e| e.kind())?;
+    match classify_key_file(meta.is_file(), meta.len()) {
+        KeyFileKind::Blank => Ok(String::new()),
+        KeyFileKind::Keys => Err(std::io::ErrorKind::Other),
+        KeyFileKind::Read => {
+            let mut buf = Vec::new();
+            file.take(KEY_FILE_CAP)
+                .read_to_end(&mut buf)
+                .map_err(|e| e.kind())?;
+            Ok(String::from_utf8_lossy(&buf).into_owned())
+        }
+    }
+}
+
+/// Names of the accounts in `accounts` that have SSH keys in their passwd home.
+async fn accounts_with_ssh_keys(accounts: &[Account]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for a in accounts {
+        let mut reads = Vec::new();
+        for file in ["authorized_keys", "authorized_keys2"] {
+            let path = std::path::Path::new(&a.home).join(".ssh").join(file);
+            let read = tokio::task::spawn_blocking(move || read_key_file(&path))
+                .await
+                .unwrap_or(Err(std::io::ErrorKind::Other));
+            reads.push(read);
+        }
+        if has_ssh_keys(&reads) {
+            names.insert(a.name.clone());
+        }
+    }
+    names
+}
+
+/// What to do about system accounts that have a shell.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ShellPlan {
+    /// Get `user_ops::NOLOGIN`.
+    pub to_nologin: Vec<String>,
+    /// Left alone, with why; reported.
+    pub kept: Vec<(String, String)>,
+}
+
+// STIG: UBTU-22-412040
+/// `www-data` with `/bin/bash` is a backdoor wearing a familiar name, and a
+/// service never needs a login shell to run its daemon. Every account a human
+/// may be logging in through is reported instead: people hiding below uid
+/// 1000, admins, the protected accounts, README-authorised names (lowercase,
+/// from [`readme_accounts`]; a README may list an account below uid 1000
+/// whose home is outside `/home`), restricted shells, and accounts with SSH
+/// keys (`ssh_keys`, from [`has_ssh_keys`]): sshd runs even a forced command
+/// through the login shell, so nologin would break a Gitea or GitLab `git`
+/// user. Those stay red findings, so a backdoor key stays visible.
+pub fn system_shell_plan(
+    accounts: &[Account],
+    admins: &[String],
+    protected: &[(String, String)],
+    readme_authorised: Option<&HashSet<String>>,
+    ssh_keys: &HashSet<String>,
+) -> ShellPlan {
+    let mut plan = ShellPlan::default();
+    for a in accounts {
+        if !(a.uid > 0
+            && a.uid < FIRST_HUMAN_UID
+            && !SHELL_EXEMPT_NAMES.contains(&a.name.as_str())
+            && stig_interactive_shell(&a.shell))
+        {
+            continue;
+        }
+        let basename = a.shell.rsplit('/').next().unwrap_or_default();
+        let keep = if let Some((_, why)) = protected.iter().find(|(n, _)| *n == a.name) {
+            Some(why.clone())
+        } else if a.is_hidden_human()
+            // An empty shell field is /bin/sh to login, but can_log_in says no.
+            || (a.shell.is_empty()
+                && a.home.starts_with("/home/")
+                && !SYSTEM_ACCOUNTS
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case(&a.name)))
+        {
+            Some("a person below uid 1000; User Management decides with the README".to_string())
+        } else if ssh_keys.contains(&a.name) {
+            Some(
+                "it has SSH keys: a service or person logs in to it over SSH, and sshd \
+                 runs their commands through the login shell"
+                    .to_string(),
+            )
+        } else if admins.contains(&a.name) {
+            Some("it has administrative rights".to_string())
+        } else if readme_authorised.is_some_and(|r| r.contains(&a.name.to_lowercase())) {
+            Some("the README authorises it".to_string())
+        } else if RESTRICTED_SHELLS.contains(&basename) {
+            Some(format!(
+                "its shell {} is a restricted shell a service may rely on",
+                a.shell
+            ))
+        } else if !user_ops::is_valid_name(&a.name) {
+            Some("its name can't be passed to usermod safely".to_string())
+        } else {
+            None
+        };
+        match keep {
+            Some(why) => plan.kept.push((a.name.clone(), why)),
+            None => plan.to_nologin.push(a.name.clone()),
+        }
+    }
+    plan
 }
 
 /// Accounts a full-ALL rule in `texts` names, directly or through a `%group`
@@ -343,6 +529,15 @@ async fn empty_hash_plan_now(
         .collect();
     let full = full_sudo_accounts(&texts, accounts, &groups);
     let admins = usable_sudo_admins(&texts, accounts, &groups, Some(&shadow), readme_admins);
+    let protected = protected_accounts().await;
+    Some(empty_hash_plan(
+        &shadow, accounts, &protected, &full, &admins,
+    ))
+}
+
+/// Accounts a change must never take from a person: the invoking `$SUDO_USER`
+/// and every display-manager auto-login account, each with why.
+async fn protected_accounts() -> Vec<(String, String)> {
     let mut protected: Vec<(String, String)> = Vec::new();
     if let Some(u) = invoking_user() {
         protected.push((u, "it is the account running this tool".to_string()));
@@ -353,9 +548,48 @@ async fn empty_hash_plan_now(
             "it is the display manager's auto-login account".to_string(),
         ));
     }
-    Some(empty_hash_plan(
-        &shadow, accounts, &protected, &full, &admins,
-    ))
+    protected
+}
+
+/// Shell plan as the machine stands now. Admins = ADMIN_GROUPS members
+/// (`user_ops::administrators`) plus `full_sudo_accounts` over the files sudo
+/// reads. Not narrowed to README admins: narrowing an exemption would give
+/// nologin to more accounts.
+async fn shell_plan_now(
+    accounts: &[Account],
+    sudo_texts: &[(String, String)],
+    readme_authorised: Option<&HashSet<String>>,
+) -> ShellPlan {
+    let groups = user_ops::parse_group(
+        &tokio::fs::read_to_string("/etc/group")
+            .await
+            .unwrap_or_default(),
+    );
+    let texts: Vec<String> = sudo_ops::read_by_sudo(sudo_texts)
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect();
+    let mut admins = user_ops::administrators().await;
+    admins.extend(full_sudo_accounts(&texts, accounts, &groups));
+    let candidates: Vec<Account> = accounts
+        .iter()
+        .filter(|a| {
+            a.uid > 0
+                && a.uid < FIRST_HUMAN_UID
+                && !SHELL_EXEMPT_NAMES.contains(&a.name.as_str())
+                && stig_interactive_shell(&a.shell)
+                && !RESTRICTED_SHELLS.contains(&a.shell.rsplit('/').next().unwrap_or_default())
+        })
+        .cloned()
+        .collect();
+    let ssh_keys = accounts_with_ssh_keys(&candidates).await;
+    system_shell_plan(
+        accounts,
+        &admins,
+        &protected_accounts().await,
+        readme_authorised,
+        &ssh_keys,
+    )
 }
 
 /// GDM's settings: auto-login lives in `[daemon]`.
@@ -743,21 +977,28 @@ impl Task for AccountPermissionsTask {
             },
         );
 
-        let shells = service_accounts_with_shells(&accounts);
-        for name in &shells {
+        // STIG: UBTU-22-411015
+        let dups = duplicate_uids(&accounts);
+        for (uid, names) in &dups {
             ui::markup_line(&format!(
-                "[yellow]⚠ {} is a service account with a login shell[/]",
-                ui::escape(name)
+                "[yellow]⚠ uid {uid} is shared by {}: one person could act as the other[/]",
+                ui::escape(&names.join(", "))
             ));
         }
         remediation::record_finding(
-            "service account shells",
-            "system accounts cannot log in",
-            shells.is_empty(),
-            &if shells.is_empty() {
-                "every system account has nologin or false as its shell".to_string()
+            "duplicate uids",
+            "every account has its own uid",
+            dups.is_empty(),
+            &if dups.is_empty() {
+                "no two accounts share a uid".to_string()
             } else {
-                format!("{} can log in", shells.join(", "))
+                format!(
+                    "{}; reported only, since renumbering would orphan their files",
+                    dups.iter()
+                        .map(|(uid, names)| format!("uid {uid}: {}", names.join(", ")))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )
             },
         );
 
@@ -772,6 +1013,12 @@ impl Task for AccountPermissionsTask {
                 sudo_entries.push((path.clone(), entries));
             }
         }
+
+        // STIG: UBTU-22-412040
+        let shells =
+            shell_plan_now(&accounts, &sudo_texts, readme.as_ref().map(|r| &r.everyone)).await;
+        // STIG: UBTU-22-411035
+        let inactive = user_ops::inactive_default().await;
 
         // STIG: UBTU-22-654224
         // Rules that give every account full sudo. Removed only if the
@@ -856,11 +1103,61 @@ impl Task for AccountPermissionsTask {
             );
         }
 
-        result.items_attempted =
-            (lock.len() + lock_password.len() + humans.len() + sudo_entries.len() + everyone.len())
-                as i32;
+        for (name, why) in &shells.kept {
+            let shell = accounts
+                .iter()
+                .find(|a| a.name == *name)
+                .map_or("", |a| a.shell.as_str());
+            ui::markup_line(&format!(
+                "[yellow]⚠ {} is a system account with the shell {}; not changed: {}[/]",
+                ui::escape(name),
+                ui::escape(shell),
+                ui::escape(why)
+            ));
+            remediation::record_finding(
+                &format!("account {name}"),
+                "system accounts have no interactive shell",
+                false,
+                why,
+            );
+        }
+        if shells.to_nologin.is_empty() && shells.kept.is_empty() {
+            remediation::record_finding(
+                "service account shells",
+                "system accounts have no interactive shell",
+                true,
+                "every account below uid 1000 has nologin or false",
+            );
+        }
+
+        result.items_attempted = (lock.len()
+            + lock_password.len()
+            + humans.len()
+            + sudo_entries.len()
+            + everyone.len()
+            + shells.to_nologin.len()
+            + 1) as i32;
 
         if self.dry_run {
+            for name in &shells.to_nologin {
+                let shell = accounts
+                    .iter()
+                    .find(|a| a.name == *name)
+                    .map_or("", |a| a.shell.as_str());
+                ui::markup_line(&format!(
+                    "[cyan]Would set the shell of {} to {} [dim](was {})[/][/]",
+                    ui::escape(name),
+                    user_ops::NOLOGIN,
+                    ui::escape(shell)
+                ));
+            }
+            if inactive.as_deref() != Some("35") {
+                ui::markup_line(&format!(
+                    "[cyan]Would set INACTIVE=35 in {} [dim](now {})[/][/]",
+                    user_ops::USERADD_DEFAULTS,
+                    ui::escape(inactive.as_deref().unwrap_or("unreadable"))
+                ));
+            }
             for name in lock {
                 ui::markup_line(&format!(
                     "[cyan]Would lock: {} [dim](no password set)[/][/]",
@@ -899,11 +1196,12 @@ impl Task for AccountPermissionsTask {
             result.message = format!(
                 "DRY RUN: would lock {} passwordless accounts, age {} accounts, fix {} \
                  passwordless sudo files, and disable {} rules that give every account \
-                 full sudo.",
+                 full sudo, give {} system accounts nologin, and set INACTIVE=35.",
                 lock.len() + lock_password.len(),
                 humans.len(),
                 sudo_entries.len(),
-                everyone.iter().map(|(_, r)| r.len()).sum::<usize>()
+                everyone.iter().map(|(_, r)| r.len()).sum::<usize>(),
+                shells.to_nologin.len()
             );
             return result;
         }
@@ -938,6 +1236,35 @@ impl Task for AccountPermissionsTask {
                 }
                 Err(e) => failures.push(format!("{name}: {e}")),
             }
+        }
+
+        for name in &shells.to_nologin {
+            match user_ops::set_shell(
+                name,
+                user_ops::NOLOGIN,
+                "a system account needs no interactive shell",
+            )
+            .await
+            {
+                Ok(()) => {
+                    result.items_succeeded += 1;
+                    ui::markup_line(&format!(
+                        "[green]✓ {} can no longer log in [dim](shell set to {})[/][/]",
+                        ui::escape(name),
+                        user_ops::NOLOGIN
+                    ));
+                }
+                Err(e) => failures.push(format!("{name}: {e}")),
+            }
+        }
+        match user_ops::set_inactive_default(
+            INACTIVE_DAYS,
+            "accounts are disabled 35 days after their password expires",
+        )
+        .await
+        {
+            Ok(()) => result.items_succeeded += 1,
+            Err(e) => failures.push(format!("{}: {e}", user_ops::USERADD_DEFAULTS)),
         }
 
         let mut sudo_fixed = 0;
@@ -1020,12 +1347,19 @@ impl Task for AccountPermissionsTask {
         result.success = failures.is_empty();
         result.message = format!(
             "{} passwordless accounts locked, {} accounts aged, {} sudoers files fixed, \
-             {} sudo-for-everyone rules disabled; {} findings reported.",
+             {} sudo-for-everyone rules disabled, {} system shells set to nologin; \
+             {} findings reported.",
             lock.len() + lock_password.len(),
             humans.len(),
             sudo_fixed,
             everyone_fixed,
-            doubles.len() + shells.len() + display_findings + kept.len() + orphans.len()
+            shells.to_nologin.len(),
+            doubles.len()
+                + dups.len()
+                + shells.kept.len()
+                + display_findings
+                + kept.len()
+                + orphans.len()
         );
         if !failures.is_empty() {
             result.error_details = Some(failures.join("; "));
@@ -1057,6 +1391,24 @@ impl Task for AccountPermissionsTask {
             if !sudo_ops::passwordless_entries(text).is_empty() {
                 return false;
             }
+        }
+        // STIG: UBTU-22-412040
+        if !shell_plan_now(
+            &user_ops::accounts().await,
+            &sudo_texts,
+            readme.as_ref().map(|r| &r.everyone),
+        )
+        .await
+        .to_nologin
+        .is_empty()
+        {
+            return false;
+        }
+        // STIG: UBTU-22-411035. Unreadable means nothing was changed.
+        if let Some(s) = user_ops::inactive_default().await
+            && s != "35"
+        {
+            return false;
         }
         true
     }
@@ -1152,29 +1504,225 @@ AutomaticLogin=perry
         assert!(duplicate_superusers(&accounts).is_empty());
     }
 
+    fn svc(name: &str, uid: u32, home: &str, shell: &str) -> Account {
+        Account {
+            home: home.to_string(),
+            ..account(name, uid, shell)
+        }
+    }
+
+    fn shell_plan(accounts: &[Account]) -> ShellPlan {
+        system_shell_plan(accounts, &[], &[], None, &HashSet::new())
+    }
+
+    fn in_no_list(plan: &ShellPlan, name: &str) -> bool {
+        !plan.to_nologin.iter().any(|n| n == name) && !plan.kept.iter().any(|(n, _)| n == name)
+    }
+
+    #[test]
+    fn the_stig_shell_test_matches_its_awk() {
+        for shell in ["/bin/bash", "/bin/sh", "/bin/true", "/bin/rbash", ""] {
+            assert!(stig_interactive_shell(shell), "{shell:?}");
+        }
+        for shell in [
+            "/usr/sbin/nologin",
+            "/sbin/nologin",
+            "/bin/false",
+            "/usr/bin/false",
+        ] {
+            assert!(!stig_interactive_shell(shell), "{shell:?}");
+        }
+    }
+
     /// `www-data` with a real shell is a backdoor wearing a familiar name.
     #[test]
-    fn a_service_account_given_a_shell_is_found() {
-        let accounts = vec![
-            account("www-data", 33, "/bin/bash"),
-            account("daemon", 1, "/usr/sbin/nologin"),
+    fn a_service_account_given_a_shell_gets_nologin() {
+        let plan = shell_plan(&[
+            svc("www-data", 33, "/var/www", "/bin/bash"),
+            svc("postgres", 120, "/var/lib/postgresql", "/bin/bash"),
+            svc("backup", 34, "/var/backups", "/bin/sh"),
+        ]);
+        assert_eq!(plan.to_nologin, ["www-data", "postgres", "backup"]);
+        assert!(plan.kept.is_empty());
+    }
+
+    #[test]
+    fn root_people_and_nologin_accounts_are_not_selected() {
+        let plan = shell_plan(&[
+            account("root", 0, "/bin/bash"),
             account("alice", 1000, "/bin/bash"),
+            svc("nobody", 65534, "/nonexistent", "/bin/bash"),
+            svc("daemon", 1, "/usr/sbin", "/usr/sbin/nologin"),
+        ]);
+        for name in ["root", "alice", "nobody", "daemon"] {
+            assert!(in_no_list(&plan, name), "{name}");
+        }
+    }
+
+    #[test]
+    fn halt_sync_and_shutdown_are_skipped_by_name() {
+        let plan = shell_plan(&[
+            svc("sync", 4, "/bin", "/bin/sync"),
+            svc("halt", 7, "/sbin", "/sbin/halt"),
+            svc("shutdown", 6, "/sbin", "/sbin/shutdown"),
+        ]);
+        assert_eq!(plan, ShellPlan::default());
+    }
+
+    #[test]
+    fn readme_authorised_service_style_accounts_are_reported_not_changed() {
+        let deploy = [svc("deploy", 500, "/srv/deploy", "/bin/bash")];
+        let named = set(&["deploy"]);
+        let plan = system_shell_plan(&deploy, &[], &[], Some(&named), &HashSet::new());
+        assert!(plan.to_nologin.is_empty());
+        assert_eq!(
+            plan.kept,
+            [("deploy".to_string(), "the README authorises it".to_string())]
+        );
+        assert_eq!(
+            system_shell_plan(&deploy, &[], &[], None, &HashSet::new()).to_nologin,
+            ["deploy"]
+        );
+
+        let readme = readme_accounts(Some(&readme_with_admins(&["kirk"], &["Deploy"]))).unwrap();
+        let plan = system_shell_plan(&deploy, &[], &[], Some(&readme.everyone), &HashSet::new());
+        assert!(plan.to_nologin.is_empty() && plan.kept.len() == 1);
+    }
+
+    #[test]
+    fn hidden_humans_admins_and_protected_accounts_are_reported_not_changed() {
+        let accounts = [
+            svc("liv", 999, "/home/liv", "/bin/bash"),
+            svc("ops", 500, "/var/ops", "/bin/bash"),
+            svc("kirk", 998, "/var/k", "/bin/bash"),
         ];
-        assert_eq!(service_accounts_with_shells(&accounts), ["www-data"]);
+        let protected = [(
+            "kirk".to_string(),
+            "it is the account running this tool".to_string(),
+        )];
+        let plan = system_shell_plan(
+            &accounts,
+            &["ops".to_string()],
+            &protected,
+            None,
+            &HashSet::new(),
+        );
+        assert!(plan.to_nologin.is_empty());
+        let why = |n: &str| plan.kept.iter().find(|(k, _)| k == n).unwrap().1.clone();
+        assert!(why("liv").contains("a person below uid 1000"));
+        assert!(why("ops").contains("administrative"));
+        assert!(why("kirk").contains("running this tool"));
     }
 
-    /// Root has a shell by design, and flagging it every run would train the
-    /// reader to ignore this finding.
     #[test]
-    fn root_having_a_shell_is_not_a_finding() {
-        let accounts = vec![account("root", 0, "/bin/bash")];
-        assert!(service_accounts_with_shells(&accounts).is_empty());
+    fn restricted_shells_are_reported_not_changed() {
+        let plan = shell_plan(&[svc("git", 110, "/var/lib/git", "/usr/bin/git-shell")]);
+        assert!(plan.to_nologin.is_empty());
+        assert!(
+            plan.kept[0].1.contains("/usr/bin/git-shell"),
+            "{:?}",
+            plan.kept
+        );
     }
 
     #[test]
-    fn a_human_account_with_a_shell_is_not_a_finding() {
-        let accounts = vec![account("alice", 1000, "/bin/bash")];
-        assert!(service_accounts_with_shells(&accounts).is_empty());
+    fn an_unsafe_name_is_reported_not_passed_to_usermod_for_a_shell() {
+        let plan = shell_plan(&[svc("-x", 200, "/var/x", "/bin/bash")]);
+        assert!(plan.to_nologin.is_empty());
+        assert_eq!(plan.kept.len(), 1);
+    }
+
+    #[test]
+    fn ssh_keys_are_found_absent_or_assumed_when_unreadable() {
+        use std::io::ErrorKind::{NotFound, PermissionDenied};
+        let nf = || Err(NotFound);
+        assert!(has_ssh_keys(&[Ok("ssh-ed25519 AAAA git\n".into()), nf()]));
+        assert!(has_ssh_keys(&[
+            nf(),
+            Ok("command=\"x\" ssh-rsa AAAA\n".into())
+        ]));
+        assert!(!has_ssh_keys(&[nf(), nf()]));
+        assert!(!has_ssh_keys(&[Ok(" \n".into()), nf()]));
+        assert!(has_ssh_keys(&[Err(PermissionDenied), nf()]));
+    }
+
+    #[test]
+    fn a_gitea_style_git_user_with_keys_keeps_its_shell() {
+        let git = [svc("git", 998, "/var/lib/gitea", "/bin/bash")];
+        let keys = set(&["git"]);
+        let plan = system_shell_plan(&git, &[], &[], None, &keys);
+        assert!(plan.to_nologin.is_empty());
+        assert!(plan.kept[0].1.contains("SSH keys"), "{:?}", plan.kept);
+        let plan = system_shell_plan(&git, &[], &[], None, &HashSet::new());
+        assert_eq!(plan.to_nologin, ["git"]);
+    }
+
+    #[test]
+    fn only_a_small_regular_file_is_ever_read() {
+        assert_eq!(classify_key_file(false, 0), KeyFileKind::Keys);
+        assert_eq!(classify_key_file(true, 0), KeyFileKind::Blank);
+        assert_eq!(classify_key_file(true, 100), KeyFileKind::Read);
+        assert_eq!(classify_key_file(true, KEY_FILE_CAP), KeyFileKind::Read);
+        assert_eq!(classify_key_file(true, KEY_FILE_CAP + 1), KeyFileKind::Keys);
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pinnacle-keys-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn key_files_that_could_hang_or_flood_count_as_keys_without_being_read() {
+        let dir = scratch("hostile");
+        let fifo = dir.join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if matches!(made, Ok(s) if s.success()) {
+            // Would block forever on a plain open.
+            assert!(has_ssh_keys(&[read_key_file(&fifo)]));
+        }
+        let zero = dir.join("zero");
+        std::os::unix::fs::symlink("/dev/zero", &zero).unwrap();
+        assert!(has_ssh_keys(&[read_key_file(&zero)]));
+
+        // Blank prefix longer than the cap: keys come after it, still keys.
+        let big = dir.join("big");
+        let mut text = " ".repeat(KEY_FILE_CAP as usize + 10);
+        text.push_str("ssh-ed25519 AAAA\n");
+        std::fs::write(&big, text).unwrap();
+        assert!(has_ssh_keys(&[read_key_file(&big)]));
+
+        let ok = dir.join("ok");
+        std::fs::write(&ok, "ssh-ed25519 AAAA\n").unwrap();
+        assert!(has_ssh_keys(&[read_key_file(&ok)]));
+        let empty = dir.join("empty");
+        std::fs::write(&empty, "").unwrap();
+        assert!(!has_ssh_keys(&[read_key_file(&empty)]));
+        assert!(!has_ssh_keys(&[read_key_file(&dir.join("absent"))]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_person_below_uid_1000_with_an_empty_shell_is_kept() {
+        let plan = shell_plan(&[svc("liv", 999, "/home/liv", "")]);
+        assert!(plan.to_nologin.is_empty());
+        assert_eq!(plan.kept.len(), 1);
+    }
+
+    #[test]
+    fn every_shared_uid_is_reported_once() {
+        let accounts = [
+            account("alice", 1001, "/bin/bash"),
+            account("bob", 1001, "/bin/bash"),
+            account("root", 0, "/bin/bash"),
+            account("toor", 0, "/bin/bash"),
+            account("carol", 1002, "/bin/bash"),
+        ];
+        assert_eq!(
+            duplicate_uids(&accounts),
+            [(1001, vec!["alice".to_string(), "bob".to_string()])]
+        );
     }
 
     fn files(list: &[&str]) -> Vec<(String, String)> {

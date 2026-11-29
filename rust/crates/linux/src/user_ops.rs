@@ -326,6 +326,113 @@ pub async fn lock_password(name: &str, why: &str) -> Result<(), String> {
     .await
 }
 
+/// The shell `usermod` gives an account that must not log in. Debian, Ubuntu
+/// and Mint path.
+pub const NOLOGIN: &str = "/usr/sbin/nologin";
+
+/// The account's shell from /etc/passwd; `Some("absent")` if no such account,
+/// `None` only if /etc/passwd can't be read.
+async fn shell_of(name: &str) -> Option<String> {
+    let text = tokio::fs::read_to_string("/etc/passwd").await.ok()?;
+    Some(
+        parse_passwd(&text)
+            .into_iter()
+            .find(|a| a.name == name)
+            .map_or_else(|| "absent".to_string(), |a| a.shell),
+    )
+}
+
+/// Set an account's login shell and prove it by reading /etc/passwd back.
+///
+/// Refuses a shell that doesn't exist, so a typo can't leave an account with a
+/// shell `login` can't start.
+pub async fn set_shell(name: &str, shell: &str, why: &str) -> Result<(), String> {
+    if !is_valid_name(name) {
+        return Err(format!("{name:?} is not a valid account name"));
+    }
+    if !std::path::Path::new(shell).exists() {
+        return Err(format!("{shell} does not exist"));
+    }
+    remediation::apply(
+        &format!("account {name}"),
+        &format!("shell is {shell} ({why})"),
+        || async { shell_of(name).await },
+        |state| state == shell,
+        &format!("usermod --shell {shell} {name}"),
+        || async {
+            let (ok, _o, e) =
+                command::execute("usermod", Some(&format!("--shell {shell} {name}"))).await;
+            if ok {
+                Ok(())
+            } else {
+                Err(e.unwrap_or_else(|| format!("usermod --shell {shell} {name} failed")))
+            }
+        },
+    )
+    .await
+}
+
+/// useradd's defaults file. INACTIVE here applies to accounts useradd creates.
+pub const USERADD_DEFAULTS: &str = "/etc/default/useradd";
+
+/// INACTIVE as useradd itself reads it: lines starting exactly `INACTIVE=` (no
+/// leading space, no space before '='). `"absent"` when none;
+/// `"a, b (2 definitions)"` when several, which is never compliant:
+/// `useradd -D` rewrites only the first, so the extra line must be removed by
+/// hand.
+///
+/// Not `file_ops::Style::Equals`: that accepts `INACTIVE = 35`, which useradd
+/// ignores and the STIG's `grep INACTIVE=35` doesn't match.
+pub fn inactive_value(text: &str) -> String {
+    let values: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("INACTIVE="))
+        .map(str::trim_end)
+        .collect();
+    match values.as_slice() {
+        [] => "absent".to_string(),
+        [one] => (*one).to_string(),
+        many => format!("{} ({} definitions)", many.join(", "), many.len()),
+    }
+}
+
+/// Some(state); NotFound is `Some("absent")`; `None` only for another read error.
+pub async fn inactive_default() -> Option<String> {
+    match tokio::fs::read_to_string(USERADD_DEFAULTS).await {
+        Ok(text) => Some(inactive_value(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("absent".to_string()),
+        Err(_) => None,
+    }
+}
+
+/// `useradd -D -f <days>`, proved by [`inactive_default`].
+///
+/// Through useradd rather than `file_ops::set`, which would write
+/// `INACTIVE = 35` that useradd's own parser ignores. `useradd -D` may also
+/// append the other defaults it knows with their current values; that changes
+/// no behaviour, and the original is kept by `file_ops::back_up`.
+pub async fn set_inactive_default(days: u32, why: &str) -> Result<(), String> {
+    remediation::apply(
+        &format!("{USERADD_DEFAULTS}:INACTIVE"),
+        &format!("INACTIVE={days} ({why})"),
+        || async { inactive_default().await },
+        |state| state == days.to_string(),
+        &format!("useradd -D -f {days}"),
+        || async {
+            if let Ok(original) = tokio::fs::read_to_string(USERADD_DEFAULTS).await {
+                crate::file_ops::back_up(USERADD_DEFAULTS, &original).await?;
+            }
+            let (ok, _o, e) = command::execute("useradd", Some(&format!("-D -f {days}"))).await;
+            if ok {
+                Ok(())
+            } else {
+                Err(e.unwrap_or_else(|| format!("useradd -D -f {days} failed")))
+            }
+        },
+    )
+    .await
+}
+
 /// Set an account's password, without a proof.
 ///
 /// Uses [`remediation::apply_unprovable`] deliberately. The shadow file stores
@@ -721,6 +828,34 @@ mallory:x:1002:1002::/home/mallory:/bin/bash
     async fn an_invalid_name_never_reaches_usermod() {
         let err = lock_password("bad name", "t").await.unwrap_err();
         assert!(err.contains("not a valid account name"), "{err}");
+    }
+
+    #[test]
+    fn inactive_is_read_the_way_useradd_reads_it() {
+        assert_eq!(inactive_value("INACTIVE=35\n"), "35");
+        assert_eq!(inactive_value("# INACTIVE=-1\n"), "absent");
+        assert_eq!(inactive_value("INACTIVE = 35\n"), "absent");
+        assert_eq!(inactive_value(" INACTIVE=35\n"), "absent");
+        assert_eq!(
+            inactive_value("INACTIVE=-1\nINACTIVE=35\n"),
+            "-1, 35 (2 definitions)"
+        );
+        assert_eq!(
+            inactive_value(
+                "# Default values for useradd(8)\n# INACTIVE=-1\nSHELL=/bin/sh\n# SKEL=/etc/skel\n"
+            ),
+            "absent"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_shell_change_refuses_a_bad_name_or_a_missing_shell() {
+        let err = set_shell("bad name", NOLOGIN, "t").await.unwrap_err();
+        assert!(err.contains("not a valid account name"), "{err}");
+        let err = set_shell("alice", "/nonexistent/shell", "t")
+            .await
+            .unwrap_err();
+        assert!(err.contains("does not exist"), "{err}");
     }
 
     #[tokio::test]
