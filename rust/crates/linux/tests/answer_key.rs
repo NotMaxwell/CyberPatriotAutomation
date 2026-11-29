@@ -185,6 +185,10 @@ async fn item_08_ufw_is_enabled_with_ssh_still_reachable() {
         ports.contains(&"22/tcp"),
         "SSH must stay reachable through the firewall; got {ports:?}"
     );
+    // An image without ufw can't score this item at all: the task installs it
+    // first (UBTU-22-251010), and an image that has it is left alone.
+    assert_eq!(firewall::ufw_prep(false, true), firewall::UfwPrep::Install);
+    assert_eq!(firewall::ufw_prep(true, true), firewall::UfwPrep::Present);
 }
 
 /// **10) The system automatically checks for updates daily: 6 pts.**

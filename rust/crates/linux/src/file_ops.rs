@@ -427,9 +427,14 @@ pub(crate) async fn write_atomically(path: &str, contents: &str) -> Result<(), S
         return Err(e);
     }
 
-    tokio::fs::rename(&temp, path)
-        .await
-        .map_err(|e| format!("could not replace {path}: {e}"))
+    if let Err(e) = tokio::fs::rename(&temp, path).await {
+        // A leftover temp is not harmless: in /usr/share/pam-configs a
+        // `<name>.pinnacle.tmp` with `Default: yes` is read by the next
+        // pam-auth-update as an extra profile (F4 review r1).
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(format!("could not replace {path}: {e}"));
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -604,6 +609,37 @@ mod tests {
         assert_eq!(m.permissions().mode() & 0o777, 0o666);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn a_failed_rename_leaves_no_temp_file_behind() {
+        let dir = scratch("renamefail");
+        let target = dir.join("target");
+        std::fs::create_dir(&target).unwrap();
+        assert!(
+            write_atomically(target.to_str().unwrap(), "x")
+                .await
+                .is_err()
+        );
+        assert!(std::fs::symlink_metadata(dir.join("target.pinnacle.tmp")).is_err());
+        assert!(target.is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_new_file_is_created_when_the_original_is_absent() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("absent");
+        let f = dir.join("new.conf");
+        write_atomically(f.to_str().unwrap(), "hello\n")
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "hello\n");
+        let mode = std::fs::metadata(&f).unwrap().permissions().mode();
+        assert_eq!(mode & 0o022, 0);
+        assert!(std::fs::symlink_metadata(dir.join("new.conf.pinnacle.tmp")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_space_separated_setting_is_replaced_in_place() {
         let out = rewrite(
