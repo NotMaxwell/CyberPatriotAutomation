@@ -2087,6 +2087,7 @@ tests run on a Linux dev box.
 | `NativeInstalledSoftware` | `wmic product get name` | uninstall keys | Four hives (HKLM/HKCU × 64-bit/WOW). Returns `null` only if *nothing* could be read, so an empty machine stays distinguishable from a failure |
 | `NativeRegistry` | `reg.exe` | Registry API | **Opens the 64-bit view explicitly** |
 | `NativeServices` | `sc.exe`, `net start/stop` | SCM | Enumerates and stops dependents explicitly, so nothing prompts; 30-second stop timeout |
+| `native::user_rights` | `secedit [Privilege Rights]`, `ntrights` | advapi32 LSA | `LsaEnumerateAccountsWithUserRight` / `LsaAdd`/`LsaRemoveAccountRights`, SIDs resolved with `LookupAccountSidW`. An empty right (`STATUS_NO_MORE_ENTRIES`) reads as `(none)`, not a failure. A failed lookup is kept apart from an orphaned SID |
 
 Two of those deserve their own note:
 

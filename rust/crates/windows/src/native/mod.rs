@@ -15,9 +15,10 @@
 //! failure - so the tool reports success having done nothing. These APIs return
 //! structured data and a status code, so that confusion cannot arise.
 //!
-//! `private_dir` is the one module built on every target: its decisions (which
-//! SID, which access list counts as private) are plain Rust so Linux CI tests
-//! them; only its `win32` submodule calls Windows.
+//! `private_dir` and `user_rights` are the modules built on every target: their
+//! decisions (which SID, which access list counts as private, what an LSA
+//! status means) are plain Rust so Linux CI tests them; only their `win32`
+//! submodules call Windows.
 
 #[cfg(windows)]
 pub mod accounts;
@@ -39,6 +40,9 @@ pub mod registry;
 pub mod services;
 #[cfg(windows)]
 pub mod shares;
+// Like private_dir: the decisions are built everywhere, only win32 is Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod user_rights;
 #[cfg(windows)]
 pub mod users;
 
