@@ -797,6 +797,15 @@ pub const NEVER_DISABLE: &[&str] = &[
     "sudo",
 ];
 
+/// Units a README-critical unit cannot work without. When the README marks the
+/// key critical, these are protected and started with it, before anything is
+/// masked. Without this, a README that required NFS kept nfs-server running
+/// while `rpcbind.service` and `rpcbind.socket` (both in PROHIBITED_SERVICES)
+/// were masked, so NFSv3 clients could not reach the portmapper and every
+/// mount failed. Same shape as the Windows table.
+pub const SERVICE_DEPENDENCIES: &[(&str, &[&str])] =
+    &[("nfs-server.service", &["rpcbind.service", "rpcbind.socket"])];
+
 /// Where the module blacklist is written.
 ///
 /// `install <module> /bin/false` is what actually prevents loading; `blacklist`
@@ -1135,6 +1144,11 @@ pub const SERVICE_NAME_MAP: &[(&str, &str)] = &[
     ("VSFTP", "vsftpd.service"),
     ("Telnet", "telnet.socket"),
     ("NFS", "nfs-server.service"),
+    // Debian's package and its alias unit. Without these, a README naming NFS
+    // protected nfs-server.service while the PROHIBITED_SERVICES entry
+    // nfs-kernel-server.service resolved to itself and was masked.
+    ("nfs-kernel-server", "nfs-server.service"),
+    ("nfs-kernel-server.service", "nfs-server.service"),
     ("DNS", "bind9.service"),
     ("BIND", "bind9.service"),
     ("Postfix", "postfix.service"),
@@ -1266,6 +1280,45 @@ pub const ALWAYS_PROHIBITED: &[(&str, &str)] = &[
     ("aisleriot", "game (solitaire collection)"),
     ("doona", "network protocol fuzzer"),
     ("xprobe", "OS fingerprinting scanner"),
+];
+
+/// Packages the STIG wants on every image, installed by Software Management
+/// and never purged, whatever the README prohibits.
+pub const BASELINE_PACKAGES: &[(&str, &str)] = &[
+    // STIG: UBTU-22-431010
+    (
+        "apparmor",
+        "STIG UBTU-22-431010: mandatory access control confines a compromised service",
+    ),
+    // STIG: UBTU-22-412025
+    (
+        "vlock",
+        "STIG UBTU-22-412025: lets a user lock a text-console session",
+    ),
+];
+
+/// Packages that provide a unit, installed only when the README marks that
+/// unit critical: `(package, unit, why)`. Service Management installs them
+/// before it protects the unit, so Firewall and Security Hardening (which
+/// run later) see the service.
+pub const CRITICAL_UNIT_PACKAGES: &[(&str, &str, &str)] = &[
+    // STIG: UBTU-22-255010
+    (
+        "openssh-server",
+        "ssh.service",
+        "STIG UBTU-22-255010: the README requires SSH",
+    ),
+];
+
+/// Packages purged unless the README marks the unit they provide critical:
+/// `(package, unit, why)`.
+pub const README_GATED_PACKAGES: &[(&str, &str, &str)] = &[
+    // STIG: UBTU-22-215040
+    (
+        "nfs-kernel-server",
+        "nfs-server.service",
+        "STIG UBTU-22-215040: exports a filesystem to the network",
+    ),
 ];
 
 /// Accounts that must never be removed or expired, whatever the README says.
@@ -1682,6 +1735,72 @@ mod tests {
         for (name, why) in ALWAYS_PROHIBITED {
             assert!(seen.insert(*name), "{name} is listed twice");
             assert!(!why.is_empty(), "{name} has no reason recorded");
+        }
+    }
+
+    #[test]
+    fn the_stig_package_tables_never_contradict_each_other() {
+        let always: Vec<&str> = ALWAYS_PROHIBITED.iter().map(|(n, _)| *n).collect();
+        let baseline: Vec<&str> = BASELINE_PACKAGES.iter().map(|(n, _)| *n).collect();
+        let critical: Vec<&str> = CRITICAL_UNIT_PACKAGES.iter().map(|(n, _, _)| *n).collect();
+        let gated: Vec<&str> = README_GATED_PACKAGES.iter().map(|(n, _, _)| *n).collect();
+        for (name, why) in BASELINE_PACKAGES {
+            assert!(!why.is_empty(), "{name} has no reason recorded");
+        }
+        for (name, _, why) in CRITICAL_UNIT_PACKAGES.iter().chain(README_GATED_PACKAGES) {
+            assert!(!why.is_empty(), "{name} has no reason recorded");
+        }
+        for name in baseline.iter().chain(&critical).chain(&gated) {
+            assert!(!always.contains(name), "{name} is always-prohibited too");
+        }
+        for name in &baseline {
+            assert!(!critical.contains(name) && !gated.contains(name), "{name}");
+        }
+        for name in &critical {
+            assert!(!gated.contains(name), "{name} is both installed and purged");
+        }
+        assert!(NEVER_DISABLE.contains(&"apparmor"));
+    }
+
+    #[test]
+    fn package_gates_name_units_a_readme_can_require() {
+        for (package, unit, _) in CRITICAL_UNIT_PACKAGES.iter().chain(README_GATED_PACKAGES) {
+            assert!(unit.contains('.'), "{package}: {unit} is not a unit name");
+            assert!(
+                SERVICE_NAME_MAP.iter().any(|(_, v)| v == unit),
+                "{package}: no README name maps to {unit}"
+            );
+        }
+        for (package, unit, _) in README_GATED_PACKAGES {
+            assert!(
+                PROHIBITED_SERVICES.iter().any(|(u, _)| u == unit),
+                "{package}: {unit} is not on the unit mask list, so the gates disagree"
+            );
+        }
+    }
+
+    #[test]
+    fn service_dependencies_are_well_formed() {
+        let mut keys: Vec<String> = Vec::new();
+        for (service, deps) in SERVICE_DEPENDENCIES {
+            assert!(
+                SERVICE_NAME_MAP.iter().any(|(_, v)| v == service),
+                "{service} is not a unit a README can name"
+            );
+            let key = service.to_lowercase();
+            assert!(!keys.contains(&key), "{service} appears twice");
+            keys.push(key);
+            let mut seen: Vec<String> = Vec::new();
+            for dep in *deps {
+                assert!(dep.contains('.'), "{dep} is not a unit name");
+                assert!(
+                    !dep.eq_ignore_ascii_case(service),
+                    "{service} depends on itself"
+                );
+                let d = dep.to_lowercase();
+                assert!(!seen.contains(&d), "{dep} listed twice under {service}");
+                seen.push(d);
+            }
         }
     }
 
