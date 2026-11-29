@@ -408,7 +408,15 @@ through is reported instead: people hiding below uid 1000
 (`Account::is_hidden_human`, which User Management decides with the README),
 admins (`ADMIN_GROUPS` members and full sudo), the invoking `$SUDO_USER` and
 auto-login accounts, names `usermod` can't take safely, and restricted shells
-a service may rely on (`git-shell`, `rssh`, `scponly`, `sftp-server`). Names
+a service may rely on (`git-shell`, `rssh`, `scponly`, `sftp-server`).
+Accounts with a non-blank `authorized_keys` or `authorized_keys2` are
+reported too, since sshd runs even a forced command through the login
+shell (a Gitea or GitLab `git` user). The home comes from /etc/passwd and
+a service can write its own, so a key file is judged by a stat of its
+path before anything opens it. A directory, FIFO or device (or a symlink
+to one) counts as keys and is never opened, an empty file counts as no
+keys, and only a regular file of at most 64 KiB is read, through a
+non-blocking open checked again with `fstat`. Names
 the README authorises (`readme_accounts`) are exempt too, since a README may
 list an account below uid 1000 whose home is outside `/home`. The admin
 exemption is deliberately not narrowed to README admins: narrowing an

@@ -185,18 +185,46 @@ pub fn classify_key_file(is_file: bool, len: u64) -> KeyFileKind {
     }
 }
 
-/// Read one key file without letting a hostile path hang or exhaust the run.
-/// `home` comes from /etc/passwd and a service's home is writable by the
+/// Judge a key file by a stat of its path alone, before anything opens it.
+/// `metadata` follows symlinks and never opens, so
+/// `authorized_keys -> /dev/watchdog` is seen as a char device here and
+/// never reaches the driver's open (some watchdog drivers arm on open, and
+/// an unexpected close then reboots the host).
+pub fn key_file_kind_by_path(path: &std::path::Path) -> Result<KeyFileKind, std::io::ErrorKind> {
+    let meta = std::fs::metadata(path).map_err(|e| e.kind())?;
+    Ok(classify_key_file(meta.is_file(), meta.len()))
+}
+
+/// Read one key file without letting a hostile path hang, exhaust or poke the
+/// run. `home` comes from /etc/passwd and a service's home is writable by the
 /// service, so `authorized_keys` may be a FIFO (a plain open blocks forever,
-/// uncancellably) or a symlink to `/dev/zero` (a read never ends). The file is
-/// opened `O_NONBLOCK | O_NOCTTY` and judged by `fstat` on the open handle, so
-/// there is no stat-then-open race, and only a small regular file is read.
+/// uncancellably), a symlink to `/dev/zero` (a read never ends) or to
+/// `/dev/watchdog` (the open itself can arm a reboot).
+///
+/// Stage 1 is a stat by path (`key_file_kind_by_path`). Anything that isn't a
+/// small regular file is decided there and never opened, because open alone
+/// can have side effects or block. An empty file is blank and isn't opened.
+///
+/// Stage 2 opens only a small regular file, `O_NONBLOCK | O_NOCTTY`, and
+/// judges it again by `fstat` on the handle. That catches a swap to a FIFO or
+/// an oversized file between the stat and the open, and the read uses the
+/// same handle.
+///
+/// The remaining window is a swap to a device between the stat and the open.
+/// It needs a racing attacker against a root process. Closing it would take
+/// `O_PATH` plus a reopen through `/proc/self/fd`, which isn't worth it for
+/// an exemption check.
 /// NotFound is `Err(NotFound)`; every other failure counts as keys.
 pub fn read_key_file(path: &std::path::Path) -> Result<String, std::io::ErrorKind> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     // O_NONBLOCK (0o4000) | O_NOCTTY (0o400): Linux values on x86 and arm.
     const FLAGS: i32 = 0o4000 | 0o400;
+    match key_file_kind_by_path(path)? {
+        KeyFileKind::Keys => return Err(std::io::ErrorKind::Other),
+        KeyFileKind::Blank => return Ok(String::new()),
+        KeyFileKind::Read => {}
+    }
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(FLAGS)
@@ -1681,6 +1709,7 @@ AutomaticLogin=perry
         if matches!(made, Ok(s) if s.success()) {
             // Would block forever on a plain open.
             assert!(has_ssh_keys(&[read_key_file(&fifo)]));
+            assert_eq!(key_file_kind_by_path(&fifo), Ok(KeyFileKind::Keys));
         }
         let zero = dir.join("zero");
         std::os::unix::fs::symlink("/dev/zero", &zero).unwrap();
@@ -1700,6 +1729,42 @@ AutomaticLogin=perry
         std::fs::write(&empty, "").unwrap();
         assert!(!has_ssh_keys(&[read_key_file(&empty)]));
         assert!(!has_ssh_keys(&[read_key_file(&dir.join("absent"))]));
+        let dangling = dir.join("dangling");
+        std::os::unix::fs::symlink(dir.join("nowhere"), &dangling).unwrap();
+        assert_eq!(read_key_file(&dangling), Err(std::io::ErrorKind::NotFound));
+        assert!(!has_ssh_keys(&[read_key_file(&dangling)]));
+        assert_eq!(key_file_kind_by_path(&empty), Ok(KeyFileKind::Blank));
+        assert_eq!(
+            key_file_kind_by_path(&dir.join("absent")),
+            Err(std::io::ErrorKind::NotFound)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_file_symlinked_to_a_device_is_keys_without_being_opened() {
+        let dir = scratch("device");
+        let link = dir.join("authorized_keys");
+        // /dev/null stands in for /dev/watchdog: safe to stat, and never
+        // opened by the code under test.
+        std::os::unix::fs::symlink("/dev/null", &link).unwrap();
+        assert_eq!(key_file_kind_by_path(&link), Ok(KeyFileKind::Keys));
+        assert_eq!(read_key_file(&link), Err(std::io::ErrorKind::Other));
+        assert!(has_ssh_keys(&[read_key_file(&link)]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_file_that_is_a_directory_is_keys_without_being_opened() {
+        let dir = scratch("keydir");
+        let d = dir.join("authorized_keys");
+        std::fs::create_dir(&d).unwrap();
+        assert_eq!(key_file_kind_by_path(&d), Ok(KeyFileKind::Keys));
+        assert!(has_ssh_keys(&[read_key_file(&d)]));
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&d, &link).unwrap();
+        assert_eq!(key_file_kind_by_path(&link), Ok(KeyFileKind::Keys));
+        assert!(has_ssh_keys(&[read_key_file(&link)]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
