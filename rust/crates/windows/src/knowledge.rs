@@ -301,6 +301,92 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
         1,
         "Audit backup/restore",
     ),
+    // Anonymous access, LM/NTLM and domain protocols (STIG WG01). Not
+    // README-gated: these change how a peer authenticates, not whether SMB
+    // or RDP runs, and every client since Windows Vista already meets them.
+    // Most are the Windows 11 default and only undo a value the image
+    // author weakened. See docs/ARCHITECTURE.md §4.7. Kerberos AES-only
+    // (WN11-SO-000190) is deferred: it needs domain-controller detection.
+    // STIG: WN11-SO-000165
+    // Anonymous only; authenticated access to a required share is
+    // unaffected. The audit task empties NullSessionShares/Pipes.
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
+        "RestrictNullSessAccess",
+        1,
+        "Restrict anonymous access to named pipes and shares",
+    ),
+    // STIG: WN11-SO-000167
+    // The descriptor Windows already enforces when the value is absent
+    // (Administrators only); written so a planted, looser one is replaced.
+    RegistrySetting::sz(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
+        "RestrictRemoteSAM",
+        "O:BAG:BAD:(A;;RC;;;BA)",
+        "Restrict remote SAM calls to Administrators",
+    ),
+    // STIG: WN11-SO-000195
+    // Takes effect at each account's next password change.
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
+        "NoLMHash",
+        1,
+        "Do not store LAN Manager password hashes",
+    ),
+    // STIG: WN11-SO-000205
+    // Windows 11 already sends only NTLMv2 (level 3 when absent); 5 also
+    // refuses LM and NTLMv1 replies, which only pre-Vista clients send.
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
+        "LmCompatibilityLevel",
+        5,
+        "Send NTLMv2 only; refuse LM and NTLM",
+    ),
+    // STIG: WN11-SO-000180
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0",
+        "allownullsessionfallback",
+        0,
+        "No NTLM fallback to a null session",
+    ),
+    // STIG: WN11-SO-000215
+    // 0x20000000 (128-bit) is the Windows default; the STIG adds
+    // 0x00080000 (NTLMv2 session security).
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0",
+        "NTLMMinClientSec",
+        0x2008_0000,
+        "NTLM clients require NTLMv2 session security and 128-bit encryption",
+    ),
+    // STIG: WN11-SO-000220
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0",
+        "NTLMMinServerSec",
+        0x2008_0000,
+        "NTLM servers require NTLMv2 session security and 128-bit encryption",
+    ),
+    // STIG: WN11-SO-000185
+    // Online identities only (Microsoft/Azure AD); images use local accounts.
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa\pku2u",
+        "AllowOnlineID",
+        0,
+        "Refuse PKU2U authentication with online identities",
+    ),
+    // STIG: WN11-SO-000060
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters",
+        "RequireStrongKey",
+        1,
+        "Require a strong Netlogon session key",
+    ),
+    // STIG: WN11-SO-000210
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\LDAP",
+        "LDAPClientIntegrity",
+        1,
+        "LDAP client negotiates signing",
+    ),
     // LSASS Auditing
     RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\LSASS.exe",
@@ -638,6 +724,130 @@ mod tests {
         for s in REGISTRY_SETTINGS {
             let p = registry_row_problems(s);
             assert!(p.is_empty(), "{}\\{}: {}", s.path, s.name, p.join("; "));
+        }
+    }
+
+    /// The WG01 rows as the Windows 11 V2R11 check text states them: STIG id,
+    /// path and name in the STIG's own spelling (so the lookup must ignore
+    /// case, as Windows does), and the value the check gives. WN11-SO-000190
+    /// (Kerberos AES-only) is deferred until domain controllers are detected.
+    const WG01_STIG_ROWS: &[(&str, &str, &str, RegValue)] = &[
+        (
+            "WN11-SO-000060",
+            r"HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters",
+            "RequireStrongKey",
+            RegValue::Dword(1),
+        ),
+        (
+            "WN11-SO-000165",
+            r"HKLM\SYSTEM\CurrentControlSet\Services\LanManServer\Parameters",
+            "RestrictNullSessAccess",
+            RegValue::Dword(1),
+        ),
+        (
+            "WN11-SO-000167",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
+            "RestrictRemoteSAM",
+            RegValue::Sz("O:BAG:BAD:(A;;RC;;;BA)"),
+        ),
+        (
+            "WN11-SO-000180",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\LSA\MSV1_0",
+            "allownullsessionfallback",
+            RegValue::Dword(0),
+        ),
+        (
+            "WN11-SO-000185",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\LSA\pku2u",
+            "AllowOnlineID",
+            RegValue::Dword(0),
+        ),
+        (
+            "WN11-SO-000195",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
+            "NoLMHash",
+            RegValue::Dword(1),
+        ),
+        (
+            "WN11-SO-000205",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
+            "LmCompatibilityLevel",
+            RegValue::Dword(5),
+        ),
+        (
+            "WN11-SO-000210",
+            r"HKLM\SYSTEM\CurrentControlSet\Services\LDAP",
+            "LDAPClientIntegrity",
+            RegValue::Dword(1),
+        ),
+        (
+            "WN11-SO-000215",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0",
+            "NTLMMinClientSec",
+            RegValue::Dword(537395200),
+        ),
+        (
+            "WN11-SO-000220",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0",
+            "NTLMMinServerSec",
+            RegValue::Dword(537395200),
+        ),
+    ];
+
+    fn row(path: &str, name: &str) -> Option<&'static RegistrySetting> {
+        REGISTRY_SETTINGS
+            .iter()
+            .find(|s| s.path.eq_ignore_ascii_case(path) && s.name.eq_ignore_ascii_case(name))
+    }
+
+    fn dword_named(name: &str) -> u32 {
+        let s = REGISTRY_SETTINGS
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
+            .unwrap_or_else(|| panic!("{name} is not in the table"));
+        match s.value {
+            RegValue::Dword(v) => v,
+            _ => panic!("{name} is not a DWORD row"),
+        }
+    }
+
+    #[test]
+    fn every_wg01_stig_rule_is_set_to_the_value_its_check_reads() {
+        assert_eq!(WG01_STIG_ROWS.len(), 10);
+        let mut ids: Vec<_> = WG01_STIG_ROWS.iter().map(|r| r.0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 10, "STIG ids must be unique");
+        for (id, path, name, want) in WG01_STIG_ROWS {
+            assert_eq!(
+                row(path, name).map(|s| s.value),
+                Some(*want),
+                "{id}: {path}\\{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_lm_and_ntlm_rows_still_apply_when_the_readme_requires_remote_desktop() {
+        for (_, _, name, _) in WG01_STIG_ROWS {
+            assert!(
+                !REMOTE_DESKTOP_VALUES
+                    .iter()
+                    .any(|v| v.eq_ignore_ascii_case(name)),
+                "{name} would be skipped when the README requires RDP, but WG01 rows are not README-gated"
+            );
+        }
+    }
+
+    #[test]
+    fn ntlm_minimum_session_security_keeps_the_128_bit_default_and_adds_ntlmv2() {
+        for name in ["NTLMMinClientSec", "NTLMMinServerSec"] {
+            let v = dword_named(name);
+            assert!(v & 0x2000_0000 != 0, "{name}: 128-bit bit missing");
+            assert!(
+                v & 0x0008_0000 != 0,
+                "{name}: NTLMv2 session security missing"
+            );
         }
     }
 

@@ -49,6 +49,7 @@
 - Remote Desktop/Assistance disable
 - Windows Defender configuration
 - LSA protection
+- Anonymous access and LM/NTLM hardening (STIG: RestrictNullSessAccess, RestrictRemoteSAM, NoLMHash, LmCompatibilityLevel 5, NTLM minimum session security)
 - AutoRun/AutoPlay disable
 - Memory protection
 
