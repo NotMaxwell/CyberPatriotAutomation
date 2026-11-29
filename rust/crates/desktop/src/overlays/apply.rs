@@ -6,12 +6,19 @@
 //! person's chance to read what will change, not the safety check itself;
 //! the button is still disabled until both hold so it never invites a click
 //! that would be refused. Mirrors `applyModal` in the web page.
+//!
+//! Motion is deliberate here: the app's scrim brings the panel in on the slow
+//! standard curve with no spring, and the danger callout fades in just after
+//! it, so the warning is the second thing the eye lands on rather than lost
+//! in the panel's own arrival. The danger button does not lift on hover; only
+//! its colour deepens, keeping anything playful away from machine changes.
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::*;
 use pinnacle_frontend::WebAction;
 
+use crate::motion;
 use crate::session::Session;
 use crate::tabs::run::{apply_enabled, selected_labels};
 use crate::tabs::{act, observe_session};
@@ -59,12 +66,14 @@ impl Render for ApplyDialog {
             )
             // A callout is a flex row, so the text needs its own shrinkable
             // box to wrap instead of running off the card.
-            .child(
+            .child(motion::fade_in_after(
                 theme::callout(Tone::Danger).child(div().flex_1().min_w_0().child(
                     "This changes the machine and most changes cannot be undone: accounts are \
                      deleted, passwords reset, packages purged, services masked, files deleted.",
                 )),
-            )
+                "apply-danger-callout",
+                motion::INSTANT,
+            ))
             .child(
                 div()
                     .flex()
@@ -101,10 +110,12 @@ impl Render for ApplyDialog {
                     .flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(
+                    .child(motion::pressable(
+                        "apply-cancel-lift",
                         theme::secondary_button("apply-cancel", "Cancel")
                             .on_click(move |_, _, cx| act(&cancel, WebAction::CloseApply, cx)),
-                    )
+                        true,
+                    ))
                     .child(
                         theme::danger_button("apply-start", "Apply changes")
                             .disabled(!can)

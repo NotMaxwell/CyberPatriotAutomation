@@ -20,6 +20,8 @@ pub const SIDEBAR: u32 = 0xECEFF5;
 pub const NEUTRAL_SOFT: u32 = 0xEEF1F6;
 pub const HOVER: u32 = 0xE3E8F1;
 pub const BORDER: u32 = 0xDDE2EA;
+/// A hovered card's border: one step darker than [`BORDER`].
+pub const BORDER_STRONG: u32 = 0xC9D0DC;
 pub const TEXT: u32 = 0x1B2333;
 pub const MUTED: u32 = 0x646E80;
 pub const ACCENT: u32 = 0x1D4ED8;
@@ -36,7 +38,16 @@ pub const DANGER_SOFT: u32 = 0xFCE8E8;
 pub const SCRIM: u32 = 0x1B233366;
 
 pub const RADIUS: f32 = 10.;
+/// Buttons, inputs, sidebar items.
+pub const CONTROL_RADIUS: f32 = 8.;
 pub const GAP: f32 = 12.;
+
+// The type scale. Body is a touch over 14 px because the app is read at arm's
+// length on competition machines with default scaling.
+pub const TEXT_TITLE: f32 = 24.;
+pub const TEXT_SECTION: f32 = 16.5;
+pub const TEXT_BODY: f32 = 14.5;
+pub const TEXT_SMALL: f32 = 12.5;
 
 /// A palette constant as a colour.
 pub fn c(hex: u32) -> Hsla {
@@ -86,7 +97,7 @@ impl Tone {
 pub fn install(cx: &mut App) {
     Theme::change(ThemeMode::Light, None, cx);
     Theme::update(cx, |t| {
-        t.radius = px(8.);
+        t.radius = px(CONTROL_RADIUS);
         t.radius_lg = px(RADIUS);
         t.background = c(BG);
         t.foreground = c(TEXT);
@@ -147,7 +158,27 @@ pub fn pill(text: impl Into<SharedString>, tone: Tone) -> Div {
         .child(text.into())
 }
 
-/// The white, bordered box content sits in.
+/// Tabular (fixed-width) figures, so counts and times do not shift sideways
+/// as their digits change.
+pub fn tabular<E: Styled>(el: E) -> E {
+    el.font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+}
+
+/// The keyboard focus ring: 2 px of accent outside the element, as a shadow
+/// so it costs no layout. Use under `focus_visible`, which shows it only for
+/// keyboard focus.
+pub fn focus_ring() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: c(ACCENT).opacity(0.55),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: false,
+    }]
+}
+
+/// The white, bordered box content sits in: a 1 px border and a soft shadow,
+/// so it reads as lifted off the page without a heavy outline.
 pub fn card() -> Div {
     div()
         .flex()
@@ -158,6 +189,7 @@ pub fn card() -> Div {
         .border_1()
         .border_color(c(BORDER))
         .rounded(px(RADIUS))
+        .shadow_xs()
 }
 
 /// A tinted box for a message: an error, a warning, a hint.
@@ -183,18 +215,19 @@ pub fn page_title(title: impl Into<SharedString>, sub: Option<SharedString>) -> 
         .gap(px(4.))
         .child(
             div()
-                .text_2xl()
+                .text_size(px(TEXT_TITLE))
+                .line_height(px(30.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(c(TEXT))
                 .child(title.into()),
         )
-        .children(sub.map(|s| div().text_sm().text_color(c(MUTED)).child(s)))
+        .children(sub.map(|s| div().text_size(px(13.5)).text_color(c(MUTED)).child(s)))
 }
 
 /// The heading of a section inside a card.
 pub fn section_title(text: impl Into<SharedString>) -> Div {
     div()
-        .text_base()
+        .text_size(px(TEXT_SECTION))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c(TEXT))
         .child(text.into())
@@ -202,15 +235,15 @@ pub fn section_title(text: impl Into<SharedString>) -> Div {
 
 /// Muted secondary text.
 pub fn muted(text: impl Into<SharedString>) -> Div {
-    div().text_sm().text_color(c(MUTED)).child(text.into())
+    div()
+        .text_size(px(TEXT_SMALL + 0.5))
+        .text_color(c(MUTED))
+        .child(text.into())
 }
 
-/// A number with a label under it, for summaries.
-pub fn stat_tile(
-    label: impl Into<SharedString>,
-    value: impl Into<SharedString>,
-    tone: Tone,
-) -> Div {
+/// A number with a label under it, for summaries. `value` is text, or
+/// `motion::count_up(..)` for a number that counts up on first show.
+pub fn stat_tile(label: impl Into<SharedString>, value: impl IntoElement, tone: Tone) -> Div {
     div()
         .flex()
         .flex_col()
@@ -221,22 +254,23 @@ pub fn stat_tile(
         .bg(tone.bg())
         .rounded(px(RADIUS))
         .child(
-            div()
+            tabular(div())
                 .text_2xl()
                 .font_weight(FontWeight::BOLD)
                 .text_color(tone.fg())
-                .child(value.into()),
+                .child(value),
         )
         .child(div().text_xs().text_color(c(MUTED)).child(label.into()))
 }
 
-/// The card a modal overlay draws itself in; the app supplies the scrim.
+/// The card a modal overlay draws itself in; the app supplies the scrim and
+/// its entrance (`app.rs`'s `scrim`), so no overlay animates itself in.
 pub fn dialog(width: f32) -> Div {
     card()
         .w(px(width))
         .max_h(relative(0.85))
         .p(px(22.))
-        .shadow_lg()
+        .shadow_2xl()
 }
 
 /// The main action on a screen.

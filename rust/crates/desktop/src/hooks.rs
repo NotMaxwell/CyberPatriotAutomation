@@ -13,6 +13,11 @@
 //! | `PINNACLE_GUI_DRY_RUN=1` | start a dry run once the README is in |
 //! | `PINNACLE_GUI_STAY=run` | stay on the Run tab when a run finishes |
 //! | `PINNACLE_GUI_SHOW=apply` | after the dry run, open the real-run confirmation |
+//! | `PINNACLE_GUI_SCREENSHOT=1` | no action; marks the launch as a capture |
+//!
+//! Any of these turns reduced motion on (`motion::reduced_motion_choice`), so
+//! a capture shows every animation's end state; `PINNACLE_GUI_REDUCED_MOTION=0`
+//! overrides that to record motion on purpose.
 //!
 //! When the hooked state is reached and nothing is in flight the app writes
 //! [`SETTLED_MARKER`] to stderr once, which is what `shoot.sh` waits for.
@@ -33,6 +38,7 @@ pub struct Plan {
     pub dry_run: bool,
     pub stay_on_run: bool,
     pub show_apply: bool,
+    pub screenshot: bool,
 }
 
 impl Plan {
@@ -50,7 +56,13 @@ impl Plan {
             dry_run: var("PINNACLE_GUI_DRY_RUN").is_some_and(|v| v == "1"),
             stay_on_run: var("PINNACLE_GUI_STAY").is_some_and(|v| v == "run"),
             show_apply: var("PINNACLE_GUI_SHOW").is_some_and(|v| v == "apply"),
+            screenshot: var("PINNACLE_GUI_SCREENSHOT").is_some_and(|v| v == "1"),
         }
+    }
+
+    /// Whether any hook is set: the launch is a capture, not a person.
+    pub fn any(&self) -> bool {
+        *self != Self::default()
     }
 
     pub fn from_env() -> Self {
@@ -195,10 +207,12 @@ mod tests {
             ("PINNACLE_GUI_DRY_RUN", "1"),
             ("PINNACLE_GUI_STAY", "run"),
             ("PINNACLE_GUI_SHOW", "apply"),
+            ("PINNACLE_GUI_SCREENSHOT", "1"),
         ]);
+        assert!(p.any());
         assert_eq!(p.readme.as_deref(), Some("/r.html"));
         assert_eq!(p.tab, Some(TabName::Results));
-        assert!(p.select_all && p.dry_run && p.stay_on_run && p.show_apply);
+        assert!(p.select_all && p.dry_run && p.stay_on_run && p.show_apply && p.screenshot);
         let off = plan(&[
             ("PINNACLE_GUI_README", ""),
             ("PINNACLE_GUI_TAB", "settings"),
@@ -206,8 +220,10 @@ mod tests {
             ("PINNACLE_GUI_DRY_RUN", "yes"),
             ("PINNACLE_GUI_STAY", "results"),
             ("PINNACLE_GUI_SHOW", "real"),
+            ("PINNACLE_GUI_SCREENSHOT", "yes"),
         ]);
         assert_eq!(off, Plan::default());
+        assert!(!off.any());
     }
 
     /// Play the hooks against a fake session that does what each action

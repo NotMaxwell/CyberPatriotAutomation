@@ -16,12 +16,23 @@ use crate::theme::{self, Tone};
 pub struct Pill {
     pub text: String,
     pub tone: Tone,
+    /// Describes something under way right now; the shell gives it the
+    /// breathing pulse (`motion::pulse`) so live state reads as live.
+    pub live: bool,
 }
 
 fn pill(text: impl Into<String>, tone: Tone) -> Pill {
     Pill {
         text: text.into(),
         tone,
+        live: false,
+    }
+}
+
+fn live_pill(text: impl Into<String>, tone: Tone) -> Pill {
+    Pill {
+        live: true,
+        ..pill(text, tone)
     }
 }
 
@@ -49,8 +60,8 @@ pub fn readme_pill(s: &Snapshot) -> Pill {
 
 pub fn run_pill(s: &Snapshot) -> Pill {
     match s.active {
-        Some(KindName::Real) => pill("Real run in progress", Tone::Danger),
-        Some(KindName::Preview) => pill("Dry run in progress", Tone::Accent),
+        Some(KindName::Real) => live_pill("Real run in progress", Tone::Danger),
+        Some(KindName::Preview) => live_pill("Dry run in progress", Tone::Accent),
         None => pill("Idle", Tone::Neutral),
     }
 }
@@ -257,6 +268,16 @@ pub(crate) mod tests {
         assert_eq!(run_pill(&s).tone, Tone::Accent);
         s.active = Some(KindName::Real);
         assert_eq!(run_pill(&s).tone, Tone::Danger);
+    }
+
+    #[test]
+    fn only_a_run_under_way_is_marked_live() {
+        let mut s = fresh();
+        assert!(!run_pill(&s).live);
+        s.active = Some(KindName::Preview);
+        assert!(run_pill(&s).live);
+        s.readme = Some(readme(false));
+        assert!(!readme_pill(&s).live && !privilege_pill(&s).live);
     }
 
     #[test]

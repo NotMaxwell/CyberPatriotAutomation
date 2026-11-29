@@ -14,6 +14,7 @@ use gpui_kit::*;
 mod app;
 mod backend;
 mod hooks;
+mod motion;
 mod overlays;
 mod session;
 mod status;
@@ -39,6 +40,7 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
             theme::install(cx);
+            motion::install(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
