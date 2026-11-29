@@ -313,14 +313,14 @@ async fn back_up(path: &str, original: &str) -> Result<(), String> {
 /// Modes are set at creation, never tightened afterwards. The copy is written
 /// to a temporary file, flushed, and linked into place: `hard_link` fails if
 /// the name exists, so a half-written backup is never trusted and an existing
-/// one is never overwritten.
+/// one is never overwritten. A link planted at the backup name is removed and
+/// replaced by a real copy, never followed ([`file_ops::write_once`]).
 fn back_up_into(root: &Path, path: &str, original: &str) -> Result<(), String> {
-    use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
     let backup = backup_path_in(root, path)?;
     let fail = |e: std::io::Error| format!("could not write the backup {}: {e}", backup.display());
-    if backup.exists() {
+    if file_ops::write_once_present(&backup)? {
         return Ok(());
     }
     let dir = backup.parent().expect("a mirrored path has a parent");
@@ -333,27 +333,7 @@ fn back_up_into(root: &Path, path: &str, original: &str) -> Result<(), String> {
     for d in dir.ancestors().take_while(|d| d.starts_with(root)) {
         std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).map_err(fail)?;
     }
-    let tmp = backup.with_extension("partial");
-    let _ = std::fs::remove_file(&tmp);
-    let written = (|| {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(original.as_bytes())?;
-        f.sync_all()
-    })();
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(fail(e));
-    }
-    let linked = std::fs::hard_link(&tmp, &backup);
-    let _ = std::fs::remove_file(&tmp);
-    match linked {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(fail(e)),
-        _ => Ok(()),
-    }
+    file_ops::write_once(&backup, &backup.with_extension("partial"), original)
 }
 
 async fn sudoers_valid() -> Result<(), String> {
@@ -606,6 +586,27 @@ root\tALL=(ALL:ALL) ALL
         assert_eq!(mode(&root.join("etc")), 0o700);
         assert_eq!(mode(&root.join("etc/sudoers.d")), 0o700);
         assert!(!root.join("etc/sudoers.d/x.partial").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_dangling_backup_link_is_replaced_by_a_real_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("dangling");
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::os::unix::fs::symlink(root.join("nowhere"), root.join("etc/sudoers")).unwrap();
+        back_up_into(&root, "/etc/sudoers", "orig").unwrap();
+        assert!(!root.join("nowhere").exists());
+        let file = root.join("etc/sudoers");
+        assert!(
+            std::fs::symlink_metadata(&file)
+                .unwrap()
+                .file_type()
+                .is_file()
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "orig");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
         let _ = std::fs::remove_dir_all(&root);
     }
 

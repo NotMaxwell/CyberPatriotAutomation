@@ -537,9 +537,7 @@ async fn install(
 
     for profile in profiles {
         let path = format!("{PAM_CONFIGS}/{}", profile.name);
-        tokio::fs::write(&path, profile.body)
-            .await
-            .map_err(|e| format!("could not write {path}: {e}"))?;
+        file_ops::write_atomically(&path, profile.body).await?;
     }
 
     let names: Vec<&str> = profiles.iter().map(|p| p.name).collect();
@@ -572,7 +570,7 @@ async fn install(
         if let Some(original) = original
             && tokio::fs::read_to_string(path).await.ok().as_deref() != Some(&original)
         {
-            let _ = tokio::fs::write(path, original).await;
+            let _ = file_ops::write_atomically(path, &original).await;
         }
     }
 

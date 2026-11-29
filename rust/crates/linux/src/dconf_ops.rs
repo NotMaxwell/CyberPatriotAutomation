@@ -336,6 +336,20 @@ fn dconf_path() -> Option<&'static str> {
         .find(|p| std::path::Path::new(p).exists())
 }
 
+/// Is anything at one of these paths? A dangling link counts, and so does a
+/// path that can't be inspected: when in doubt, read the state rather than
+/// report "nothing to check".
+async fn any_present(paths: &[&str]) -> bool {
+    for p in paths {
+        match tokio::fs::symlink_metadata(p).await {
+            Ok(_) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
 /// `Ok(None)` is absent; `Err` is a read that failed for another reason.
 async fn read_optional(path: &str) -> Result<Option<String>, ()> {
     // `metadata` follows links but never opens, so a planted FIFO or device
@@ -721,8 +735,7 @@ pub async fn enforce(rows: &[&'static DesktopSetting]) -> Result<(), String> {
     // Files from an earlier run may still carry rows that no longer apply (the
     // auto-login guard dropped the lock rows); they must be withdrawn even when
     // no row applies now.
-    let ours_exist = tokio::fs::symlink_metadata(KEYFILE).await.is_ok()
-        || tokio::fs::symlink_metadata(LOCKFILE).await.is_ok();
+    let ours_exist = any_present(&[KEYFILE, LOCKFILE]).await;
     if rows.is_empty() && !ours_exist {
         ui::markup_line(
             "[dim]No GNOME or Cinnamon settings to enforce on this machine; desktop settings skipped.[/]",
@@ -757,11 +770,12 @@ pub async fn enforce(rows: &[&'static DesktopSetting]) -> Result<(), String> {
     .await
 }
 
-/// Do the applicable rows hold? No applicable rows is vacuously true. Records
-/// nothing.
+/// Do the applicable rows hold? No applicable rows and none of our files is
+/// vacuously true; files of ours left by an earlier run are still checked, so a
+/// withdrawal that failed reads as not holding. Records nothing.
 pub async fn holds(rows: &[&'static DesktopSetting]) -> bool {
     let (rows, _) = applicable_rows(rows).await;
-    if rows.is_empty() {
+    if rows.is_empty() && !any_present(&[KEYFILE, LOCKFILE]).await {
         return true;
     }
     read_state(&rows).await.as_deref() == Some(ENFORCED)
@@ -770,7 +784,7 @@ pub async fn holds(rows: &[&'static DesktopSetting]) -> bool {
 /// One line for the task's system-state dump.
 pub async fn describe(rows: &[&'static DesktopSetting]) -> String {
     let (rows, _) = applicable_rows(rows).await;
-    if rows.is_empty() {
+    if rows.is_empty() && !any_present(&[KEYFILE, LOCKFILE]).await {
         return "no desktop schema".to_string();
     }
     read_state(&rows)
@@ -801,6 +815,43 @@ mod tests {
             escaped: vec![],
             effective: rows.iter().map(|r| r.value.to_string()).collect(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_stale_file_of_ours_counts_as_present() {
+        let dir = std::env::temp_dir().join(format!("pinnacle-f4-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let absent = dir.join("absent");
+        let regular = dir.join("regular");
+        let dangling = dir.join("dangling");
+        std::fs::write(&regular, "x").unwrap();
+        std::os::unix::fs::symlink(dir.join("nowhere"), &dangling).unwrap();
+        let s = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        assert!(!any_present(&[&s(&absent)]).await);
+        assert!(any_present(&[&s(&absent), &s(&regular)]).await);
+        assert!(any_present(&[&s(&dangling)]).await);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn with_no_applicable_row_a_stale_keyfile_is_not_enforced() {
+        let stale = Snapshot {
+            keyfile: Some(keyfile_text(&all())),
+            lockfile: Some(lockfile_text(&all())),
+            effective: vec![],
+            ..complete()
+        };
+        let p = problems(&[], &stale);
+        assert!(p.iter().any(|l| l.contains("also sets")), "{p:?}");
+        assert!(p.iter().any(|l| l.contains("also locks")), "{p:?}");
+        let withdrawn = Snapshot {
+            keyfile: Some(keyfile_text(&[])),
+            lockfile: Some(lockfile_text(&[])),
+            effective: vec![],
+            ..complete()
+        };
+        assert!(problems(&[], &withdrawn).is_empty());
     }
 
     #[test]

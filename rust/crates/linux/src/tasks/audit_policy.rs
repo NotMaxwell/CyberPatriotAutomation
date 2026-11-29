@@ -314,9 +314,7 @@ impl Task for AuditPolicyTask {
                     if let Some(parent) = std::path::Path::new(RULES_FILE).parent() {
                         let _ = tokio::fs::create_dir_all(parent).await;
                     }
-                    tokio::fs::write(RULES_FILE, &wanted)
-                        .await
-                        .map_err(|e| format!("could not write {RULES_FILE}: {e}"))
+                    file_ops::write_atomically(RULES_FILE, &wanted).await
                 },
             )
             .await
