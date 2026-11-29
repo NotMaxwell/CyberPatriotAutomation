@@ -42,6 +42,20 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.33.2
+
+### Fixed
+
+- **Safety: the README download goes into a private temp directory (STIG C3).**
+  `download_readme` wrote, as root, to the fixed path
+  `/tmp/pinnaclecypat_readme.html`. A local user could pre-create that file or
+  plant a symlink with its name, and without `fs.protected_symlinks` and
+  `fs.protected_regular` the README the run trusts (authorised users, admins,
+  critical services) was theirs to choose. The download now goes into a freshly
+  created, owner-only temp directory with an unpredictable per-process name,
+  created exclusively, and an existing path is never followed. The Windows
+  `%TEMP%` path goes through the same helper (`core::private_temp`).
+
 ## 1.33.1
 
 ### Fixed
