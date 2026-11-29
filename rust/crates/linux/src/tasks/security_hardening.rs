@@ -95,9 +95,11 @@ impl Default for SecurityHardeningTask {
     }
 }
 
-/// The desktop rows this run enforces. Every row today. A row that must not
-/// apply on this machine is dropped here, with `record_skipped`, so the
-/// write, the proof and `verify` all see the same set.
+/// The desktop rows this run enforces. Every row today. This is called from
+/// `read_system_state`, the dry run, the real run and `verify`, so it must not
+/// record anything: a row that must not apply on this machine is dropped by the
+/// caller that records it (only the `execute` paths), not here, or each Skipped
+/// would be logged several times per run.
 fn desktop_rows() -> Vec<&'static DesktopSetting> {
     DESKTOP_SETTINGS.iter().collect()
 }

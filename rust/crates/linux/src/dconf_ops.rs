@@ -206,6 +206,9 @@ pub struct Snapshot {
     pub lockfile: Option<String>,
     pub others: Vec<(String, String)>,
     pub db_fresh: bool,
+    /// Paths desktop users cannot read (profile, compiled database, or a parent
+    /// directory without o+x). Root's own reads can't see this.
+    pub unreadable: Vec<String>,
     pub effective: Vec<String>,
 }
 
@@ -255,6 +258,9 @@ pub fn problems(rows: &[&DesktopSetting], s: &Snapshot) -> Vec<String> {
             "{COMPILED_DB} is missing or older than local.d (dconf update has not run)"
         ));
     }
+    for path in &s.unreadable {
+        out.push(format!("{path} is not readable by desktop users"));
+    }
     for (r, eff) in rows.iter().zip(&s.effective) {
         if squash(eff) != squash(r.value) {
             out.push(format!(
@@ -287,6 +293,14 @@ fn dconf_path() -> Option<&'static str> {
 
 /// `Ok(None)` is absent; `Err` is a read that failed for another reason.
 async fn read_optional(path: &str) -> Result<Option<String>, ()> {
+    // `metadata` follows links but never opens, so a planted FIFO or device
+    // under an owned name is refused here instead of hanging the read.
+    match tokio::fs::metadata(path).await {
+        Ok(m) if !m.is_file() => return Err(()),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    }
     match tokio::fs::read_to_string(path).await {
         Ok(t) => Ok(Some(t)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -400,6 +414,47 @@ async fn db_is_fresh() -> Option<bool> {
     Some(newest.is_none_or(|n| db >= n))
 }
 
+/// Add `bits` to a path's mode if missing. Desktop users read these files and
+/// directories, and a restrictive umask (this tool sets UMASK 027) would
+/// otherwise leave them unreadable to everyone but root.
+async fn ensure_mode_bits(path: &str, bits: u32) -> Result<(), String> {
+    if let Some(mode) = file_ops::file_mode(path).await
+        && mode & bits != bits
+    {
+        file_ops::set_file_mode(path, (mode & 0o7777) | bits)
+            .await
+            .map_err(|e| format!("could not make {path} readable by desktop users: {e}"))?;
+    }
+    Ok(())
+}
+
+const WORLD_DIRS: [&str; 5] = [
+    "/etc/dconf",
+    "/etc/dconf/profile",
+    "/etc/dconf/db",
+    LOCAL_D,
+    LOCKS_D,
+];
+
+async fn unreadable_paths() -> Vec<String> {
+    let mut out = Vec::new();
+    for d in WORLD_DIRS {
+        if let Some(m) = file_ops::file_mode(d).await
+            && m & 0o005 != 0o005
+        {
+            out.push(d.to_string());
+        }
+    }
+    for f in [PROFILE, COMPILED_DB] {
+        if let Some(m) = file_ops::file_mode(f).await
+            && m & 0o004 == 0
+        {
+            out.push(f.to_string());
+        }
+    }
+    out
+}
+
 async fn snapshot(rows: &[&DesktopSetting]) -> Option<Snapshot> {
     let profile = read_optional(PROFILE).await.ok()?;
     let keyfile = read_optional(KEYFILE).await.ok()?;
@@ -421,6 +476,7 @@ async fn snapshot(rows: &[&DesktopSetting]) -> Option<Snapshot> {
         lockfile,
         others,
         db_fresh,
+        unreadable: unreadable_paths().await,
         effective,
     })
 }
@@ -440,6 +496,10 @@ async fn write_all(rows: &[&DesktopSetting]) -> Result<(), String> {
             .map_err(|e| format!("could not create {dir}: {e}"))?;
     }
 
+    for d in WORLD_DIRS {
+        ensure_mode_bits(d, 0o005).await?;
+    }
+
     let existing = read_optional(PROFILE)
         .await
         .map_err(|_| format!("could not read {PROFILE}"))?;
@@ -449,6 +509,9 @@ async fn write_all(rows: &[&DesktopSetting]) -> Result<(), String> {
         }
         file_ops::write_atomically(PROFILE, &new).await?;
     }
+    // Also covers an existing profile that lacks o+r, and a new one made under
+    // a restrictive umask.
+    ensure_mode_bits(PROFILE, 0o004).await?;
 
     // No back_up here (see the module doc): the commented line is the backup.
     let others = other_keyfiles()
@@ -477,6 +540,8 @@ async fn write_all(rows: &[&DesktopSetting]) -> Result<(), String> {
             err.unwrap_or_default().trim()
         ));
     }
+    // GLib writes the compiled database under the process umask too.
+    ensure_mode_bits(COMPILED_DB, 0o004).await?;
     Ok(())
 }
 
@@ -561,6 +626,7 @@ mod tests {
             lockfile: Some(lockfile_text(&rows)),
             others: vec![],
             db_fresh: true,
+            unreadable: vec![],
             effective: rows.iter().map(|r| r.value.to_string()).collect(),
         }
     }
@@ -735,5 +801,17 @@ mod tests {
         };
         let p = problems(&rows, &s).join("\n");
         assert!(p.contains(&format!("/{GNOME_DIR}/logout is not locked")));
+    }
+
+    #[test]
+    fn files_desktop_users_cannot_read_are_not_enforced() {
+        let rows = all();
+        let s = Snapshot {
+            unreadable: vec![COMPILED_DB.to_string()],
+            ..complete()
+        };
+        let p = problems(&rows, &s);
+        assert_eq!(p.len(), 1);
+        assert!(p[0].contains(COMPILED_DB) && p[0].contains("not readable"));
     }
 }
