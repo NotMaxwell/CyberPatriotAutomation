@@ -22,6 +22,7 @@ pub mod readme_services;
 pub mod registry_ops;
 pub mod service_ops;
 pub mod tasks;
+pub mod user_rights;
 
 mod platform;
 pub use platform::Windows;
