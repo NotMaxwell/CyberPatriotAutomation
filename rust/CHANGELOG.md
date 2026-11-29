@@ -42,6 +42,18 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.30.0
+
+### Changed
+
+- **Linux: Account Permissions reads the README administrator list (STIG
+  UG02d).** When the README names administrators, the usable-sudo-admin guards
+  (the everyone-rule verdict and the blank-hash root/uid-0 gate) count only
+  those administrators. An admin the README doesn't name no longer counts as
+  one who keeps sudo. With no README, or a README that names no administrator,
+  behaviour is unchanged. Nothing is deleted or demoted because of the README;
+  User Management still makes the removals.
+
 ## 1.29.0
 
 ### Added
