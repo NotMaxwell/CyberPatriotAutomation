@@ -273,6 +273,19 @@ fn guests_refusal(row: &UserRight, sid: &str, ctx: &Context) -> Option<String> {
     // type. Denying such a group denies every README user, so every member
     // must be an account of the running account's own domain (the machine
     // name for a local account). This holds in any locale, unlike name checks.
+    // SYSTEM and the service accounts live in NT AUTHORITY, the same domain as
+    // Authenticated Users and INTERACTIVE, so only a real machine or domain
+    // account (S-1-5-21-) gives a domain the check can trust.
+    if !ctx
+        .running_sid
+        .to_ascii_uppercase()
+        .starts_with("S-1-5-21-")
+    {
+        return Some(format!(
+            "the tool is not running as a user account, so the members of {name} cannot be vouched for; check {} by hand",
+            row.label
+        ));
+    }
     let own_domain = ctx
         .running_account
         .and_then(|a| a.rsplit_once('\\'))
@@ -369,7 +382,9 @@ fn decide(row: &UserRight, h: &Holder, ctx: &Context) -> Option<KeepReason> {
         HolderKind::LocalGroup | HolderKind::DomainGroup
             if row.cat_i && ctx.service_logons.is_some() =>
         {
-            let logons = ctx.service_logons.expect("checked in the guard");
+            let Some(logons) = ctx.service_logons else {
+                return Some(KeepReason::GroupMembersUnreadable);
+            };
             if logons.is_empty() {
                 return None;
             }
@@ -558,6 +573,18 @@ mod tests {
             kept(&p),
             [(ADMINISTRATORS_SID, &KeepReason::GroupMembersUnreadable)]
         );
+    }
+
+    #[test]
+    fn deny_rows_are_refused_when_the_tool_runs_as_system() {
+        let f = standard().with_members(GUESTS_SID, &["NT AUTHORITY\\Authenticated Users"]);
+        let ctx = Context {
+            running_sid: "S-1-5-18",
+            running_account: Some("NT AUTHORITY\\SYSTEM"),
+            ..f.ctx()
+        };
+        let p = plan_right(row("SeDenyInteractiveLogonRight"), &[everyone()], &ctx);
+        assert!(p.refused.is_some() && p.change.is_empty());
     }
 
     #[test]
