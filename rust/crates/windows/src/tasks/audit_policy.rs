@@ -1,6 +1,6 @@
 //! Configure Windows audit policies for security logging (CIS Benchmarks).
 
-use crate::knowledge::RegistrySetting;
+use crate::knowledge::{RegValue, RegistrySetting};
 use crate::registry_ops;
 use async_trait::async_trait;
 use pinnacle_core::Task;
@@ -252,13 +252,19 @@ const SECURITY_SETTINGS: &[(&str, RegistrySetting)] = &[
     // Windows stores both as REG_MULTI_SZ. Earlier versions wrote REG_DWORD 0,
     // which the server service does not read as a list. The typed read-back
     // sees that DWORD as wrong and rewrites it.
+    // On a DC, anonymous netlogon/samr/lsarpc carry trust and legacy logon
+    // traffic; emptying the list (P1c) breaks them.
     (
         "NullSessionPipes",
         RegistrySetting::multi_sz(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "NullSessionPipes",
             &[],
-            "Clear null session pipes (none reachable anonymously)",
+            "Clear null session pipes (none reachable anonymously off a domain controller)",
+        )
+        .instead_on_domain_controller(
+            RegValue::MultiSz(&["netlogon", "samr", "lsarpc"]),
+            "Null session pipes: the domain controller set (netlogon, samr, lsarpc)",
         ),
     ),
     (
@@ -491,18 +497,33 @@ impl AuditPolicyTask {
             "[bold]Status[/]",
         ]);
 
-        // Through `apply_setting`, so each row is written as its own type and
-        // proved by a typed read-back.
+        // Read once; see DomainRole for why Unknown is not "not a DC".
+        let role = registry_ops::domain_role().await;
+        if role == registry_ops::DomainRole::Unknown {
+            ui::markup_line(
+                "[yellow]! Could not read ProductType: NullSessionPipes is left as it is[/]",
+            );
+        }
+
+        // Through `apply_setting_for`, so each row is written as its own type
+        // for this host's domain role and proved by a typed read-back.
         for (key, setting) in SECURITY_SETTINGS {
             let (name, description) = (setting.name, setting.description);
-            match registry_ops::apply_setting(setting).await {
-                Ok(()) => {
+            match registry_ops::apply_setting_for(setting, role).await {
+                Ok(registry_ops::RowOutcome::Applied(applied)) => {
                     table.add_row([
                         key.to_string(),
-                        description.to_string(),
+                        applied.description.to_string(),
                         "[green]✓ Set[/]".to_string(),
                     ]);
                     fixes.push(format!("Set registry: {name}"));
+                }
+                Ok(registry_ops::RowOutcome::Skipped(_)) => {
+                    table.add_row([
+                        key.to_string(),
+                        description.to_string(),
+                        "[yellow]- Skipped[/]".to_string(),
+                    ]);
                 }
                 Err(error) => {
                     table.add_row([
@@ -745,7 +766,8 @@ impl Task for AuditPolicyTask {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::knowledge::{RegValue, registry_row_problems};
+    use crate::knowledge::{RowPlan, UNKNOWN_ROLE_WHY, registry_row_problems};
+    use crate::registry_ops::DomainRole;
     use std::collections::HashSet;
 
     const NULL_SESSION_KEYS: [&str; 2] = ["NullSessionPipes", "NullSessionShares"];
@@ -792,6 +814,65 @@ mod tests {
             let problems = registry_row_problems(setting);
             assert!(problems.is_empty(), "{key}: {problems:?}");
             assert!(seen.insert(*key), "duplicate key {key}");
+            for role in [
+                DomainRole::DomainController,
+                DomainRole::NotDomainController,
+                DomainRole::Unknown,
+            ] {
+                if let RowPlan::Apply(a) = setting.plan_for(role) {
+                    let problems = registry_row_problems(&a);
+                    assert!(problems.is_empty(), "{key} as {role:?}: {problems:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_domain_controller_keeps_netlogon_samr_and_lsarpc_reachable_anonymously() {
+        let RowPlan::Apply(a) = row("NullSessionPipes").plan_for(DomainRole::DomainController)
+        else {
+            panic!("NullSessionPipes must be written on a domain controller");
+        };
+        assert_eq!(a.value, RegValue::MultiSz(&["netlogon", "samr", "lsarpc"]));
+        assert_eq!(a.name, "NullSessionPipes");
+    }
+
+    #[test]
+    fn null_session_shares_stay_empty_on_a_domain_controller() {
+        let s = row("NullSessionShares");
+        assert_eq!(s.plan_for(DomainRole::DomainController), RowPlan::Apply(*s));
+        assert_eq!(s.value, RegValue::MultiSz(&[]));
+    }
+
+    #[test]
+    fn an_unknown_role_leaves_null_session_pipes_as_they_are() {
+        assert_eq!(
+            row("NullSessionPipes").plan_for(DomainRole::Unknown),
+            RowPlan::Skip(UNKNOWN_ROLE_WHY)
+        );
+    }
+
+    #[test]
+    fn off_a_domain_controller_every_security_setting_applies_as_written() {
+        for (key, setting) in SECURITY_SETTINGS {
+            assert_eq!(
+                setting.plan_for(DomainRole::NotDomainController),
+                RowPlan::Apply(*setting),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_null_session_pipes_differs_on_a_domain_controller() {
+        for (key, setting) in SECURITY_SETTINGS {
+            if *key != "NullSessionPipes" {
+                assert_eq!(
+                    setting.plan_for(DomainRole::DomainController),
+                    RowPlan::Apply(*setting),
+                    "{key}"
+                );
+            }
         }
     }
 

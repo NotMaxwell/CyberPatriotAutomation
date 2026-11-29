@@ -294,7 +294,7 @@ in the same shape, and the parser already recognised `ubuntu`, `debian`,
 
 | Table | Linux | Windows |
 |---|--:|--:|
-| Hardening settings | 72 | 56 |
+| Hardening settings | 72 | 57 |
 | Prohibited services | 60 | 55 |
 | Audit rules | 34 | 9 categories |
 | Kernel modules blocked | 14 | n/a |
@@ -776,7 +776,7 @@ nothing. On the fallback path it does issue them.
 | Logon | `dontdisplaylastusername=1`, `DisableCAD=0` |
 | Anonymous | `restrictanonymous=1`, `restrictanonymoussam=1`, `everyoneincludesanonymous=0` |
 | Credentials | `LimitBlankPasswordUse=1`, `disabledomaincreds=1` |
-| SMB | `requiresecuritysignature=1`, `enablesecuritysignature=1`, `NullSessionPipes=[]`, `NullSessionShares=[]` (empty REG_MULTI_SZ) |
+| SMB | `requiresecuritysignature=1`, `enablesecuritysignature=1`, `NullSessionPipes=[]` (on a domain controller: `netlogon`, `samr`, `lsarpc`), `NullSessionShares=[]` (empty REG_MULTI_SZ) |
 | Sessions | `autodisconnect=15`, `EnablePlainTextPassword=0` |
 | Memory | `ClearPageFileAtShutdown=1`, `CrashDumpEnabled=0` |
 
@@ -786,7 +786,10 @@ hardened value. `DisableCAD=0` means Ctrl+Alt+Del **is** required;
 
 `NullSessionPipes` and `NullSessionShares` are lists (REG_MULTI_SZ). Earlier
 versions wrote REG_DWORD 0, which the typed read-back now sees as wrong and
-rewrites.
+rewrites. On a domain controller (`ProductType` `LanmanNT`), `NullSessionPipes`
+is the DC set instead, because emptying it breaks anonymous
+netlogon/samr/lsarpc. When `ProductType` cannot be read, it is left as it is
+and recorded as Skipped.
 
 **4. Event logs and PowerShell logging.** Security log to 192 MB, Application and
 System to 32 MB, all `OverwriteAsNeeded`. Then script-block logging, module
@@ -868,7 +871,7 @@ connections not logged. `netsh advfirewall` is the fallback.
 
 **Why.** The long tail of individually-scored registry settings.
 
-**56 registry values**, applied under a progress bar:
+**57 registry values**, applied under a progress bar:
 
 | Area | Values |
 |---|---|
@@ -880,7 +883,7 @@ connections not logged. `netsh advfirewall` is the fallback.
 | Windows Update | `NoAutoUpdate=0`, `AUOptions=4`, `AutoInstallMinorUpdates=1` |
 | LSA | `RunAsPPL=1`, `LimitBlankPasswordUse=1`, `restrictanonymous=1`, `restrictanonymoussam=1`, `everyoneincludesanonymous=0`, `disabledomaincreds=1`, `auditbaseobjects=1`, `fullprivilegeauditing=1`, LSASS `AuditLevel=8` |
 | Anonymous / LM / NTLM (STIG) | `RestrictNullSessAccess=1`, `RestrictRemoteSAM="O:BAG:BAD:(A;;RC;;;BA)"` (REG_SZ), `NoLMHash=1`, `LmCompatibilityLevel=5`, `allownullsessionfallback=0`, `NTLMMinClientSec=0x20080000`, `NTLMMinServerSec=0x20080000`, pku2u `AllowOnlineID=0` |
-| Domain protocols (STIG) | Netlogon `RequireStrongKey=1`, `LDAPClientIntegrity=1` |
+| Domain protocols (STIG) | Netlogon `RequireStrongKey=1`, `LDAPClientIntegrity=1`, Kerberos `SupportedEncryptionTypes=0x7ffffff8` (AES only) |
 | Memory | `ClearPageFileAtShutdown=1`, `CrashDumpEnabled=0` |
 | Removable media | `AllocateCDRoms=1`, `AllocateFloppies=1` |
 | SMB | `EnablePlainTextPassword=0` |
@@ -902,8 +905,16 @@ apply whatever the README says:
 - None of them stops SMB or RDP, and CyberPatriot scores locally.
 - SMB signing is already required ungated by Audit Policy and Group Policy
   (§4.15).
-- Kerberos AES-only (WN11-SO-000190) is deferred: a domain controller may
-  hold RC4-only accounts, so it needs domain-controller detection first.
+
+**Domain controllers.** `ProductType` is read once per run as
+`DomainController`, `NotDomainController` or `Unknown`.
+
+- On a DC, `RestrictRemoteSAM` (DISA scopes it to member servers,
+  WN22-MS-000060) and Kerberos AES-only (RC4-only accounts would stop getting
+  tickets) are skipped and recorded as Skipped.
+- When `ProductType` can't be read, those rows are skipped too, not written as
+  for a workstation.
+- Off a DC, every row applies as written.
 
 **Windows features disabled:** Telnet client and server, TFTP, all three SMB1
 features, and PowerShell v2 (`MicrosoftWindowsPowerShellV2`,
@@ -1751,6 +1762,12 @@ REG_MULTI_SZ belongs) or an absent value is rewritten. DWORD rows still use
 refuses data it cannot quote (a double quote, or an empty, NUL or `\0` item in
 a multi-string) rather than writing a wrong value.
 
+`domain_role()` reads `ProductType` through `read_value`, and the pure
+`domain_role_from` decides. Unknown (unreadable, absent, wrong type,
+unrecognised) is never treated as "not a DC". `apply_setting_for(setting,
+role)` resolves a row with `RegistrySetting::plan_for` and records any skip
+with `remediation::record_skipped`.
+
 `ServiceOps` exposes a `ServiceState` enum — `Absent`, `Stopped`, `Running`,
 `Other` — where `Absent` is explicitly *not* a failure: a service that is not
 installed is already in the state the caller wanted.
@@ -1784,8 +1801,8 @@ and nothing else, so there is no banner to skip and no localised text to match.
 
 `rust/crates/windows/src/knowledge.rs`
 
-Everything the tool knows about Windows as *data* rather than logic: the 56
-hardening registry settings (`RegistrySetting` rows with a typed `RegValue`), the Windows features worth disabling, the display
+Everything the tool knows about Windows as *data* rather than logic: the 57
+hardening registry settings (`RegistrySetting` rows with a typed `RegValue`; a row can say what it does on a domain controller (same, skip, or another value), and a test proves every row applies unchanged off a DC), the Windows features worth disabling, the display
 names a README might use for a service, the Chocolatey package for a given
 program, the software prohibited by default, and the registry values that turn
 Remote Desktop off.
@@ -2150,6 +2167,7 @@ actually went wrong.
 | **Bare launch does nothing destructive** | "No task flag" used to mean "run every task", so double-clicking the executable began a full destructive run. It now opens a front end (the GUI or the web UI), or prints help. |
 | **Unknown arguments are rejected (exit 2)** | Combined with the above, a typo — or `--help`, which was not a flag — started that same run. |
 | **Empty authorised set aborts user deletion and admin demotion** | A README that failed to parse would otherwise delete every account, or strip every administrator, on the image. Both platforms; an empty administrator set also refuses deletion. Recorded as Skipped in the ledger and the task fails. |
+| **Unreadable ProductType is not "not a DC"** | Domain-controller-sensitive registry rows (RestrictRemoteSAM, Kerberos AES-only, NullSessionPipes) are left alone and recorded as Skipped, because the member value can break a DC and the DC value opens anonymous pipes on a workstation. |
 | **Critical ∩ prohibited = ∅** | Enforced in the parser *and* when the service lists are built. Disabling a scored critical service is the costliest available mistake. |
 | **CCS Client is never stopped** | Special-cased by name in the parser and the service-name map. It is the scoring engine. |
 | **The primary `(you)` account keeps its password** | READMEs state plainly that changing it can lock you out of the machine. |

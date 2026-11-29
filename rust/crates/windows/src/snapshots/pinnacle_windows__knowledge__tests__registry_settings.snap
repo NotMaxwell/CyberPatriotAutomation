@@ -2,7 +2,7 @@
 source: crates/windows/src/knowledge.rs
 expression: rendered
 ---
-56 rows
+57 rows
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\EnableLUA = REG_DWORD 1 | Enable UAC
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\ConsentPromptBehaviorAdmin = REG_DWORD 5 | UAC prompt for admins
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\PromptOnSecureDesktop = REG_DWORD 1 | UAC on secure desktop
@@ -32,7 +32,7 @@ HKLM\SYSTEM\CurrentControlSet\Control\Lsa\disabledomaincreds = REG_DWORD 1 | Dis
 HKLM\SYSTEM\CurrentControlSet\Control\Lsa\auditbaseobjects = REG_DWORD 1 | Audit global system objects
 HKLM\SYSTEM\CurrentControlSet\Control\Lsa\fullprivilegeauditing = REG_DWORD 1 | Audit backup/restore
 HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters\RestrictNullSessAccess = REG_DWORD 1 | Restrict anonymous access to named pipes and shares
-HKLM\SYSTEM\CurrentControlSet\Control\Lsa\RestrictRemoteSAM = REG_SZ "O:BAG:BAD:(A;;RC;;;BA)" | Restrict remote SAM calls to Administrators
+HKLM\SYSTEM\CurrentControlSet\Control\Lsa\RestrictRemoteSAM = REG_SZ "O:BAG:BAD:(A;;RC;;;BA)" | Restrict remote SAM calls to Administrators | on a DC: skipped
 HKLM\SYSTEM\CurrentControlSet\Control\Lsa\NoLMHash = REG_DWORD 1 | Do not store LAN Manager password hashes
 HKLM\SYSTEM\CurrentControlSet\Control\Lsa\LmCompatibilityLevel = REG_DWORD 5 | Send NTLMv2 only; refuse LM and NTLM
 HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0\allownullsessionfallback = REG_DWORD 0 | No NTLM fallback to a null session
@@ -41,6 +41,7 @@ HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0\NTLMMinServerSec = REG_DWORD 53
 HKLM\SYSTEM\CurrentControlSet\Control\Lsa\pku2u\AllowOnlineID = REG_DWORD 0 | Refuse PKU2U authentication with online identities
 HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters\RequireStrongKey = REG_DWORD 1 | Require a strong Netlogon session key
 HKLM\SYSTEM\CurrentControlSet\Services\LDAP\LDAPClientIntegrity = REG_DWORD 1 | LDAP client negotiates signing
+HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters\SupportedEncryptionTypes = REG_DWORD 2147483640 | Kerberos: AES only (no DES or RC4) | on a DC: skipped
 HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\LSASS.exe\AuditLevel = REG_DWORD 8 | LSASS audit level
 HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\ClearPageFileAtShutdown = REG_DWORD 1 | Clear page file at shutdown
 HKLM\SYSTEM\CurrentControlSet\Control\CrashControl\CrashDumpEnabled = REG_DWORD 0 | Disable crash dumps
