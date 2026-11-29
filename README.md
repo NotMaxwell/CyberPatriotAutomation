@@ -267,7 +267,7 @@ at run time and never hard-coded.
 The run says which document it settled on:
 
 ```
-Using README: C:\Users\you\AppData\Local\Temp\pinnaclecypat_readme.html
+Using README: C:\Users\you\AppData\Local\Temp\pinnaclecypat-<random>\readme-1.html
               (resolved from C:\CyberPatriot\README.url)
 ```
 

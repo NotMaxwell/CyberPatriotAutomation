@@ -447,9 +447,14 @@ pub fn is_remote_target(target: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-/// Where a downloaded README is cached.
-fn downloaded_readme_path() -> PathBuf {
-    std::env::temp_dir().join("pinnaclecypat_readme.html")
+/// Where the next downloaded README goes: a new name in this process's
+/// private temp directory.
+///
+/// It used to be the fixed `<temp>/pinnaclecypat_readme.html`. As root in a
+/// shared `/tmp`, any local user could pre-create that name or plant a
+/// symlink there and decide which README the run trusted.
+fn downloaded_readme_path() -> std::io::Result<PathBuf> {
+    crate::private_temp::process_dir()?.fresh_file("readme", "html")
 }
 
 /// Fetch a remotely hosted README and return the local path it was saved to.
@@ -464,8 +469,20 @@ fn downloaded_readme_path() -> PathBuf {
 /// dependency to a cross-compiled binary, and matches how the rest of the tool
 /// talks to the system. `Invoke-WebRequest` is present on every supported
 /// Windows; `curl.exe` (shipped since Windows 10 1803) is the fallback.
+///
+/// It saves into `private_temp::process_dir()` and never into a shared,
+/// guessable path.
 async fn download_readme(url: &str) -> Option<String> {
-    let dest = downloaded_readme_path();
+    let dest = match downloaded_readme_path() {
+        Ok(p) => p,
+        Err(e) => {
+            crate::ui::markup_line(&format!(
+                "[red]✗ Could not create a private folder for the README download: {}[/]",
+                crate::ui::escape(&e.to_string())
+            ));
+            return None;
+        }
+    };
     let dest_str = dest.to_string_lossy().into_owned();
 
     crate::ui::markup_line(&format!(
@@ -474,7 +491,16 @@ async fn download_readme(url: &str) -> Option<String> {
     ));
 
     match crate::command::download_file(url, &dest).await {
-        Ok(()) => Some(dest_str),
+        Ok(()) => match std::fs::symlink_metadata(&dest) {
+            Ok(meta) if meta.file_type().is_file() => Some(dest_str),
+            _ => {
+                crate::ui::markup_line(&format!(
+                    "[red]✗ The downloaded README at {} is not a plain file; not using it[/]",
+                    crate::ui::escape(&dest_str)
+                ));
+                None
+            }
+        },
         Err(reason) => {
             crate::ui::markup_line(&format!(
                 "[red]✗ Could not download the README: {}[/]",
