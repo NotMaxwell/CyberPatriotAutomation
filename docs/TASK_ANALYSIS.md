@@ -50,7 +50,7 @@
 ### 7. Security Hardening Task ✅
 - 40+ registry security settings
 - UAC configuration
-- Remote Desktop/Assistance disable (Remote Assistance on the system and the policy key)
+- Remote Desktop/Assistance disable (Remote Assistance on the system and the policy key; Remote Desktop left on when the README requires it)
 - Windows Defender configuration
 - LSA protection
 - Anonymous access, LM/NTLM and Kerberos hardening (STIG: RestrictNullSessAccess, RestrictRemoteSAM, NoLMHash, LmCompatibilityLevel 5, NTLM minimum session security, AES-only Kerberos; RestrictRemoteSAM and Kerberos skipped on a domain controller)
@@ -59,6 +59,7 @@
 - SEHOP and WDigest credential protection (STIG)
 - Windows Installer: no elevated installs, no user control, web-install prompt kept (STIG)
 - WinRM: no stored RunAs credentials, no client Digest authentication (STIG)
+- WinRM remote shells refused (`AllowRemoteShellAccess=0`) unless the README lists Windows Remote Management as critical
 
 ### 8. Prohibited Media Task ✅
 

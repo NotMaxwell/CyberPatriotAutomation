@@ -632,7 +632,8 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
         0,
         "Windows Installer: keep the prompt for web-based installs",
     ),
-    // Disable Remote Shell
+    // Disable Remote Shell. README-gated through WINRM_SHELL_VALUES: skipped
+    // when the README lists WinRM as critical.
     RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service\WinRS",
         "AllowRemoteShellAccess",
@@ -800,6 +801,18 @@ pub const SERVICE_NAME_MAP: &[(&str, &str)] = &[
 /// `fAllowToGetHelp`, which disables Remote *Assistance* - a different feature,
 /// never required by a README, and still worth turning off.
 pub const REMOTE_DESKTOP_VALUES: &[&str] = &["fDenyTSConnections", "AllowTSConnections"];
+
+/// The registry values that stop Windows Remote Management doing its job,
+/// skipped when the README lists WinRM as a critical service.
+///
+/// `AllowRemoteShellAccess=0` refuses every remote shell (`Enter-PSSession`,
+/// `winrs`), which is most of what WinRM is used for, so on an image whose
+/// README requires WinRM it breaks the service while leaving it running.
+/// The authentication rows (no Basic, no cleartext, no stored RunAs, no
+/// client Digest) are deliberately not here: they change how WinRM
+/// authenticates, not whether it works, and the Windows 11 Training Round 2
+/// key scores `AllowUnencryptedTraffic=0` (item 15).
+pub const WINRM_SHELL_VALUES: &[&str] = &["AllowRemoteShellAccess"];
 
 /// Software treated as prohibited even when the README does not name it.
 ///
@@ -1306,6 +1319,18 @@ mod tests {
     #[test]
     fn every_remote_desktop_value_exists_in_the_table() {
         for wanted in REMOTE_DESKTOP_VALUES {
+            assert!(
+                REGISTRY_SETTINGS.iter().any(|s| s.name == *wanted),
+                "{wanted} is in the skip list but nothing in the table sets it"
+            );
+        }
+    }
+
+    /// A typo in the skip list silently stops the skip, and remote shells get
+    /// refused on an image that needs WinRM.
+    #[test]
+    fn every_winrm_shell_value_exists_in_the_table() {
+        for wanted in WINRM_SHELL_VALUES {
             assert!(
                 REGISTRY_SETTINGS.iter().any(|s| s.name == *wanted),
                 "{wanted} is in the skip list but nothing in the table sets it"

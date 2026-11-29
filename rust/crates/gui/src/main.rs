@@ -45,3 +45,42 @@ fn main() -> eframe::Result {
         }),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    /// `main`'s body, cut from this file's source, without comments. Only the
+    /// body is searched: this test names the call too, so a whole-file search
+    /// always finds it. Comments are dropped because commenting the install
+    /// out is the likeliest way it gets switched off.
+    fn main_body(src: &str) -> String {
+        let start = src.find("fn main()").expect("main.rs defines main");
+        let end = start + src[start..].find("\n}").expect("main has a closing brace");
+        let mut body = src[start..end].to_string();
+        while let Some(open) = body.find("/*") {
+            let close = body[open..].find("*/").map_or(body.len(), |c| open + c + 2);
+            body.replace_range(open..close, "");
+        }
+        body.lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Without the install, `private_temp` silently falls back to
+    /// `DirGuard::STD`: on Windows an unprotected directory in
+    /// C:\Windows\Temp (P5b review).
+    #[test]
+    fn the_gui_installs_the_platform_dir_guard_before_starting_the_app() {
+        let body = main_body(include_str!("main.rs"));
+        let install = body
+            .find("private_temp::install(Host::PRIVATE_DIR)")
+            .expect("main must install the platform DirGuard");
+        let run = body
+            .find("eframe::run_native(")
+            .expect("main starts the app");
+        assert!(
+            install < run,
+            "the DirGuard is installed after the app starts"
+        );
+    }
+}

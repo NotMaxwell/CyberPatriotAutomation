@@ -155,7 +155,7 @@ so `--help` and a run log read the same way on either.
 | Service Management | `-s` | Disables 60+ insecure services, protects 20 critical ones, kills SMB1 and Telnet |
 | Audit Policy | `-t` | All 9 audit categories to success+failure, 20 security registry values, PowerShell logging, event log sizing |
 | Firewall | `-f` | Enables all profiles, blocks 26 ports, disables risky rules, turns on logging |
-| Security Hardening | `-H` | 66 registry values — UAC, AutoRun/AutoPlay, RDP, Remote Assistance, Defender, LSA, anonymous access, LM/NTLM, Kerberos, WDigest, SEHOP, Windows Installer, WinRM, memory, browser (two member-only values skipped on a domain controller); Apache `ServerSignature Off` / `ServerTokens Prod` when `httpd.conf` is found |
+| Security Hardening | `-H` | 66 registry values — UAC, AutoRun/AutoPlay, RDP, Remote Assistance, Defender, LSA, anonymous access, LM/NTLM, Kerberos, WDigest, SEHOP, Windows Installer, WinRM, memory, browser (two member-only values skipped on a domain controller; Remote Desktop denial and WinRM remote-shell refusal skipped when the README lists that service as critical); Apache `ServerSignature Off` / `ServerTokens Prod` when `httpd.conf` is found |
 | Local Security Policy | `-g` | SMB signing, anonymous enumeration and SID/name translation, logon banners, RDP encryption |
 | Prohibited Media | `-m` | Finds and permanently deletes media, games and hacking tools under `C:\Users` |
 | Software Management | `--software-management` | Removes prohibited software (including leftover Program Files folders and shortcuts), installs required software, runs a Defender scan |
