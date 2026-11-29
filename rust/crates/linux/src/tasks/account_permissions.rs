@@ -157,6 +157,65 @@ pub fn has_ssh_keys(reads: &[Result<String, std::io::ErrorKind>]) -> bool {
     })
 }
 
+/// The most of a key file that is read. A regular file larger than this counts
+/// as having keys without being read (a planted giant file must not stall the
+/// run); a file whose first 64 KiB are blank but which is larger is therefore
+/// also "has keys", the safe side.
+const KEY_FILE_CAP: u64 = 64 * 1024;
+
+/// What to do with a key file once it is open, from its metadata.
+#[derive(Debug, PartialEq, Eq)]
+pub enum KeyFileKind {
+    /// Empty regular file: no keys, nothing to read.
+    Blank,
+    /// Small regular file: read it and look for content.
+    Read,
+    /// Not a regular file (FIFO, device, directory) or over the cap: counts as
+    /// keys, never read.
+    Keys,
+}
+
+pub fn classify_key_file(is_file: bool, len: u64) -> KeyFileKind {
+    if !is_file || len > KEY_FILE_CAP {
+        KeyFileKind::Keys
+    } else if len == 0 {
+        KeyFileKind::Blank
+    } else {
+        KeyFileKind::Read
+    }
+}
+
+/// Read one key file without letting a hostile path hang or exhaust the run.
+/// `home` comes from /etc/passwd and a service's home is writable by the
+/// service, so `authorized_keys` may be a FIFO (a plain open blocks forever,
+/// uncancellably) or a symlink to `/dev/zero` (a read never ends). The file is
+/// opened `O_NONBLOCK | O_NOCTTY` and judged by `fstat` on the open handle, so
+/// there is no stat-then-open race, and only a small regular file is read.
+/// NotFound is `Err(NotFound)`; every other failure counts as keys.
+pub fn read_key_file(path: &std::path::Path) -> Result<String, std::io::ErrorKind> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    // O_NONBLOCK (0o4000) | O_NOCTTY (0o400): Linux values on x86 and arm.
+    const FLAGS: i32 = 0o4000 | 0o400;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FLAGS)
+        .open(path)
+        .map_err(|e| e.kind())?;
+    let meta = file.metadata().map_err(|e| e.kind())?;
+    match classify_key_file(meta.is_file(), meta.len()) {
+        KeyFileKind::Blank => Ok(String::new()),
+        KeyFileKind::Keys => Err(std::io::ErrorKind::Other),
+        KeyFileKind::Read => {
+            let mut buf = Vec::new();
+            file.take(KEY_FILE_CAP)
+                .read_to_end(&mut buf)
+                .map_err(|e| e.kind())?;
+            Ok(String::from_utf8_lossy(&buf).into_owned())
+        }
+    }
+}
+
 /// Names of the accounts in `accounts` that have SSH keys in their passwd home.
 async fn accounts_with_ssh_keys(accounts: &[Account]) -> HashSet<String> {
     let mut names = HashSet::new();
@@ -164,7 +223,10 @@ async fn accounts_with_ssh_keys(accounts: &[Account]) -> HashSet<String> {
         let mut reads = Vec::new();
         for file in ["authorized_keys", "authorized_keys2"] {
             let path = std::path::Path::new(&a.home).join(".ssh").join(file);
-            reads.push(tokio::fs::read_to_string(&path).await.map_err(|e| e.kind()));
+            let read = tokio::task::spawn_blocking(move || read_key_file(&path))
+                .await
+                .unwrap_or(Err(std::io::ErrorKind::Other));
+            reads.push(read);
         }
         if has_ssh_keys(&reads) {
             names.insert(a.name.clone());
@@ -511,7 +573,13 @@ async fn shell_plan_now(
     admins.extend(full_sudo_accounts(&texts, accounts, &groups));
     let candidates: Vec<Account> = accounts
         .iter()
-        .filter(|a| a.uid > 0 && a.uid < FIRST_HUMAN_UID)
+        .filter(|a| {
+            a.uid > 0
+                && a.uid < FIRST_HUMAN_UID
+                && !SHELL_EXEMPT_NAMES.contains(&a.name.as_str())
+                && stig_interactive_shell(&a.shell)
+                && !RESTRICTED_SHELLS.contains(&a.shell.rsplit('/').next().unwrap_or_default())
+        })
         .cloned()
         .collect();
     let ssh_keys = accounts_with_ssh_keys(&candidates).await;
@@ -1580,13 +1648,59 @@ AutomaticLogin=perry
 
     #[test]
     fn a_gitea_style_git_user_with_keys_keeps_its_shell() {
-        let git = [svc("git", 998, "/var/opt/gitlab", "/bin/bash")];
+        let git = [svc("git", 998, "/var/lib/gitea", "/bin/bash")];
         let keys = set(&["git"]);
         let plan = system_shell_plan(&git, &[], &[], None, &keys);
         assert!(plan.to_nologin.is_empty());
         assert!(plan.kept[0].1.contains("SSH keys"), "{:?}", plan.kept);
         let plan = system_shell_plan(&git, &[], &[], None, &HashSet::new());
         assert_eq!(plan.to_nologin, ["git"]);
+    }
+
+    #[test]
+    fn only_a_small_regular_file_is_ever_read() {
+        assert_eq!(classify_key_file(false, 0), KeyFileKind::Keys);
+        assert_eq!(classify_key_file(true, 0), KeyFileKind::Blank);
+        assert_eq!(classify_key_file(true, 100), KeyFileKind::Read);
+        assert_eq!(classify_key_file(true, KEY_FILE_CAP), KeyFileKind::Read);
+        assert_eq!(classify_key_file(true, KEY_FILE_CAP + 1), KeyFileKind::Keys);
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pinnacle-keys-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn key_files_that_could_hang_or_flood_count_as_keys_without_being_read() {
+        let dir = scratch("hostile");
+        let fifo = dir.join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if matches!(made, Ok(s) if s.success()) {
+            // Would block forever on a plain open.
+            assert!(has_ssh_keys(&[read_key_file(&fifo)]));
+        }
+        let zero = dir.join("zero");
+        std::os::unix::fs::symlink("/dev/zero", &zero).unwrap();
+        assert!(has_ssh_keys(&[read_key_file(&zero)]));
+
+        // Blank prefix longer than the cap: keys come after it, still keys.
+        let big = dir.join("big");
+        let mut text = " ".repeat(KEY_FILE_CAP as usize + 10);
+        text.push_str("ssh-ed25519 AAAA\n");
+        std::fs::write(&big, text).unwrap();
+        assert!(has_ssh_keys(&[read_key_file(&big)]));
+
+        let ok = dir.join("ok");
+        std::fs::write(&ok, "ssh-ed25519 AAAA\n").unwrap();
+        assert!(has_ssh_keys(&[read_key_file(&ok)]));
+        let empty = dir.join("empty");
+        std::fs::write(&empty, "").unwrap();
+        assert!(!has_ssh_keys(&[read_key_file(&empty)]));
+        assert!(!has_ssh_keys(&[read_key_file(&dir.join("absent"))]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
