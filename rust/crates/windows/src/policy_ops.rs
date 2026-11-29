@@ -460,7 +460,8 @@ impl HolderKind {
 pub struct Holder {
     /// As ConvertSidToStringSidW printed it (upper case `S-1-...`).
     pub sid: String,
-    /// `DOMAIN\name`, or `name` when the domain is empty. `None` when the lookup found no account or failed.
+    /// `DOMAIN\name`, or `name` when the domain is empty. `None` when the lookup
+    /// found no account or failed.
     pub account: Option<String>,
     pub kind: HolderKind,
 }
@@ -627,8 +628,8 @@ pub async fn group_members_of(sid: &str) -> Option<Vec<String>> {
     let (account, kind) = account_of(sid).await?;
     #[cfg(windows)]
     {
-        let computer = std::env::var("COMPUTERNAME").ok();
-        if !is_machine_local_group(sid, &account, kind, computer.as_deref()) {
+        let domain_sid = crate::native::user_rights::account_domain_sid();
+        if !is_machine_local_group(sid, kind, domain_sid.as_deref()) {
             return None;
         }
         crate::native::accounts::group_members(name_part(&account))
@@ -641,26 +642,30 @@ pub async fn group_members_of(sid: &str) -> Option<Vec<String>> {
     }
 }
 
-/// Whether `sid` names a group that lives on this machine, so a lookup of its
-/// members by name part reads the right group. A domain-local group
+/// Whether `sid` names a group of this machine's account domain, so a lookup
+/// of its members by name part reads the right group. A domain-local group
 /// (`CONTOSO\X`) is also SidTypeAlias, and its name part could match a
-/// different local group `X`. Accept BUILTIN aliases and an account domain
-/// equal to this computer's NetBIOS name; anything else is unreadable.
+/// different local group `X`. The match is by SID: BUILTIN (`S-1-5-32-*`), or
+/// the account-domain SID plus exactly one RID. Anything else is unreadable.
 pub fn is_machine_local_group(
     sid: &str,
-    account: &str,
     kind: HolderKind,
-    computer: Option<&str>,
+    account_domain_sid: Option<&str>,
 ) -> bool {
     if kind != HolderKind::LocalGroup {
         return false;
     }
-    if sid.to_ascii_uppercase().starts_with("S-1-5-32-") {
+    let sid = sid.to_ascii_uppercase();
+    if sid.starts_with("S-1-5-32-") {
         return true;
     }
-    match (account.rsplit_once('\\'), computer) {
-        (Some((domain, _)), Some(pc)) => !pc.is_empty() && domain.eq_ignore_ascii_case(pc),
-        _ => false,
+    let Some(domain) = account_domain_sid else {
+        return false;
+    };
+    let prefix = format!("{}-", domain.to_ascii_uppercase());
+    match sid.strip_prefix(&prefix) {
+        Some(rid) => !rid.is_empty() && rid.bytes().all(|b| b.is_ascii_digit()),
+        None => false,
     }
 }
 
@@ -826,44 +831,20 @@ mod tests {
     }
 
     #[test]
-    fn only_groups_that_belong_to_this_machine_have_members_read_by_name() {
+    fn only_groups_of_this_account_domain_have_members_read_by_name() {
         let k = HolderKind::LocalGroup;
-        let pc = Some("PC1");
-        assert!(is_machine_local_group(
-            "S-1-5-32-551",
-            "BUILTIN\\Backup Operators",
-            k,
-            pc
-        ));
-        assert!(is_machine_local_group(
-            "S-1-5-21-1-2-3-1000",
-            "PC1\\Helpers",
-            k,
-            pc
-        ));
-        assert!(is_machine_local_group(
-            "S-1-5-21-1-2-3-1000",
-            "pc1\\Helpers",
-            k,
-            pc
-        ));
-        assert!(!is_machine_local_group(
-            "S-1-5-21-9-9-9-1000",
-            "CONTOSO\\Helpers",
-            k,
-            pc
-        ));
+        let d = Some("S-1-5-21-1-2-3");
+        assert!(is_machine_local_group("S-1-5-32-551", k, d));
+        assert!(is_machine_local_group("S-1-5-21-1-2-3-1000", k, d));
+        assert!(is_machine_local_group("s-1-5-21-1-2-3-1000", k, d));
+        assert!(!is_machine_local_group("S-1-5-21-9-9-9-1000", k, d));
+        assert!(!is_machine_local_group("S-1-5-21-1-2-33-1000", k, d));
+        assert!(!is_machine_local_group("S-1-5-21-1-2-3-1000-5", k, d));
+        assert!(!is_machine_local_group("S-1-5-21-1-2-3-1000", k, None));
         assert!(!is_machine_local_group(
             "S-1-5-21-1-2-3-1000",
-            "PC1\\Helpers",
-            k,
-            None
-        ));
-        assert!(!is_machine_local_group(
-            "S-1-5-21-9-9-9-1000",
-            "PC1\\Helpers",
             HolderKind::DomainGroup,
-            pc
+            d
         ));
     }
 

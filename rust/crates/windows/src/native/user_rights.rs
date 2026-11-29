@@ -71,8 +71,9 @@ pub(crate) mod win32 {
     use windows::Win32::Security::Authentication::Identity::{
         LSA_ENUMERATION_INFORMATION, LSA_HANDLE, LSA_OBJECT_ATTRIBUTES, LSA_UNICODE_STRING,
         LsaAddAccountRights, LsaClose, LsaEnumerateAccountsWithUserRight, LsaFreeMemory,
-        LsaNtStatusToWinError, LsaOpenPolicy, LsaRemoveAccountRights, POLICY_CREATE_ACCOUNT,
-        POLICY_LOOKUP_NAMES, POLICY_VIEW_LOCAL_INFORMATION,
+        LsaNtStatusToWinError, LsaOpenPolicy, LsaQueryInformationPolicy, LsaRemoveAccountRights,
+        POLICY_ACCOUNT_DOMAIN_INFO, POLICY_CREATE_ACCOUNT, POLICY_LOOKUP_NAMES,
+        POLICY_VIEW_LOCAL_INFORMATION, PolicyAccountDomainInformation,
     };
     use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
     use windows::Win32::Security::{LookupAccountSidW, PSID, SID_NAME_USE};
@@ -279,13 +280,35 @@ pub(crate) mod win32 {
         }
     }
 
+    /// This machine's account-domain SID (the machine SID, or the AD domain's
+    /// on a domain controller). `None` on any failure, which callers treat as
+    /// "unknown", never as a match.
+    pub(crate) fn account_domain_sid() -> Option<String> {
+        let policy = open(POLICY_VIEW_LOCAL_INFORMATION).ok()?;
+        let mut buf: *mut c_void = std::ptr::null_mut();
+        // SAFETY: `buf` is a valid out pointer; LSA allocates the result.
+        let status = unsafe {
+            LsaQueryInformationPolicy(policy.0, PolicyAccountDomainInformation, &mut buf)
+        };
+        let _buf = LsaBuffer(buf);
+        if status.0 != super::STATUS_SUCCESS || buf.is_null() {
+            return None;
+        }
+        // SAFETY: on success `buf` is a POLICY_ACCOUNT_DOMAIN_INFO, alive until `_buf` drops.
+        let sid = unsafe { (*(buf as *const POLICY_ACCOUNT_DOMAIN_INFO)).DomainSid };
+        if sid.0.is_null() {
+            return None;
+        }
+        sid_string(sid).ok()
+    }
+
     pub(crate) fn running_account_sid() -> Option<String> {
         token_user_sid().ok()
     }
 }
 
 #[cfg(windows)]
-pub(crate) use win32::{add, holders, lookup, remove, running_account_sid};
+pub(crate) use win32::{account_domain_sid, add, holders, lookup, remove, running_account_sid};
 
 #[cfg(test)]
 mod tests {
