@@ -4,7 +4,7 @@ use crate::knowledge::{
     FEATURES_TO_DISABLE, REGISTRY_SETTINGS, REMOTE_DESKTOP_VALUES, RegistrySetting,
 };
 use crate::readme_services;
-use crate::registry_ops;
+use crate::registry_ops::{self, DomainRole, RowOutcome};
 use crate::service_ops;
 use async_trait::async_trait;
 use indicatif::{ProgressBar, ProgressStyle};
@@ -277,9 +277,27 @@ impl SecurityHardeningTask {
             );
         }
 
+        // Read once: a DC must not get the rows DISA scopes to member servers, and
+        // an unreadable ProductType must not pass for "not a DC" (see DomainRole).
+        let role = registry_ops::domain_role().await;
+        run_log::diagnostic(
+            "hardening",
+            &format!("domain role from ProductType: {role:?}"),
+        );
+        match role {
+            DomainRole::DomainController => ui::markup_line(
+                "[yellow]! Domain controller: settings scoped to member servers are left alone[/]",
+            ),
+            DomainRole::Unknown => ui::markup_line(
+                "[yellow]! Could not read ProductType: settings that differ on a domain controller are left as they are[/]",
+            ),
+            DomainRole::NotDomainController => {}
+        }
+
         let mut success_count = 0;
         let mut fail_count = 0;
         let mut skipped_count = 0;
+        let mut role_skipped = 0;
 
         let bar = ProgressBar::new(REGISTRY_SETTINGS.len() as u64);
         bar.set_style(
@@ -314,10 +332,14 @@ impl SecurityHardeningTask {
 
             // Through registry_ops so the write uses the API where available and
             // the run log gets the read-back that proves it landed.
-            match registry_ops::apply_setting(setting).await {
-                Ok(()) => {
-                    fixes.push(format!("Set {description}"));
+            match registry_ops::apply_setting_for(setting, role).await {
+                Ok(RowOutcome::Applied(applied)) => {
+                    fixes.push(format!("Set {}", applied.description));
                     success_count += 1;
+                }
+                Ok(RowOutcome::Skipped(_)) => {
+                    // Already in the ledger as Skipped, with the reason.
+                    role_skipped += 1;
                 }
                 Err(e) => {
                     // Failures were counted for the on-screen tally but never
@@ -335,6 +357,11 @@ impl SecurityHardeningTask {
         if skipped_count > 0 {
             ui::markup_line(&format!(
                 "[dim]{skipped_count} Remote Desktop settings skipped at the README's request[/]"
+            ));
+        }
+        if role_skipped > 0 {
+            ui::markup_line(&format!(
+                "[dim]{role_skipped} settings left alone for this host's domain role[/]"
             ));
         }
         if fail_count > 0 {

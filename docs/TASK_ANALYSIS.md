@@ -35,7 +35,7 @@
 - Configures PowerShell logging
 - Sets event log sizes
 - Configures security registry settings
-  - Clears anonymous named pipes and shares (NullSessionPipes/NullSessionShares as empty REG_MULTI_SZ, repairing the REG_DWORD 0 earlier versions wrote)
+  - Clears anonymous named pipes and shares (NullSessionPipes/NullSessionShares as empty REG_MULTI_SZ, repairing the REG_DWORD 0 earlier versions wrote); on a domain controller NullSessionPipes keeps netlogon, samr, lsarpc
 
 ### 6. Firewall Configuration Task ✅
 - Enables firewall for all profiles
@@ -49,7 +49,7 @@
 - Remote Desktop/Assistance disable
 - Windows Defender configuration
 - LSA protection
-- Anonymous access and LM/NTLM hardening (STIG: RestrictNullSessAccess, RestrictRemoteSAM, NoLMHash, LmCompatibilityLevel 5, NTLM minimum session security)
+- Anonymous access, LM/NTLM and Kerberos hardening (STIG: RestrictNullSessAccess, RestrictRemoteSAM, NoLMHash, LmCompatibilityLevel 5, NTLM minimum session security, AES-only Kerberos; RestrictRemoteSAM and Kerberos skipped on a domain controller)
 - AutoRun/AutoPlay disable
 - Memory protection
 

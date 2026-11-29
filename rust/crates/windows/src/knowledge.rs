@@ -19,6 +19,7 @@
 //! contradictory mappings, malformed registry paths, values that do not parse.
 //! A table is the one kind of code where a typo compiles perfectly.
 
+use crate::registry_ops::DomainRole;
 use std::fmt;
 
 /// The data and type of one registry value.
@@ -65,6 +66,35 @@ impl fmt::Display for RegValue {
     }
 }
 
+/// What a row does on a domain controller. Almost every row is `Same`; the
+/// exceptions are settings DISA scopes to member servers, or values a DC
+/// needs for its own protocols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnDomainController {
+    /// Write the row's value on every host.
+    Same,
+    /// Leave the value alone on a DC, for this reason (it lands in the ledger).
+    Skip(&'static str),
+    /// Write this value on a DC instead, with its own ledger description.
+    Use {
+        value: RegValue,
+        description: &'static str,
+    },
+}
+
+/// What to do with one row on this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowPlan {
+    Apply(RegistrySetting),
+    Skip(&'static str),
+}
+
+/// Why a domain-controller-sensitive row is left alone when the role is
+/// unknown: writing the member value could break a DC, and writing the DC
+/// value could open anonymous pipes on a workstation.
+pub const UNKNOWN_ROLE_WHY: &str =
+    "could not read ProductType, so this host may be a domain controller; left as it is";
+
 /// One registry value that security hardening sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegistrySetting {
@@ -74,6 +104,9 @@ pub struct RegistrySetting {
     /// The description is not decoration - it rides along into the remediation
     /// ledger so a reader does not have to know what `fDenyTSConnections` means.
     pub description: &'static str,
+    /// What the row does on a domain controller. `Same` unless a builder
+    /// below says otherwise.
+    pub domain_controller: OnDomainController,
 }
 
 impl RegistrySetting {
@@ -89,6 +122,7 @@ impl RegistrySetting {
             name,
             value: RegValue::Dword(value),
             description,
+            domain_controller: OnDomainController::Same,
         }
     }
 
@@ -104,6 +138,7 @@ impl RegistrySetting {
             name,
             value: RegValue::Sz(value),
             description,
+            domain_controller: OnDomainController::Same,
         }
     }
 
@@ -119,6 +154,48 @@ impl RegistrySetting {
             name,
             value: RegValue::MultiSz(values),
             description,
+            domain_controller: OnDomainController::Same,
+        }
+    }
+
+    /// Leave this row alone on a domain controller, for `why`.
+    pub const fn skip_on_domain_controller(self, why: &'static str) -> Self {
+        Self {
+            domain_controller: OnDomainController::Skip(why),
+            ..self
+        }
+    }
+
+    /// Write `value` (described as `description`) on a domain controller instead.
+    pub const fn instead_on_domain_controller(
+        self,
+        value: RegValue,
+        description: &'static str,
+    ) -> Self {
+        Self {
+            domain_controller: OnDomainController::Use { value, description },
+            ..self
+        }
+    }
+
+    /// Resolve the row for a host with this role. Off a DC the row is
+    /// applied exactly as written. With an unknown role a row that differs on
+    /// a DC is skipped rather than guessed at (see `UNKNOWN_ROLE_WHY`).
+    pub fn plan_for(&self, role: DomainRole) -> RowPlan {
+        match (role, self.domain_controller) {
+            (_, OnDomainController::Same) | (DomainRole::NotDomainController, _) => {
+                RowPlan::Apply(*self)
+            }
+            (DomainRole::Unknown, _) => RowPlan::Skip(UNKNOWN_ROLE_WHY),
+            (DomainRole::DomainController, OnDomainController::Skip(why)) => RowPlan::Skip(why),
+            (DomainRole::DomainController, OnDomainController::Use { value, description }) => {
+                RowPlan::Apply(RegistrySetting {
+                    value,
+                    description,
+                    domain_controller: OnDomainController::Same,
+                    ..*self
+                })
+            }
         }
     }
 }
@@ -305,8 +382,9 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
     // README-gated: these change how a peer authenticates, not whether SMB
     // or RDP runs, and every client since Windows Vista already meets them.
     // Most are the Windows 11 default and only undo a value the image
-    // author weakened. See docs/ARCHITECTURE.md §4.7. Kerberos AES-only
-    // (WN11-SO-000190) is deferred: it needs domain-controller detection.
+    // author weakened. See docs/ARCHITECTURE.md §4.7. Two rows
+    // are skipped on a domain controller (P2): RestrictRemoteSAM and Kerberos
+    // AES-only.
     // STIG: WN11-SO-000165
     // Anonymous only; authenticated access to a required share is
     // unaffected. The audit task empties NullSessionShares/Pipes.
@@ -319,11 +397,15 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
     // STIG: WN11-SO-000167
     // The descriptor Windows already enforces when the value is absent
     // (Administrators only); written so a planted, looser one is replaced.
+    // DISA scopes it to member servers (WN19/22-MS-000060).
     RegistrySetting::sz(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
         "RestrictRemoteSAM",
         "O:BAG:BAD:(A;;RC;;;BA)",
         "Restrict remote SAM calls to Administrators",
+    )
+    .skip_on_domain_controller(
+        "DISA scopes RestrictRemoteSAM to member servers (WN22-MS-000060); on a DC it refuses non-admin SAMR lookups",
     ),
     // STIG: WN11-SO-000195
     // Takes effect at each account's next password change.
@@ -386,6 +468,20 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
         "LDAPClientIntegrity",
         1,
         "LDAP client negotiates signing",
+    ),
+    // STIG: WN11-SO-000190
+    // AES128, AES256 and future types; no DES or RC4. Kerberos runs only in a
+    // domain, so a standalone image sees no change. Skipped on a DC, where an
+    // account with only RC4 keys (an old krbtgt, an upgraded domain) would
+    // stop getting tickets.
+    RegistrySetting::dword(
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters",
+        "SupportedEncryptionTypes",
+        0x7fff_fff8,
+        "Kerberos: AES only (no DES or RC4)",
+    )
+    .skip_on_domain_controller(
+        "Kerberos AES-only would refuse tickets to RC4-only accounts on a domain controller",
     ),
     // LSASS Auditing
     RegistrySetting::dword(
@@ -685,13 +781,19 @@ mod tests {
     /// Every row, rendered. A row added, removed or changed shows up as a
     /// snapshot diff, so a table edit is reviewed as data rather than lost in
     /// a large hunk. Taken before the tuple-to-struct conversion, and
-    /// unchanged by it.
+    /// unchanged by it. A domain-controller rule is appended only for rows
+    /// that have one.
     #[test]
     fn every_registry_row_is_pinned_by_the_snapshot() {
         let mut rendered = format!("{} rows\n", REGISTRY_SETTINGS.len());
         for s in REGISTRY_SETTINGS {
+            let dc = match s.domain_controller {
+                OnDomainController::Same => String::new(),
+                OnDomainController::Skip(_) => " | on a DC: skipped".to_string(),
+                OnDomainController::Use { value, .. } => format!(" | on a DC: {value}"),
+            };
             rendered.push_str(&format!(
-                "{}\\{} = {} | {}\n",
+                "{}\\{} = {} | {}{dc}\n",
                 s.path, s.name, s.value, s.description
             ));
         }
@@ -724,13 +826,103 @@ mod tests {
         for s in REGISTRY_SETTINGS {
             let p = registry_row_problems(s);
             assert!(p.is_empty(), "{}\\{}: {}", s.path, s.name, p.join("; "));
+            for role in ALL_ROLES {
+                if let RowPlan::Apply(a) = s.plan_for(role) {
+                    let p = registry_row_problems(&a);
+                    assert!(
+                        p.is_empty(),
+                        "{}\\{} as {role:?}: {}",
+                        s.path,
+                        s.name,
+                        p.join("; ")
+                    );
+                }
+            }
         }
+    }
+
+    const ALL_ROLES: [DomainRole; 3] = [
+        DomainRole::DomainController,
+        DomainRole::NotDomainController,
+        DomainRole::Unknown,
+    ];
+
+    /// Pins "off a DC, nothing changes".
+    #[test]
+    fn off_a_domain_controller_every_row_applies_exactly_as_written() {
+        for s in REGISTRY_SETTINGS {
+            assert_eq!(
+                s.plan_for(DomainRole::NotDomainController),
+                RowPlan::Apply(*s),
+                "{}\\{}",
+                s.path,
+                s.name
+            );
+        }
+    }
+
+    #[test]
+    fn on_a_domain_controller_only_remote_sam_and_kerberos_are_skipped() {
+        let mut skipped: Vec<&str> = Vec::new();
+        for s in REGISTRY_SETTINGS {
+            match s.plan_for(DomainRole::DomainController) {
+                RowPlan::Skip(_) => skipped.push(s.name),
+                plan => assert_eq!(plan, RowPlan::Apply(*s), "{}", s.name),
+            }
+        }
+        skipped.sort_unstable();
+        assert_eq!(skipped, ["RestrictRemoteSAM", "SupportedEncryptionTypes"]);
+    }
+
+    #[test]
+    fn an_unknown_role_skips_exactly_the_rows_that_differ_on_a_domain_controller() {
+        for s in REGISTRY_SETTINGS {
+            let plan = s.plan_for(DomainRole::Unknown);
+            if s.domain_controller == OnDomainController::Same {
+                assert_eq!(plan, RowPlan::Apply(*s), "{}", s.name);
+            } else {
+                assert_eq!(plan, RowPlan::Skip(UNKNOWN_ROLE_WHY), "{}", s.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_domain_controller_value_is_written_only_on_a_domain_controller() {
+        let row = RegistrySetting::multi_sz(r"HKLM\K", "P", &[], "none")
+            .instead_on_domain_controller(RegValue::MultiSz(&["x"]), "dc set");
+        assert_eq!(
+            row.plan_for(DomainRole::NotDomainController),
+            RowPlan::Apply(row)
+        );
+        assert_eq!(
+            row.plan_for(DomainRole::Unknown),
+            RowPlan::Skip(UNKNOWN_ROLE_WHY)
+        );
+        let RowPlan::Apply(a) = row.plan_for(DomainRole::DomainController) else {
+            panic!("a DC row with a DC value must apply");
+        };
+        assert_eq!(a.value, RegValue::MultiSz(&["x"]));
+        assert_eq!(a.description, "dc set");
+        assert_eq!((a.path, a.name), (row.path, row.name));
+        assert_eq!(a.domain_controller, OnDomainController::Same);
+    }
+
+    #[test]
+    fn kerberos_allows_aes_and_refuses_des_and_rc4() {
+        let v = dword_named("SupportedEncryptionTypes");
+        assert_eq!(
+            v & 0x7,
+            0,
+            "DES_CBC_CRC, DES_CBC_MD5 and RC4_HMAC must be off"
+        );
+        assert_eq!(v & 0x18, 0x18, "AES128 and AES256 must stay allowed");
     }
 
     /// The WG01 rows as the Windows 11 V2R11 check text states them: STIG id,
     /// path and name in the STIG's own spelling (so the lookup must ignore
     /// case, as Windows does), and the value the check gives. WN11-SO-000190
-    /// (Kerberos AES-only) is deferred until domain controllers are detected.
+    /// was added by P2, and is skipped on a domain
+    /// controller.
     const WG01_STIG_ROWS: &[(&str, &str, &str, RegValue)] = &[
         (
             "WN11-SO-000060",
@@ -761,6 +953,12 @@ mod tests {
             r"HKLM\SYSTEM\CurrentControlSet\Control\LSA\pku2u",
             "AllowOnlineID",
             RegValue::Dword(0),
+        ),
+        (
+            "WN11-SO-000190",
+            r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters",
+            "SupportedEncryptionTypes",
+            RegValue::Dword(2147483640),
         ),
         (
             "WN11-SO-000195",
@@ -813,11 +1011,11 @@ mod tests {
 
     #[test]
     fn every_wg01_stig_rule_is_set_to_the_value_its_check_reads() {
-        assert_eq!(WG01_STIG_ROWS.len(), 10);
+        assert_eq!(WG01_STIG_ROWS.len(), 11);
         let mut ids: Vec<_> = WG01_STIG_ROWS.iter().map(|r| r.0).collect();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 10, "STIG ids must be unique");
+        assert_eq!(ids.len(), 11, "STIG ids must be unique");
         for (id, path, name, want) in WG01_STIG_ROWS {
             assert_eq!(
                 row(path, name).map(|s| s.value),

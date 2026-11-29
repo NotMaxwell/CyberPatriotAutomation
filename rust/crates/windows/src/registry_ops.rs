@@ -12,7 +12,7 @@
 use pinnacle_core::command;
 use pinnacle_core::remediation;
 
-use crate::knowledge::{RegValue, RegistrySetting};
+use crate::knowledge::{RegValue, RegistrySetting, RowPlan};
 use std::fmt;
 use std::future::Future;
 use std::sync::{Mutex, PoisonError};
@@ -179,6 +179,37 @@ pub async fn apply_setting(setting: &RegistrySetting) -> Result<(), String> {
         RegValue::Sz(s) => set_string_because(setting.path, setting.name, s, why).await,
         RegValue::MultiSz(items) => {
             set_multi_string_because(setting.path, setting.name, items, why).await
+        }
+    }
+}
+
+/// What happened to one table row on this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowOutcome {
+    /// Written (or already compliant) as this setting, which carries the
+    /// domain-controller value and description when they differ.
+    Applied(RegistrySetting),
+    /// Deliberately left alone, for this reason (already in the ledger).
+    Skipped(&'static str),
+}
+
+/// Apply one row as it should be on a host with this role. A row the role
+/// rules out is recorded as Skipped with its reason, never silently dropped.
+pub async fn apply_setting_for(
+    setting: &RegistrySetting,
+    role: DomainRole,
+) -> Result<RowOutcome, String> {
+    match setting.plan_for(role) {
+        RowPlan::Apply(applied) => apply_setting(&applied)
+            .await
+            .map(|()| RowOutcome::Applied(applied)),
+        RowPlan::Skip(why) => {
+            remediation::record_skipped(
+                &format!("{}\\{}", setting.path, setting.name),
+                &format!("{} ({})", setting.value, setting.description),
+                why,
+            );
+            Ok(RowOutcome::Skipped(why))
         }
     }
 }
@@ -375,6 +406,48 @@ pub async fn read_value(key: &str, name: &str) -> Option<RegState> {
         }
         parse_reg_query_value(&output, name)
     }
+}
+
+/// Where Windows says what kind of installation this is.
+pub const PRODUCT_OPTIONS_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\ProductOptions";
+
+/// What `ProductType` says this host is. Three-valued on purpose: a read
+/// that failed must not pass for "not a domain controller", or the rows
+/// that break a DC would be written on one whose registry we could not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DomainRole {
+    /// `LanmanNT`.
+    DomainController,
+    /// `WinNT` (workstation) or `ServerNT` (member or standalone server).
+    NotDomainController,
+    /// Unreadable, absent, not a REG_SZ, or a value Windows does not write.
+    Unknown,
+}
+
+/// Decide the role from the typed `ProductType` read. Pure, so the decision
+/// is tested on Linux. Absent counts as Unknown: every install has the value,
+/// and the reg.exe fallback cannot tell absent from denied.
+pub fn domain_role_from(product_type: Option<&RegState>) -> DomainRole {
+    let Some(RegState::Sz(t)) = product_type else {
+        return DomainRole::Unknown;
+    };
+    let t = t.trim();
+    if t.eq_ignore_ascii_case("LanmanNT") {
+        DomainRole::DomainController
+    } else if t.eq_ignore_ascii_case("WinNT") || t.eq_ignore_ascii_case("ServerNT") {
+        DomainRole::NotDomainController
+    } else {
+        DomainRole::Unknown
+    }
+}
+
+/// Read `ProductType` and decide the role. Read-only.
+pub async fn domain_role() -> DomainRole {
+    domain_role_from(
+        read_value(PRODUCT_OPTIONS_KEY, "ProductType")
+            .await
+            .as_ref(),
+    )
 }
 
 /// Does a REG_DWORD hold an expected value?
@@ -892,5 +965,60 @@ mod tests {
         assert!(reg_add_multi_sz_data(&["say \"hi\""]).is_err());
         assert!(reg_add_multi_sz_data(&["a\\0b"]).is_err());
         assert!(reg_add_multi_sz_data(&["a\0b"]).is_err());
+    }
+
+    #[test]
+    fn only_lanmannt_is_a_domain_controller() {
+        assert_eq!(
+            domain_role_from(Some(&RegState::Sz("LanmanNT".into()))),
+            DomainRole::DomainController
+        );
+        assert_eq!(
+            domain_role_from(Some(&RegState::Sz(" lanmannt ".into()))),
+            DomainRole::DomainController
+        );
+    }
+
+    #[test]
+    fn workstations_and_member_servers_are_not_domain_controllers() {
+        for t in ["WinNT", "ServerNT", "servernt"] {
+            assert_eq!(
+                domain_role_from(Some(&RegState::Sz(t.into()))),
+                DomainRole::NotDomainController,
+                "{t}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unreadable_product_type_is_not_taken_for_a_workstation() {
+        let cases: [(Option<RegState>, &str); 6] = [
+            (None, "a failed read"),
+            (Some(RegState::Absent), "an absent value"),
+            (Some(RegState::Dword(1)), "a DWORD"),
+            (Some(RegState::Sz(String::new())), "an empty string"),
+            (Some(RegState::Sz("Enterprise".into())), "an unknown string"),
+            (Some(RegState::Other("REG_BINARY".into())), "a binary value"),
+        ];
+        for (state, what) in cases {
+            assert_eq!(
+                domain_role_from(state.as_ref()),
+                DomainRole::Unknown,
+                "{what}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_row_skipped_on_a_domain_controller_is_never_written() {
+        let row = RegistrySetting::dword(r"HKLM\K", "V", 1, "d").skip_on_domain_controller("why");
+        assert_eq!(
+            apply_setting_for(&row, DomainRole::DomainController).await,
+            Ok(RowOutcome::Skipped("why"))
+        );
+        assert_eq!(
+            apply_setting_for(&row, DomainRole::Unknown).await,
+            Ok(RowOutcome::Skipped(crate::knowledge::UNKNOWN_ROLE_WHY))
+        );
     }
 }
