@@ -259,6 +259,14 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
         255,
         "Disable AutoRun for all drives",
     ),
+    // STIG: WN11-CC-000180
+    // MTP devices (phones, cameras), which NoDriveTypeAutoRun does not cover.
+    RegistrySetting::dword(
+        r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer",
+        "NoAutoplayfornonVolume",
+        1,
+        "Disable AutoPlay for non-volume devices",
+    ),
     // Remote Desktop Disable
     RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server",
@@ -271,6 +279,17 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
         "fAllowToGetHelp",
         0,
         "Disable Remote Assistance",
+    ),
+    // STIG: WN11-CC-000155
+    // The policy form, which the STIG reads and which wins over the row
+    // above. Remote Assistance, not Remote Desktop: it is deliberately not
+    // in REMOTE_DESKTOP_VALUES, so it applies even when the README requires
+    // RDP.
+    RegistrySetting::dword(
+        r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services",
+        "fAllowToGetHelp",
+        0,
+        "Disable solicited Remote Assistance (policy)",
     ),
     RegistrySetting::dword(
         r"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server",
@@ -482,6 +501,17 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
     .skip_on_domain_controller(
         "Kerberos AES-only would refuse tickets to RC4-only accounts on a domain controller",
     ),
+    // Credential protection (STIG WG02).
+    // STIG: WN11-CC-000038
+    // The Windows default since 8.1: LSASS keeps no plaintext copy of the
+    // logon password for WDigest. A planted 1 is how credential dumpers
+    // get cleartext passwords.
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest",
+        "UseLogonCredential",
+        0,
+        "WDigest: do not keep plaintext logon credentials",
+    ),
     // LSASS Auditing
     RegistrySetting::dword(
         r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\LSASS.exe",
@@ -495,6 +525,15 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
         "ClearPageFileAtShutdown",
         1,
         "Clear page file at shutdown",
+    ),
+    // STIG: WN11-00-000150
+    // Read at boot, so it takes effect after a restart; the ledger proves
+    // the value, which is what the STIG checks.
+    RegistrySetting::dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel",
+        "DisableExceptionChainValidation",
+        0,
+        "Enable SEHOP (exception handler overwrite protection)",
     ),
     // Crash Dump Disable
     RegistrySetting::dword(
@@ -567,6 +606,32 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
         1,
         "Enable Do Not Track",
     ),
+    // Windows Installer (STIG WG02). All three are the defaults when absent;
+    // written so a planted policy cannot turn MSI installs into SYSTEM.
+    // STIG: WN11-CC-000315
+    // Installer elevates only when both HKLM and HKCU say 1, so HKLM 0
+    // closes it whatever the user hive holds.
+    RegistrySetting::dword(
+        r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer",
+        "AlwaysInstallElevated",
+        0,
+        "Windows Installer: never install with elevated privileges",
+    ),
+    // STIG: WN11-CC-000310
+    RegistrySetting::dword(
+        r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer",
+        "EnableUserControl",
+        0,
+        "Windows Installer: users cannot change install options",
+    ),
+    // STIG: WN11-CC-000320
+    // The STIG also accepts the value absent; 0 is the policy's Disabled.
+    RegistrySetting::dword(
+        r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer",
+        "SafeForScripting",
+        0,
+        "Windows Installer: keep the prompt for web-based installs",
+    ),
     // Disable Remote Shell
     RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service\WinRS",
@@ -574,7 +639,9 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
         0,
         "Disable remote shell",
     ),
-    // WinRM: no cleartext, no Basic auth, on either side of the connection
+    // WinRM: no cleartext, no Basic auth, on either side of the connection;
+    // no stored RunAs credentials, no client Digest (STIG WG02). Not
+    // README-gated: none of these stops WinRM running or listening.
     RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service",
         "AllowUnencryptedTraffic",
@@ -587,6 +654,15 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
         0,
         "Disallow Basic authentication (service)",
     ),
+    // STIG: WN11-CC-000355
+    // Refuses to keep RunAs credentials for WinRM plug-ins; the service
+    // keeps running.
+    RegistrySetting::dword(
+        r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service",
+        "DisableRunAs",
+        1,
+        "WinRM service does not store RunAs credentials",
+    ),
     RegistrySetting::dword(
         r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Client",
         "AllowUnencryptedTraffic",
@@ -598,6 +674,15 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
         "AllowBasic",
         0,
         "Disallow Basic authentication (client)",
+    ),
+    // STIG: WN11-CC-000360
+    // Client side only: this host does not offer Digest when it connects
+    // out. The WinRM service here does not accept Digest anyway.
+    RegistrySetting::dword(
+        r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Client",
+        "AllowDigest",
+        0,
+        "Disallow Digest authentication (client)",
     ),
 ];
 
@@ -1044,6 +1129,115 @@ mod tests {
                 v & 0x0008_0000 != 0,
                 "{name}: NTLMv2 session security missing"
             );
+        }
+    }
+
+    /// The WG02 rows as the Windows 11 V2R11 check text states them: STIG id,
+    /// path and name in the STIG's own spelling (so the lookup must ignore case,
+    /// as Windows does), and the value the check gives.
+    const WG02_STIG_ROWS: &[(&str, &str, &str, RegValue)] = &[
+        (
+            "WN11-00-000150",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel",
+            "DisableExceptionChainValidation",
+            RegValue::Dword(0),
+        ),
+        (
+            "WN11-CC-000038",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\Wdigest",
+            "UseLogonCredential",
+            RegValue::Dword(0),
+        ),
+        (
+            "WN11-CC-000155",
+            r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services",
+            "fAllowToGetHelp",
+            RegValue::Dword(0),
+        ),
+        (
+            "WN11-CC-000180",
+            r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer",
+            "NoAutoplayfornonVolume",
+            RegValue::Dword(1),
+        ),
+        (
+            "WN11-CC-000310",
+            r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer",
+            "EnableUserControl",
+            RegValue::Dword(0),
+        ),
+        (
+            "WN11-CC-000315",
+            r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer",
+            "AlwaysInstallElevated",
+            RegValue::Dword(0),
+        ),
+        (
+            "WN11-CC-000320",
+            r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer",
+            "SafeForScripting",
+            RegValue::Dword(0),
+        ),
+        (
+            "WN11-CC-000355",
+            r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service",
+            "DisableRunAs",
+            RegValue::Dword(1),
+        ),
+        (
+            "WN11-CC-000360",
+            r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Client",
+            "AllowDigest",
+            RegValue::Dword(0),
+        ),
+    ];
+
+    #[test]
+    fn every_wg02_stig_rule_is_set_to_the_value_its_check_reads() {
+        assert_eq!(WG02_STIG_ROWS.len(), 9);
+        let mut ids: Vec<_> = WG02_STIG_ROWS.iter().map(|r| r.0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 9, "STIG ids must be unique");
+        for (id, path, name, want) in WG02_STIG_ROWS {
+            assert_eq!(
+                row(path, name).map(|s| s.value),
+                Some(*want),
+                "{id}: {path}\\{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_assistance_stays_off_on_both_keys_when_the_readme_requires_remote_desktop() {
+        for path in [
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server",
+            r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services",
+        ] {
+            assert_eq!(
+                row(path, "fAllowToGetHelp").map(|s| s.value),
+                Some(RegValue::Dword(0)),
+                "{path}"
+            );
+        }
+        for (_, _, name, _) in WG02_STIG_ROWS {
+            assert!(
+                !REMOTE_DESKTOP_VALUES
+                    .iter()
+                    .any(|v| v.eq_ignore_ascii_case(name)),
+                "{name} would be skipped when the README requires RDP, but WG02 rows are not README-gated"
+            );
+        }
+    }
+
+    #[test]
+    fn the_wg02_rows_apply_the_same_on_every_domain_role() {
+        for (id, path, name, _) in WG02_STIG_ROWS {
+            let s = row(path, name).unwrap();
+            assert_eq!(s.domain_controller, OnDomainController::Same, "{id}");
+            for role in ALL_ROLES {
+                assert_eq!(s.plan_for(role), RowPlan::Apply(*s), "{id} as {role:?}");
+            }
         }
     }
 
