@@ -42,6 +42,18 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.32.2
+
+### Fixed
+
+- **Linux: the account-permissions key-file check never opens a device
+  (STIG UG02e).** A key file is judged by a `stat` of its path before anything
+  opens it. A symlink to a device such as `/dev/watchdog` (which can arm a
+  reboot on open) is counted as keys and is never opened. Directories, FIFOs
+  and oversized files are handled the same way. Only a small regular file is
+  opened, and the post-open `fstat` stays as the race guard. Which accounts get
+  nologin is unchanged.
+
 ## 1.32.1
 
 ### Fixed
