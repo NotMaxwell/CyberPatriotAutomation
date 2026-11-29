@@ -42,6 +42,20 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.29.0
+
+### Added
+
+- **Windows: LSA, anonymous-access and NTLM registry settings (STIG WG01).**
+  Ten `REGISTRY_SETTINGS` rows, 46 to 56 in total. They cover null-session
+  restrictions (`RestrictNullSessAccess`, `RestrictRemoteSAM`), refusing LM
+  hashes and LM/NTLMv1 replies (`NoLMHash`, `LmCompatibilityLevel=5`,
+  `allownullsessionfallback=0`), NTLMv2 session security minimums, and the
+  Netlogon `RequireStrongKey` and LDAP client-signing values. Most already
+  match the Windows 11 defaults and only undo a weakened value. None is
+  README-gated, and none stops SMB or RDP. Kerberos AES-only (SO-000190) is
+  deferred to P2, which needs domain-controller detection.
+
 ## 1.28.0
 
 ### Added
