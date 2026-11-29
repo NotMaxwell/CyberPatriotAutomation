@@ -42,6 +42,18 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.31.0
+
+### Added
+
+- **Windows: domain-controller detection (STIG P2).** `ProductType` is read
+  once per apply loop into a three-valued role (DC / not a DC / unknown). On a
+  DC, `NullSessionPipes` keeps the DC set (`netlogon`, `samr`, `lsarpc`)
+  instead of an empty list, and the RestrictRemoteSAM row is skipped, since
+  DISA scopes it to member servers. The new WN11-SO-000190 Kerberos AES-only
+  row is skipped on a DC or when the role is unknown. Off a DC, behaviour is
+  unchanged.
+
 ## 1.30.0
 
 ### Changed
