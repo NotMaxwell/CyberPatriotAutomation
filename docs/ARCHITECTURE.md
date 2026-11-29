@@ -263,7 +263,7 @@ is no row for it — and a test asserts that.
 | Flag | Task | Mechanism |
 |---|---|---|
 | `--password-policy`, `-p` | Password Policy | `pwquality.conf`, `faillock.conf`; `pam_faillock` and `pam_pwhistory` as `pam-auth-update` profiles (`pam_ops`); then `nullok` stripped and `minlen`/`remember` set on the `common-password` lines |
-| `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` and `ALL ALL=…` rules (`sudo_ops`), uid-0 and display-manager audit; locks every blank-password shadow entry (root only when blank, never expired); reads the README's administrator list when given, only to narrow who counts as the admin who keeps sudo |
+| `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` and `ALL ALL=…` rules (`sudo_ops`), system-account shells (`usermod --shell`), `useradd -D -f 35`, duplicate-uid and display-manager audit; locks every blank-password shadow entry (root only when blank, never expired); reads the README's administrator list when given, only to narrow who counts as the admin who keeps sudo |
 | `--user-management`, `-u` | User Management | `useradd`, `userdel`, `groupadd`, `gpasswd`; README group requirements; people hidden below uid 1000; refuses to delete or demote when the README parsed no accounts / administrators |
 | `--service-management`, `-s` | Service Management | `systemctl` mask/enable |
 | `--audit-policy`, `-t` | Audit Policy | `auditd`, `rsyslog`, `rules.d` |
@@ -376,10 +376,10 @@ like `passwd -l`): an expiry makes pam_unix's account stage reject them, which
 stops their cron jobs, and daemons never authenticate with a password anyway.
 The invoking `$SUDO_USER` and a display-manager auto-login account (GDM or
 LightDM) are never locked, only reported with a "set a password by hand" note.
-Root, any other uid-0 account and any account with full sudo are locked only while `usable_sudo_admins`
-confirms a person with a password keeps sudo, the same guard as the everyone
-rule; an empty set, an unreadable `/etc/shadow` or untrusted sudoers all mean
-"report, don't lock". A shadow entry with no `/etc/passwd` record is reported
+Root, any other uid-0 account and any account with full sudo are locked only
+while `usable_sudo_admins` confirms a person with a password keeps sudo, the
+same guard as the everyone rule; an empty set, an unreadable `/etc/shadow` or
+untrusted sudoers all mean "report, don't lock". A shadow entry with no `/etc/passwd` record is reported
 (check with `pwck`), and a name `usermod` can't take safely is reported too.
 Both guards count `/etc/sudoers.d/*` only when `/etc/sudoers` includes the
 directory (`sudo_ops::read_by_sudo`), since an admin found in a file sudo never
@@ -396,6 +396,30 @@ README whose administrator list parsed empty (a failed parse, as User
 Management treats it), both guards count the machine's admins as before. The
 README only removes evidence: it never makes this task lock, delete or
 demote anything it otherwise wouldn't.
+
+**System accounts lose their shells; people keep theirs.** UBTU-22-412040
+selects with the STIG's own awk: uid 1 to 999, shell not ending in `nologin`
+or `false` (so `/bin/bash`, `/bin/sh`, `/bin/true` and an empty field all
+count), names other than `halt`, `sync` and `shutdown`. Those get
+`/usr/sbin/nologin` through `usermod --shell`, proved by reading
+`/etc/passwd` back (`user_ops::set_shell`). Every account a human may log in
+through is reported instead: people hiding below uid 1000
+(`Account::is_hidden_human`, which User Management decides with the README),
+admins (`ADMIN_GROUPS` members and full sudo), the invoking `$SUDO_USER` and
+auto-login accounts, names `usermod` can't take safely, and restricted shells
+a service may rely on (`git-shell`, `rssh`, `scponly`, `sftp-server`). Names
+the README authorises (`readme_accounts`) are exempt too, since a README may
+list an account below uid 1000 whose home is outside `/home`. The admin
+exemption is deliberately not narrowed to README admins: narrowing an
+exemption would give nologin to more accounts, so the README can only stop a
+shell change, never cause one. `postgres` gets nologin on purpose: it keeps
+`sudo -u postgres` and its systemd unit, but not `su - postgres`, which is the
+STIG's intent. UBTU-22-411035 runs `useradd -D -f 35`, the STIG's own fix,
+not the generic writer: `file_ops` would write `INACTIVE = 35`, which useradd's
+parser ignores, so the read-back parses the way useradd does (`INACTIVE=` with
+no spaces, last wins). It only affects accounts created later. Duplicate uids
+(UBTU-22-411015) are reported, never renumbered, since that orphans every file
+the account owns.
 
 **The boot changes leave reboot and the GUI login alone.** Masking
 `ctrl-alt-del.target` shadows the alias name only, so `reboot.target` (used by
