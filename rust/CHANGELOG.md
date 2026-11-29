@@ -52,6 +52,29 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.37.0
+
+### Added
+
+- **Ubuntu 22.04 APT signing, cleanup and ufw (STIG UG04b).** Software Updates
+  writes `APT::Get::AllowUnauthenticated "false"` to `99-pinnacle.conf` and
+  rewrites any contrary active line in the other apt config files, so unsigned
+  package sources are refused (UBTU-22-214010). The two `Remove-Unused-*` keys
+  are set in `50unattended-upgrades` only when that file exists after the
+  install (UBTU-22-214015). A missing `ufw` is now installed through
+  `apt::install` before any rule is added, and it is left disabled
+  (UBTU-22-251010).
+- **Firewall ports for every README-critical service (UG04b).** Each critical
+  service and its `SERVICE_DEPENDENCIES` gets its ports opened before ufw is
+  enabled. NFS opens 2049 and rpcbind's 111; NFSv3 dynamic-port daemons are not
+  opened.
+
+### Fixed
+
+- **A dry run of Software Updates no longer runs `apt-get update` (UG04b).**
+  The refresh is a write to the package lists, so it was running under
+  `--dry-run`, which must never write.
+
 ## 1.36.0
 
 ### Added
