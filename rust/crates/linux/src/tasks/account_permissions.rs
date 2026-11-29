@@ -19,31 +19,36 @@
 //! an expiry would stop their cron jobs. The invoking `$SUDO_USER` and a
 //! display-manager auto-login account are reported, never locked, and root and
 //! accounts with full sudo are locked only while a person admin with a password
-//! remains.
+//! remains. When the
+//! README names administrators, only they count as that admin.
 //!
 //! A sudoers rule that gives *every* account full sudo (`ALL ALL=(ALL) ALL`) is
 //! commented out, but only while a person admin with a password (and the
-//! invoking `$SUDO_USER`) would keep sudo; otherwise it is reported and kept.
+//! invoking `$SUDO_USER`) would keep sudo (only a README administrator, when the README names any);
+//! otherwise it is reported and kept.
 //!
 //! Display-manager auto-login is reported, not changed: the README usually
-//! says the primary account auto-logs in on purpose, and this task runs without
-//! the README. LightDM guest sessions are turned off, because no README wants
+//! says the primary account auto-logs in on purpose, and the README parser doesn't
+//! read that wording. LightDM guest sessions are turned off, because no README wants
 //! an anonymous login and the round scores "Guest account is disabled".
 //!
-//! Unlike User Management, this task acts without a README - which is why it is
-//! careful to change only things that are wrong on any image, and to *report*
+//! Unlike User Management, this task needs no README. Given one, it uses only
+//! the administrator list, to narrow who counts as an admin who keeps sudo,
+//! never to delete or demote anyone. That is why it is careful to change only things that are wrong on any image, and to *report*
 //! rather than act where a legitimate configuration exists. A second uid 0
 //! account is reported, not deleted: it may be the image's own administrator,
 //! and removing the only account someone can log in as would end the round.
 
-use pinnacle_core::models::{SystemInfo, TaskResult};
+use pinnacle_core::models::{ReadmeData, SystemInfo, TaskResult};
 use pinnacle_core::task::Task;
 use pinnacle_core::{impl_task_meta, remediation, ui};
 
 use crate::knowledge::SYSTEM_ACCOUNTS;
 use crate::sudo_ops;
+use crate::tasks::user_management::{self, Authorised};
 use crate::user_ops::{self, Account};
 use async_trait::async_trait;
+use std::collections::HashSet;
 
 /// The ageing this task applies to every human account, matching
 /// `login.defs` as set by Security Hardening. `login.defs` governs accounts
@@ -57,6 +62,7 @@ pub struct AccountPermissionsTask {
     name: String,
     description: String,
     dry_run: bool,
+    readme_data: Option<ReadmeData>,
 }
 
 impl AccountPermissionsTask {
@@ -65,7 +71,14 @@ impl AccountPermissionsTask {
             name: "Account Permissions".to_string(),
             description: "Passwordless logins, duplicate root, password ageing".to_string(),
             dry_run: false,
+            readme_data: None,
         }
+    }
+
+    /// The README, when one is loaded. Used only to narrow who counts as an
+    /// admin who keeps sudo; nothing is deleted or demoted because of it.
+    pub fn set_readme_data(&mut self, data: ReadmeData) {
+        self.readme_data = Some(data);
     }
 }
 
@@ -136,14 +149,30 @@ pub fn full_sudo_accounts(
         .collect()
 }
 
+/// Who the README authorises, once it can be trusted: `None` with no README,
+/// or when it names no administrator. Every README names one, so an empty
+/// set means the parse failed, and acting on it would treat every admin on
+/// the image as unauthorised (the rule User Management's
+/// `accounts_to_remove` follows). Names are lowercase.
+pub fn readme_accounts(readme: Option<&ReadmeData>) -> Option<Authorised> {
+    let authorised = user_management::authorised_from(readme?);
+    (!authorised.admins.is_empty()).then_some(authorised)
+}
+
 /// Person admins who can use sudo with their password (is_person, can_log_in,
 /// shadow "set", full sudo). Err when that can't be known: sudoers can't be
 /// fully understood, or /etc/shadow is unreadable. Ok may be empty.
+///
+/// `readme_admins` is the README's administrators from [`readme_accounts`]:
+/// when given, only they count. An admin the README doesn't name is about to
+/// be demoted or deleted by User Management, which runs after this task, so it
+/// is no proof that sudo survives.
 pub fn usable_sudo_admins(
     texts: &[String],
     accounts: &[Account],
     groups: &[(String, u32, Vec<String>)],
     shadow: Option<&[(String, String)]>,
+    readme_admins: Option<&HashSet<String>>,
 ) -> Result<Vec<String>, String> {
     if let Some(why) = sudo_ops::untrusted_reason(texts) {
         return Err(format!("{why}, so who keeps sudo can't be confirmed"));
@@ -158,6 +187,7 @@ pub fn usable_sudo_admins(
         .iter()
         .filter(|a| full.contains(&a.name) && a.is_person() && a.can_log_in())
         .filter(|a| shadow.iter().any(|(n, s)| *n == a.name && s == "set"))
+        .filter(|a| readme_admins.is_none_or(|r| r.contains(&a.name.to_lowercase())))
         .map(|a| a.name.clone())
         .collect())
 }
@@ -175,10 +205,15 @@ pub fn everyone_rule_verdict(
     groups: &[(String, u32, Vec<String>)],
     shadow: Option<&[(String, String)]>,
     invoking: Option<&str>,
+    readme_admins: Option<&HashSet<String>>,
 ) -> Result<Vec<String>, String> {
-    let usable = usable_sudo_admins(after, accounts, groups, shadow)?;
+    let usable = usable_sudo_admins(after, accounts, groups, shadow, readme_admins)?;
     if usable.is_empty() {
-        return Err("no person with a password would keep full sudo, so removing it could leave nobody able to use sudo".to_string());
+        return Err(if readme_admins.is_some() {
+            "no administrator the README names has a password and would keep full sudo, so removing it could leave nobody able to use sudo once User Management removes the others".to_string()
+        } else {
+            "no person with a password would keep full sudo, so removing it could leave nobody able to use sudo".to_string()
+        });
     }
     if let Some(u) = invoking
         && !full_sudo_accounts(after, accounts, groups).contains(&u.to_string())
@@ -294,6 +329,7 @@ async fn autologin_accounts() -> Vec<String> {
 async fn empty_hash_plan_now(
     accounts: &[Account],
     sudo_texts: &[(String, String)],
+    readme_admins: Option<&HashSet<String>>,
 ) -> Option<EmptyHashPlan> {
     let shadow = user_ops::read_shadow_states().await?;
     let groups = user_ops::parse_group(
@@ -306,7 +342,7 @@ async fn empty_hash_plan_now(
         .map(|(_, t)| t)
         .collect();
     let full = full_sudo_accounts(&texts, accounts, &groups);
-    let admins = usable_sudo_admins(&texts, accounts, &groups, Some(&shadow));
+    let admins = usable_sudo_admins(&texts, accounts, &groups, Some(&shadow), readme_admins);
     let mut protected: Vec<(String, String)> = Vec::new();
     if let Some(u) = invoking_user() {
         protected.push((u, "it is the account running this tool".to_string()));
@@ -664,6 +700,26 @@ impl Task for AccountPermissionsTask {
         let accounts = user_ops::accounts().await;
         let humans: Vec<&Account> = accounts.iter().filter(|a| a.is_human()).collect();
 
+        // Only the README's administrators count as admins who keep sudo: this
+        // task runs before User Management, which removes the others.
+        let readme = readme_accounts(self.readme_data.as_ref());
+        let readme_admins = readme.as_ref().map(|r| &r.admins);
+        match &readme {
+            Some(r) => {
+                let mut names: Vec<&String> = r.admins.iter().collect();
+                names.sort();
+                let names: Vec<String> = names.iter().map(|n| ui::escape(n)).collect();
+                ui::markup_line(&format!(
+                    "[dim]Counting only the README's administrators as admins who keep sudo: {}[/]",
+                    names.join(", ")
+                ));
+            }
+            None if self.readme_data.is_some() => ui::markup_line(
+                "[yellow]⚠ The README names no administrators (the parse probably failed), so the machine's own admins are counted[/]",
+            ),
+            None => {}
+        }
+
         // --- findings, reported rather than acted on ------------------------
         let doubles = duplicate_superusers(&accounts);
         for name in &doubles {
@@ -745,12 +801,13 @@ impl Task for AccountPermissionsTask {
                 &groups,
                 shadow.as_deref(),
                 invoking_user().as_deref(),
+                readme_admins,
             )
         };
 
         // --- blank-password accounts, which are acted on --------------------
         // STIG: UBTU-22-611065
-        let plan = empty_hash_plan_now(&accounts, &sudo_texts).await;
+        let plan = empty_hash_plan_now(&accounts, &sudo_texts, readme_admins).await;
         let empty = EmptyHashPlan::default();
         let (lock, lock_password, kept, orphans) = match &plan {
             Some(p) => (&p.lock, &p.lock_password, &p.kept, &p.orphans),
@@ -983,7 +1040,15 @@ impl Task for AccountPermissionsTask {
         // Protected and gated accounts are correct refusals, so only what the
         // plan would still lock counts. An unreadable shadow changed nothing.
         let sudo_texts = read_sudo_texts().await;
-        if let Some(plan) = empty_hash_plan_now(&user_ops::accounts().await, &sudo_texts).await
+        // With the same README view as execute, or a correctly kept root would
+        // read as pending.
+        let readme = readme_accounts(self.readme_data.as_ref());
+        if let Some(plan) = empty_hash_plan_now(
+            &user_ops::accounts().await,
+            &sudo_texts,
+            readme.as_ref().map(|r| &r.admins),
+        )
+        .await
             && !(plan.lock.is_empty() && plan.lock_password.is_empty())
         {
             return false;
@@ -1194,7 +1259,7 @@ AutomaticLogin=perry
         sh: Option<&[(String, String)]>,
         invoking: Option<&str>,
     ) -> Result<Vec<String>, String> {
-        everyone_rule_verdict(&[after.to_string()], accounts, groups, sh, invoking)
+        everyone_rule_verdict(&[after.to_string()], accounts, groups, sh, invoking, None)
     }
 
     #[test]
@@ -1328,7 +1393,7 @@ AutomaticLogin=perry
             "alice ALL=(ALL) !ALL\n".to_string(),
             "# disabled\n".to_string(),
         ];
-        assert!(everyone_rule_verdict(&after, &a, &g, Some(&sh), Some("alice")).is_err());
+        assert!(everyone_rule_verdict(&after, &a, &g, Some(&sh), Some("alice"), None).is_err());
     }
 
     #[test]
@@ -1526,18 +1591,142 @@ AutomaticLogin=perry
         let accounts = [person("alice", 1000, 1000, "/bin/bash")];
         let g = sudo_group(27, &["alice"]);
         let stock = [STOCK_SUDOERS.to_string()];
-        assert!(usable_sudo_admins(&stock, &accounts, &g, None).is_err());
+        assert!(usable_sudo_admins(&stock, &accounts, &g, None, None).is_err());
         let alias = ["User_Alias ADMINS = alice\n".to_string()];
         let sh = shadow(&[("alice", "set")]);
-        assert!(usable_sudo_admins(&alias, &accounts, &g, Some(&sh)).is_err());
+        assert!(usable_sudo_admins(&alias, &accounts, &g, Some(&sh), None).is_err());
         let locked = shadow(&[("alice", "locked")]);
         assert_eq!(
-            usable_sudo_admins(&stock, &accounts, &g, Some(&locked)),
+            usable_sudo_admins(&stock, &accounts, &g, Some(&locked), None),
             Ok(vec![])
         );
         assert_eq!(
-            usable_sudo_admins(&stock, &accounts, &g, Some(&sh)),
+            usable_sudo_admins(&stock, &accounts, &g, Some(&sh), None),
             Ok(names(&["alice"]))
         );
+    }
+
+    fn set(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    fn readme_with_admins(admins: &[&str], users: &[&str]) -> ReadmeData {
+        let user = |n: &&str, is_admin: bool| pinnacle_core::models::AuthorizedUser {
+            username: n.to_string(),
+            is_admin,
+            ..Default::default()
+        };
+        ReadmeData {
+            administrators: admins.iter().map(|n| user(n, true)).collect(),
+            users: users.iter().map(|n| user(n, false)).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_readme_narrows_nothing_until_it_names_an_administrator() {
+        assert!(readme_accounts(None).is_none());
+        assert!(readme_accounts(Some(&ReadmeData::default())).is_none());
+        assert!(readme_accounts(Some(&readme_with_admins(&[], &["bob"]))).is_none());
+
+        let got = readme_accounts(Some(&readme_with_admins(&["Alice"], &["bob"]))).unwrap();
+        assert_eq!(got.admins, set(&["alice"]));
+        assert!(got.everyone.contains("alice") && got.everyone.contains("bob"));
+
+        let mut groups_only = ReadmeData::default();
+        groups_only
+            .group_requirements
+            .push(pinnacle_core::models::GroupRequirement {
+                group_name: "sudo".to_string(),
+                members: vec!["carol".to_string()],
+            });
+        let got = readme_accounts(Some(&groups_only)).unwrap();
+        assert!(got.admins.contains("carol"));
+    }
+
+    #[test]
+    fn only_readme_admins_count_as_admins_who_keep_sudo() {
+        let accounts = [
+            person("alice", 1000, 1000, "/bin/bash"),
+            person("mallory", 1001, 1001, "/bin/bash"),
+        ];
+        let g = sudo_group(27, &["alice", "mallory"]);
+        let sh = shadow(&[("alice", "set"), ("mallory", "set")]);
+        let texts = [STOCK_SUDOERS.to_string()];
+        let run =
+            |r: Option<&HashSet<String>>| usable_sudo_admins(&texts, &accounts, &g, Some(&sh), r);
+        assert_eq!(run(None), Ok(vec!["alice".into(), "mallory".into()]));
+        assert_eq!(run(Some(&set(&["alice"]))), Ok(vec!["alice".into()]));
+        let from_readme = readme_accounts(Some(&readme_with_admins(&["Alice"], &[]))).unwrap();
+        assert_eq!(run(Some(&from_readme.admins)), Ok(vec!["alice".into()]));
+        assert_eq!(run(Some(&set(&["carol"]))), Ok(vec![]));
+    }
+
+    #[test]
+    fn the_everyone_rule_stays_when_only_an_admin_the_readme_does_not_name_keeps_sudo() {
+        let accounts = [
+            person("mallory", 1001, 1001, "/bin/bash"),
+            person("alice", 1000, 1000, "/bin/bash"),
+        ];
+        let g = sudo_group(27, &["mallory"]);
+        let sh = shadow(&[("mallory", "set"), ("alice", "set")]);
+        let after = [STOCK_SUDOERS.to_string()];
+        assert_eq!(
+            everyone_rule_verdict(&after, &accounts, &g, Some(&sh), None, None),
+            Ok(vec!["mallory".to_string()])
+        );
+        let err = everyone_rule_verdict(
+            &after,
+            &accounts,
+            &g,
+            Some(&sh),
+            None,
+            Some(&set(&["alice"])),
+        )
+        .unwrap_err();
+        assert!(err.contains("the README names"), "{err}");
+    }
+
+    #[test]
+    fn a_blank_readme_admin_is_not_locked_on_the_strength_of_an_admin_the_readme_does_not_name() {
+        let accounts = [
+            account("root", 0, "/bin/bash"),
+            person("alice", 1000, 1000, "/bin/bash"),
+            person("mallory", 1001, 1001, "/bin/bash"),
+        ];
+        let g = sudo_group(27, &["alice", "mallory"]);
+        let texts = [STOCK_SUDOERS.to_string()];
+        let sh = shadow(&[
+            ("root", "no password"),
+            ("alice", "no password"),
+            ("mallory", "set"),
+        ]);
+        let full = full_sudo_accounts(&texts, &accounts, &g);
+        let plan = |r: Option<&HashSet<String>>| {
+            let admins = usable_sudo_admins(&texts, &accounts, &g, Some(&sh), r);
+            empty_hash_plan(&sh, &accounts, &[], &full, &admins)
+        };
+        let machine = plan(None);
+        assert_eq!(machine.lock_password, vec!["root".to_string()]);
+        assert_eq!(machine.lock, vec!["alice".to_string()]);
+
+        let readme = plan(Some(&set(&["alice"])));
+        assert!(readme.lock.is_empty() && readme.lock_password.is_empty());
+        let kept: Vec<&str> = readme.kept.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(
+            kept.contains(&"root") && kept.contains(&"alice"),
+            "{kept:?}"
+        );
+        assert!(readme.kept.iter().all(|(_, why)| {
+            why.contains("no other person with a password was confirmed to keep sudo")
+        }));
+    }
+
+    #[test]
+    fn the_task_keeps_the_readme_it_is_given() {
+        let mut task = AccountPermissionsTask::new();
+        assert!(task.readme_data.is_none());
+        task.set_readme_data(readme_with_admins(&["alice"], &[]));
+        assert!(readme_accounts(task.readme_data.as_ref()).is_some());
     }
 }

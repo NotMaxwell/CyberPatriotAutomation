@@ -93,7 +93,7 @@ const TASKS: &[TaskSpec] = &[
         detail: "empty passwords, uid 0, ageing",
         needs_readme: false,
         concurrency: Sequential,
-        build: plain!(AccountPermissionsTask),
+        build: with_readme!(AccountPermissionsTask),
     },
     TaskSpec {
         flag: "--user-management",

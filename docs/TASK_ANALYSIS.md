@@ -13,8 +13,8 @@
 - Audits user account permissions
 - Checks for unauthorized admin accounts
 - Verifies account security settings
-- Linux: disables sudoers rules giving every account full sudo (UBTU-22-654224); refuses when no person admin, or the invoking user, would keep sudo, or sudoers uses continuations, aliases or `!`
-- Linux: locks every blank-password shadow entry (UBTU-22-611065); people also expired, root and service accounts not; never the invoking or auto-login account; root and sudo accounts only while a person admin with a password keeps sudo
+- Linux: disables sudoers rules giving every account full sudo (UBTU-22-654224); refuses when no person admin (a README administrator, when the README names any), or the invoking user, would keep sudo, or sudoers uses continuations, aliases or `!`
+- Linux: locks every blank-password shadow entry (UBTU-22-611065); people also expired, root and service accounts not; never the invoking or auto-login account; root and sudo accounts only while a person admin (a README administrator, when the README names any) with a password keeps sudo
 
 ### 3. User Management Task ✅
 - Deletes unauthorized users

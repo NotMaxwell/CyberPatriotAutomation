@@ -263,7 +263,7 @@ is no row for it — and a test asserts that.
 | Flag | Task | Mechanism |
 |---|---|---|
 | `--password-policy`, `-p` | Password Policy | `pwquality.conf`, `faillock.conf`; `pam_faillock` and `pam_pwhistory` as `pam-auth-update` profiles (`pam_ops`); then `nullok` stripped and `minlen`/`remember` set on the `common-password` lines |
-| `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` and `ALL ALL=…` rules (`sudo_ops`), uid-0 and display-manager audit; locks every blank-password shadow entry (root only when blank, never expired) |
+| `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` and `ALL ALL=…` rules (`sudo_ops`), uid-0 and display-manager audit; locks every blank-password shadow entry (root only when blank, never expired); reads the README's administrator list when given, only to narrow who counts as the admin who keeps sudo |
 | `--user-management`, `-u` | User Management | `useradd`, `userdel`, `groupadd`, `gpasswd`; README group requirements; people hidden below uid 1000; refuses to delete or demote when the README parsed no accounts / administrators |
 | `--service-management`, `-s` | Service Management | `systemctl` mask/enable |
 | `--audit-policy`, `-t` | Audit Policy | `auditd`, `rsyslog`, `rules.d` |
@@ -332,7 +332,8 @@ not:
   `auth sufficient pam_permit.so`). Removing the wrong `auth` line can lock
   everyone out, so the file and line are reported for a person to remove.
 - **Display-manager auto-login.** The README usually makes the primary account
-  auto-login on purpose, and Account Permissions runs without the README.
+  auto-login on purpose, and the README parser doesn't read that wording
+  (Account Permissions uses only the README's administrator list).
   LightDM guest sessions are reported too.
 
 **PAM lockout and history are fixed, through `pam-auth-update`.** They were
@@ -383,6 +384,18 @@ rule; an empty set, an unreadable `/etc/shadow` or untrusted sudoers all mean
 Both guards count `/etc/sudoers.d/*` only when `/etc/sudoers` includes the
 directory (`sudo_ops::read_by_sudo`), since an admin found in a file sudo never
 reads would over-count. Locking a root that has a password stays SkipRisky.
+
+**The README's administrators are the only admins that count.** Account
+Permissions runs before User Management, so an admin the README doesn't name
+is about to be demoted or deleted; if the guards counted it, the run could
+lock root and the README admins' blank accounts and then leave nobody with
+sudo. When a README names administrators (`readme_accounts`, through
+`user_management::authorised_from`), `usable_sudo_admins` counts only them,
+for both the everyone rule and the blank-password gate. With no README, or a
+README whose administrator list parsed empty (a failed parse, as User
+Management treats it), both guards count the machine's admins as before. The
+README only removes evidence: it never makes this task lock, delete or
+demote anything it otherwise wouldn't.
 
 **The boot changes leave reboot and the GUI login alone.** Masking
 `ctrl-alt-del.target` shadows the alias name only, so `reboot.target` (used by
