@@ -26,6 +26,14 @@
 //! match would read as enforced while nothing is, and files that were never
 //! compiled would look enforced to a grep.
 //!
+//! The escape check is made once before writing and the writes then go by path,
+//! so a directory under `/etc/dconf` that a non-root user can write could still
+//! race it; this tool does not make such a directory, and does not fix one.
+//!
+//! An owned path that resolves outside `/etc/dconf` through a link is refused
+//! (Failed), so a planted link to `/etc/shadow` is never read into, copied to
+//! or chmodded as a world-readable file.
+//!
 //! `dconf` itself (package dconf-cli) is never installed: without it the run is
 //! Failed and nothing is written.
 
@@ -42,6 +50,8 @@ pub const LOCKS_D: &str = "/etc/dconf/db/local.d/locks";
 pub const KEYFILE: &str = "/etc/dconf/db/local.d/00-pinnacle";
 pub const LOCKFILE: &str = "/etc/dconf/db/local.d/locks/00-pinnacle";
 pub const COMPILED_DB: &str = "/etc/dconf/db/local";
+const DCONF_ROOT: &str = "/etc/dconf";
+pub const DB_DIR: &str = "/etc/dconf/db";
 const PROFILE_LINE: &str = "system-db:local";
 const MAX_KEYFILE: u64 = 1 << 20;
 const ENFORCED: &str = "enforced";
@@ -198,6 +208,12 @@ pub fn range_type(stdout: &str) -> Option<&str> {
         .map(str::trim)
 }
 
+/// Is a canonical path inside `root`? Compared by whole components, so
+/// `/etc/dconfx` is outside `/etc/dconf`.
+pub fn resolves_inside(canonical: &std::path::Path, root: &std::path::Path) -> bool {
+    canonical.starts_with(root)
+}
+
 /// Everything read from the machine, for judging whether the rows are enforced.
 /// `Option` means "file absent"; `effective` is parallel to the rows.
 pub struct Snapshot {
@@ -209,12 +225,24 @@ pub struct Snapshot {
     /// Paths desktop users cannot read (profile, compiled database, or a parent
     /// directory without o+x). Root's own reads can't see this.
     pub unreadable: Vec<String>,
+    /// Owned paths that resolve outside /etc/dconf, as `path -> target`.
+    pub escaped: Vec<String>,
     pub effective: Vec<String>,
 }
 
 /// What is still wrong, one string per problem. Empty means enforced.
 pub fn problems(rows: &[&DesktopSetting], s: &Snapshot) -> Vec<String> {
     let mut out = Vec::new();
+    // Nothing was read through an escaped path, so the escapes are the only
+    // finding: values from a link's target must not reach the run log.
+    if !s.escaped.is_empty() {
+        for e in &s.escaped {
+            out.push(format!(
+                "{e}; refused, so nothing is read through it or copied into a file desktop users can read"
+            ));
+        }
+        return out;
+    }
     match &s.profile {
         None => out.push(format!("{PROFILE} is absent")),
         Some(t) if !profile_reads_local(t) => {
@@ -236,6 +264,16 @@ pub fn problems(rows: &[&DesktopSetting], s: &Snapshot) -> Vec<String> {
                     ));
                 }
             }
+            // Our file must hold exactly the enforced rows: a row dropped since
+            // (the auto-login guard, or a row removed from the table) must come
+            // out, or its value stays in force and reads as AlreadyCompliant.
+            for (_, sec, key, _) in entries(t) {
+                if !rows.iter().any(|r| r.dir() == sec && r.key == key) {
+                    out.push(format!(
+                        "{KEYFILE} also sets {sec}/{key}, which this run does not enforce"
+                    ));
+                }
+            }
         }
     }
     for (path, text) in &s.others {
@@ -249,6 +287,13 @@ pub fn problems(rows: &[&DesktopSetting], s: &Snapshot) -> Vec<String> {
             for r in rows {
                 if !is_locked(t, r) {
                     out.push(format!("{} is not locked", lock_path(r)));
+                }
+            }
+            for l in t.lines().map(str::trim) {
+                if !l.is_empty() && !l.starts_with('#') && !rows.iter().any(|r| lock_path(r) == l) {
+                    out.push(format!(
+                        "{LOCKFILE} also locks {l}, which this run does not enforce"
+                    ));
                 }
             }
         }
@@ -306,6 +351,50 @@ async fn read_optional(path: &str) -> Result<Option<String>, ()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(()),
     }
+}
+
+/// `Ok(Some("path -> target"))` when `path` exists and resolves (through a link
+/// in it or in a parent) outside `root`. Absent or dangling is `Ok(None)`:
+/// nothing is read through it, and `write_atomically`'s rename replaces a
+/// dangling link itself. `Err` is a resolve that failed for another reason.
+async fn escape_of(path: &std::path::Path, root: &std::path::Path) -> Result<Option<String>, ()> {
+    match tokio::fs::canonicalize(path).await {
+        Ok(real) if resolves_inside(&real, root) => Ok(None),
+        Ok(real) => Ok(Some(format!(
+            "{} -> {} resolves outside {DCONF_ROOT}",
+            path.display(),
+            real.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+/// `Some("path is hard-linked (N links)")` for a regular file with more than one
+/// link. A hardlink to `/etc/shadow` resolves inside `/etc/dconf` by name, so
+/// `escape_of` can't see it, yet reading, copying or chmodding it acts on the
+/// shared inode.
+async fn hardlink_of(path: &std::path::Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = tokio::fs::symlink_metadata(path).await.ok()?;
+    (m.file_type().is_file() && m.nlink() > 1)
+        .then(|| format!("{} is hard-linked ({} links)", path.display(), m.nlink()))
+}
+
+/// Every `OWNED_PATHS` entry that escapes `/etc/dconf` or is a hard-linked file.
+/// `None` is a failed resolve.
+async fn escaped_paths() -> Option<Vec<String>> {
+    let root = std::path::Path::new(DCONF_ROOT);
+    let mut out = Vec::new();
+    for p in OWNED_PATHS {
+        let path = std::path::Path::new(p);
+        if let Some(e) = escape_of(path, root).await.ok()? {
+            out.push(e);
+        } else if let Some(e) = hardlink_of(path).await {
+            out.push(e);
+        }
+    }
+    Some(out)
 }
 
 /// Split the rows into those whose schema key exists here with the expected
@@ -428,13 +517,60 @@ async fn ensure_mode_bits(path: &str, bits: u32) -> Result<(), String> {
     Ok(())
 }
 
-const WORLD_DIRS: [&str; 5] = [
-    "/etc/dconf",
+/// Desktop users walk these to reach the profile and the compiled database.
+/// `local.d` and its `locks` are read only by root (`dconf update`), so a site
+/// that keeps them 0700 is left alone (UG03a r2 minor 2).
+const WORLD_DIRS: [&str; 3] = [DCONF_ROOT, "/etc/dconf/profile", DB_DIR];
+
+/// Every path this module reads as its own, writes, or chmods. Each must
+/// resolve inside `/etc/dconf`, or a planted link would have its target read,
+/// copied into a world-readable file, or widened (UG03a r2 minor 1).
+const OWNED_PATHS: [&str; 9] = [
+    DCONF_ROOT,
     "/etc/dconf/profile",
-    "/etc/dconf/db",
+    DB_DIR,
     LOCAL_D,
     LOCKS_D,
+    PROFILE,
+    KEYFILE,
+    LOCKFILE,
+    COMPILED_DB,
 ];
+
+/// `dconf update` rebuilds every stale database (`gdm`, `ibus`...) under this
+/// process's umask, not only `local`, and the greeter must still read `gdm`.
+/// Only a regular file `<name>` beside a `<name>.d` directory is widened, never
+/// through a link, and a failure is a warning: our own result doesn't depend on it.
+async fn widen_other_databases() {
+    let Ok(mut rd) = tokio::fs::read_dir(DB_DIR).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = rd.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(db) = name.strip_suffix(".d") else {
+            continue;
+        };
+        let path = format!("{DB_DIR}/{db}");
+        if path == COMPILED_DB {
+            continue;
+        }
+        let is_dir = tokio::fs::symlink_metadata(entry.path())
+            .await
+            .is_ok_and(|m| m.is_dir());
+        // Only a lone, root-owned regular file: a hardlink would chmod the
+        // shared inode (a planted link to /etc/shadow).
+        let is_file = tokio::fs::symlink_metadata(&path).await.is_ok_and(|m| {
+            use std::os::unix::fs::MetadataExt;
+            m.file_type().is_file() && m.nlink() == 1 && m.uid() == 0
+        });
+        if is_dir
+            && is_file
+            && let Err(e) = ensure_mode_bits(&path, 0o004).await
+        {
+            ui::markup_line(&format!("[yellow]⚠ {}[/]", ui::escape(&e)));
+        }
+    }
+}
 
 async fn unreadable_paths() -> Vec<String> {
     let mut out = Vec::new();
@@ -456,6 +592,19 @@ async fn unreadable_paths() -> Vec<String> {
 }
 
 async fn snapshot(rows: &[&DesktopSetting]) -> Option<Snapshot> {
+    let escaped = escaped_paths().await?;
+    if !escaped.is_empty() {
+        return Some(Snapshot {
+            profile: None,
+            keyfile: None,
+            lockfile: None,
+            others: vec![],
+            db_fresh: false,
+            unreadable: vec![],
+            escaped,
+            effective: vec![],
+        });
+    }
     let profile = read_optional(PROFILE).await.ok()?;
     let keyfile = read_optional(KEYFILE).await.ok()?;
     let lockfile = read_optional(LOCKFILE).await.ok()?;
@@ -477,6 +626,7 @@ async fn snapshot(rows: &[&DesktopSetting]) -> Option<Snapshot> {
         others,
         db_fresh,
         unreadable: unreadable_paths().await,
+        escaped,
         effective,
     })
 }
@@ -490,6 +640,16 @@ async fn write_all(rows: &[&DesktopSetting]) -> Result<(), String> {
     let Some(dconf) = dconf_path() else {
         return Err("dconf (package dconf-cli) is not installed, so the database could not be compiled; nothing was written. Install dconf-cli and run again".into());
     };
+    let escaped = escaped_paths()
+        .await
+        .ok_or_else(|| format!("could not resolve the paths under {DCONF_ROOT}"))?;
+    if !escaped.is_empty() {
+        return Err(format!(
+            "refused, nothing written: {} (a symbolic or hard link), \
+             and writing would copy or expose the target. Remove the link by hand and run again",
+            escaped.join(", ")
+        ));
+    }
     for dir in ["/etc/dconf/profile", LOCKS_D] {
         tokio::fs::create_dir_all(dir)
             .await
@@ -540,8 +700,10 @@ async fn write_all(rows: &[&DesktopSetting]) -> Result<(), String> {
             err.unwrap_or_default().trim()
         ));
     }
-    // GLib writes the compiled database under the process umask too.
+    // GLib writes the compiled databases under the process umask too: ours
+    // (a hard failure) and the others `dconf update` rebuilt (a warning).
     ensure_mode_bits(COMPILED_DB, 0o004).await?;
+    widen_other_databases().await;
     Ok(())
 }
 
@@ -556,20 +718,29 @@ pub async fn enforce(rows: &[&'static DesktopSetting]) -> Result<(), String> {
             reason,
         );
     }
-    if rows.is_empty() {
+    // Files from an earlier run may still carry rows that no longer apply (the
+    // auto-login guard dropped the lock rows); they must be withdrawn even when
+    // no row applies now.
+    let ours_exist = tokio::fs::symlink_metadata(KEYFILE).await.is_ok()
+        || tokio::fs::symlink_metadata(LOCKFILE).await.is_ok();
+    if rows.is_empty() && !ours_exist {
         ui::markup_line(
-            "[dim]No GNOME or Cinnamon settings schema on this machine; desktop settings skipped.[/]",
+            "[dim]No GNOME or Cinnamon settings to enforce on this machine; desktop settings skipped.[/]",
         );
         return Ok(());
     }
-    let intent = format!(
-        "{} desktop setting(s) set and locked in the dconf system database: {}",
-        rows.len(),
-        rows.iter()
-            .map(|r| format!("{} {} = {}", r.schema, r.key, r.value))
-            .collect::<Vec<_>>()
-            .join("; ")
-    );
+    let intent = if rows.is_empty() {
+        "no desktop setting applies now; withdraw the settings and locks an earlier run wrote to the dconf system database".to_string()
+    } else {
+        format!(
+            "{} desktop setting(s) set and locked in the dconf system database: {}",
+            rows.len(),
+            rows.iter()
+                .map(|r| format!("{} {} = {}", r.schema, r.key, r.value))
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
+    };
     let action = if dconf_path().is_none() {
         "nothing: dconf (package dconf-cli) is not installed"
     } else {
@@ -627,7 +798,121 @@ mod tests {
             others: vec![],
             db_fresh: true,
             unreadable: vec![],
+            escaped: vec![],
             effective: rows.iter().map(|r| r.value.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_resolved_path_outside_etc_dconf_is_outside() {
+        use std::path::Path;
+        let root = Path::new("/etc/dconf");
+        assert!(!resolves_inside(Path::new("/etc/shadow"), root));
+        assert!(!resolves_inside(Path::new("/etc/dconfx/user"), root));
+        assert!(resolves_inside(Path::new("/etc/dconf/profile/gdm"), root));
+        assert!(resolves_inside(Path::new("/etc/dconf"), root));
+    }
+
+    #[tokio::test]
+    async fn a_planted_link_out_of_the_dconf_tree_is_refused() {
+        use std::os::unix::fs::symlink;
+        let scratch =
+            std::env::temp_dir().join(format!("pinnacle-ug03b-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(scratch.join("dconf/profile")).unwrap();
+        std::fs::write(scratch.join("secret"), "root:$6$hash").unwrap();
+        let root = std::fs::canonicalize(scratch.join("dconf")).unwrap();
+        let profile = root.join("profile");
+        std::fs::write(profile.join("real"), "x").unwrap();
+        symlink(scratch.join("secret"), profile.join("user")).unwrap();
+        symlink(profile.join("real"), profile.join("inner")).unwrap();
+        symlink(scratch.join("nowhere"), profile.join("dangling")).unwrap();
+
+        let out = escape_of(&profile.join("user"), &root).await;
+        assert!(
+            matches!(&out, Ok(Some(s)) if s.contains("secret")),
+            "{out:?}"
+        );
+        assert_eq!(escape_of(&profile.join("inner"), &root).await, Ok(None));
+        assert_eq!(escape_of(&profile.join("absent"), &root).await, Ok(None));
+        assert_eq!(escape_of(&profile.join("dangling"), &root).await, Ok(None));
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[tokio::test]
+    async fn a_hard_linked_owned_file_is_refused() {
+        let scratch =
+            std::env::temp_dir().join(format!("pinnacle-ug03b-hard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let secret = scratch.join("secret");
+        std::fs::write(&secret, "root:$6$hash").unwrap();
+        let alone = scratch.join("alone");
+        std::fs::write(&alone, "x").unwrap();
+        let linked = scratch.join("user");
+        std::fs::hard_link(&secret, &linked).unwrap();
+
+        let out = hardlink_of(&linked).await;
+        assert!(
+            out.as_deref().is_some_and(|s| s.contains("hard-linked")),
+            "{out:?}"
+        );
+        assert_eq!(hardlink_of(&alone).await, None);
+        assert_eq!(hardlink_of(&scratch.join("absent")).await, None);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn an_escaped_path_is_not_enforced() {
+        let mut s = complete();
+        s.escaped = vec!["/etc/dconf/profile/user -> /etc/shadow".into()];
+        let p = problems(&all(), &s);
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].contains("/etc/shadow") && p[0].contains("refused"));
+    }
+
+    #[test]
+    fn a_lock_row_left_in_our_files_by_an_earlier_run_is_not_enforced() {
+        let rows: Vec<&DesktopSetting> = all().into_iter().filter(|r| !r.session_lock).collect();
+        let build = |written: &[&DesktopSetting]| Snapshot {
+            keyfile: Some(keyfile_text(written)),
+            lockfile: Some(lockfile_text(written)),
+            effective: rows.iter().map(|r| r.value.to_string()).collect(),
+            ..complete()
+        };
+        let p = problems(&rows, &build(&all()));
+        assert!(
+            p.iter().any(|l| l.contains("also sets")
+                && l.contains("org/gnome/desktop/screensaver/lock-enabled")),
+            "{p:?}"
+        );
+        assert!(
+            p.iter()
+                .any(|l| l.contains("also locks")
+                    && l.contains("/org/gnome/desktop/session/idle-delay")),
+            "{p:?}"
+        );
+        assert!(problems(&rows, &build(&rows)).is_empty());
+    }
+
+    #[test]
+    fn the_session_lock_rows_share_one_group_per_schema() {
+        let text = keyfile_text(&all());
+        assert_eq!(text.matches("[org/gnome/desktop/screensaver]").count(), 1);
+        assert!(text.lines().any(|l| l == "lock-enabled=true"));
+        assert!(text.lines().any(|l| l == "lock-delay=uint32 0"));
+        assert!(text.contains("[org/gnome/desktop/session]"));
+        assert!(text.lines().any(|l| l == "idle-delay=uint32 600"));
+    }
+
+    #[test]
+    fn only_the_directories_desktop_users_walk_are_widened() {
+        assert_eq!(
+            WORLD_DIRS,
+            ["/etc/dconf", "/etc/dconf/profile", "/etc/dconf/db"]
+        );
+        for p in [PROFILE, KEYFILE, LOCKFILE, COMPILED_DB] {
+            assert!(OWNED_PATHS.contains(&p), "{p}");
         }
     }
 

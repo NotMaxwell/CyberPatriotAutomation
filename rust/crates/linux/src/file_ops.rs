@@ -311,9 +311,26 @@ pub(crate) async fn write_atomically(path: &str, contents: &str) -> Result<(), S
     // one being fixed.
     let mode = file_mode(path).await;
 
-    tokio::fs::write(&temp, contents)
-        .await
-        .map_err(|e| format!("could not write {temp}: {e}"))?;
+    // `write` follows a symlink at the temp name and truncates its target, so a
+    // planted `x.pinnacle.tmp -> /etc/shadow` would be overwritten. Remove the
+    // name first (that removes a link, never its target), then create it
+    // exclusively (O_EXCL refuses a link at the final component).
+    let _ = tokio::fs::remove_file(&temp).await;
+    {
+        use tokio::io::AsyncWriteExt;
+        let mut f = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .await
+            .map_err(|e| format!("could not create {temp}: {e}"))?;
+        f.write_all(contents.as_bytes())
+            .await
+            .map_err(|e| format!("could not write {temp}: {e}"))?;
+        f.flush()
+            .await
+            .map_err(|e| format!("could not write {temp}: {e}"))?;
+    }
 
     if let Some(mode) = mode
         && let Err(e) = set_file_mode(&temp, mode).await
@@ -353,6 +370,27 @@ pub(crate) async fn set_file_mode(_path: &str, _mode: u32) -> std::io::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_planted_temp_link_is_replaced_not_written_through() {
+        let dir = std::env::temp_dir().join(format!("pinnacle-ug03b-tmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("secret");
+        std::fs::write(&secret, "root:$6$hash").unwrap();
+        let target = dir.join("profile");
+        std::os::unix::fs::symlink(&secret, dir.join("profile.pinnacle.tmp")).unwrap();
+
+        write_atomically(target.to_str().unwrap(), "system-db:local\n")
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "root:$6$hash");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "system-db:local\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_space_separated_setting_is_replaced_in_place() {

@@ -523,9 +523,11 @@ async fn read_sudo_texts() -> Vec<(String, String)> {
 }
 
 /// GDM's AutomaticLogin/TimedLogin when enabled, and every LightDM autologin-user.
-async fn autologin_accounts() -> Vec<String> {
+/// Security Hardening also reads it: a screen lock on one of these accounts with
+/// no password would lock the desktop for good.
+pub(crate) async fn autologin_accounts() -> Vec<String> {
     let mut names = Vec::new();
-    if let Ok(text) = tokio::fs::read_to_string(GDM_CONF).await
+    if let Some(text) = read_lossy(GDM_CONF).await
         && let Some(user) = gdm_autologin(&text)
     {
         names.push(user);
@@ -537,6 +539,59 @@ async fn autologin_accounts() -> Vec<String> {
     names.sort();
     names.dedup();
     names
+}
+
+/// A file's text, with invalid UTF-8 replaced, or `None` when absent/unreadable.
+/// One stray byte must not make an auto-login setting invisible.
+async fn read_lossy(path: &str) -> Option<String> {
+    tokio::fs::read(path)
+        .await
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The reason auto-login can't be ruled out, from the display-manager config
+/// paths that exist but could not be read, or `None` when all were readable.
+pub(crate) fn autologin_unreadable_reason(unreadable: &[String]) -> Option<String> {
+    if unreadable.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "the display-manager configuration {} could not be read, so whether an account logs in automatically is unknown; fix the permissions by hand, then run again",
+        unreadable.join(", ")
+    ))
+}
+
+/// Push `path` onto `bad` when it exists but can't be read.
+async fn note_unreadable(path: &str, bad: &mut Vec<String>) {
+    match tokio::fs::read(path).await {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => bad.push(path.to_string()),
+    }
+}
+
+/// Display-manager config paths that exist but can't be read (GDM, LightDM).
+/// Security Hardening treats these as "auto-login unknown" and skips the lock.
+pub(crate) async fn autologin_config_unreadable() -> Option<String> {
+    let mut bad = Vec::new();
+    note_unreadable(GDM_CONF, &mut bad).await;
+    note_unreadable(LIGHTDM_CONF, &mut bad).await;
+    for dir in LIGHTDM_DIRS {
+        match tokio::fs::read_dir(dir).await {
+            Ok(mut entries) => {
+                while let Ok(Some(entry)) = entries.next_entry().await {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.ends_with(".conf") {
+                        note_unreadable(&format!("{dir}/{name}"), &mut bad).await;
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => bad.push(dir.to_string()),
+        }
+    }
+    autologin_unreadable_reason(&bad)
 }
 
 /// The plan as the machine stands now; None when /etc/shadow can't be read.
@@ -771,13 +826,15 @@ pub fn without_guest(text: &str) -> Option<String> {
 /// the packaged and XDG drop-ins, `/etc/lightdm/lightdm.conf.d/*.conf`, then
 /// `/etc/lightdm/lightdm.conf` itself. The main file therefore beats every
 /// drop-in, so a drop-in alone cannot undo `allow-guest=true` written there.
+const LIGHTDM_DIRS: [&str; 3] = [
+    "/usr/share/lightdm/lightdm.conf.d",
+    "/etc/xdg/lightdm/lightdm.conf.d",
+    LIGHTDM_CONF_D,
+];
+
 async fn lightdm_files() -> Vec<(String, String)> {
     let mut files = Vec::new();
-    for dir in [
-        "/usr/share/lightdm/lightdm.conf.d",
-        "/etc/xdg/lightdm/lightdm.conf.d",
-        LIGHTDM_CONF_D,
-    ] {
+    for dir in LIGHTDM_DIRS {
         let mut names = Vec::new();
         if let Ok(mut entries) = tokio::fs::read_dir(dir).await {
             while let Ok(Some(entry)) = entries.next_entry().await {
@@ -790,12 +847,12 @@ async fn lightdm_files() -> Vec<(String, String)> {
         names.sort();
         for name in names {
             let path = format!("{dir}/{name}");
-            if let Ok(text) = tokio::fs::read_to_string(&path).await {
+            if let Some(text) = read_lossy(&path).await {
                 files.push((path, text));
             }
         }
     }
-    if let Ok(text) = tokio::fs::read_to_string(LIGHTDM_CONF).await {
+    if let Some(text) = read_lossy(LIGHTDM_CONF).await {
         files.push((LIGHTDM_CONF.to_string(), text));
     }
     files
@@ -1445,6 +1502,16 @@ impl Task for AccountPermissionsTask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_display_manager_config_makes_auto_login_unknown() {
+        assert_eq!(autologin_unreadable_reason(&[]), None);
+        let r = autologin_unreadable_reason(&["/etc/gdm3/custom.conf".to_string()]).unwrap();
+        assert!(
+            r.contains("/etc/gdm3/custom.conf") && r.contains("unknown"),
+            "{r}"
+        );
+    }
 
     #[test]
     fn gdm_autologin_is_read_from_the_daemon_section() {

@@ -47,7 +47,10 @@
 //! The desktop keys in `DESKTOP_SETTINGS` go to the dconf system database
 //! through `dconf_ops`, and are locked. Each row applies only where its schema
 //! exists (GNOME on Ubuntu, Cinnamon on Mint, nothing without a GUI). A missing
-//! dconf-cli is a failure, never an install.
+//! dconf-cli is a failure, never an install. The session-lock keys
+//! (UBTU-22-271020, 271025) are left out, recorded Skipped once with the reason,
+//! when a display-manager auto-login account has no usable password. A lock
+//! there would leave the desktop locked with nothing that unlocks it.
 
 use pinnacle_core::models::{SystemInfo, TaskResult};
 use pinnacle_core::task::Task;
@@ -58,7 +61,8 @@ use crate::knowledge::{
     DESKTOP_SETTINGS, DesktopSetting, HARDENING_SETTINGS, KERNEL_BOOT_ARGS, MODPROBE_DROPIN,
     MODULES_TO_BLOCK, SSHD_DROPIN, SSHD_LEGACY_DROPIN, SYSCTL_DROPIN,
 };
-use crate::{dconf_ops, readme_services, systemd_ops};
+use crate::tasks::account_permissions;
+use crate::{dconf_ops, readme_services, systemd_ops, user_ops};
 use async_trait::async_trait;
 use pinnacle_core::remediation;
 
@@ -95,13 +99,83 @@ impl Default for SecurityHardeningTask {
     }
 }
 
-/// The desktop rows this run enforces. Every row today. This is called from
+/// The auto-login accounts whose password is not usable, as the reason the
+/// screen lock must not be set, or `None`. `autologin` is `(account,
+/// user_ops::password_state)`. Anything but `"set"` blocks, unreadable
+/// included: a lock on an account with no password, or a locked one, leaves the
+/// desktop locked with nothing that unlocks it, and an unreadable state can't
+/// prove otherwise.
+pub fn session_lock_blocker(autologin: &[(String, Option<String>)]) -> Option<String> {
+    let list: Vec<String> = autologin
+        .iter()
+        .filter(|(_, state)| state.as_deref() != Some("set"))
+        .map(|(name, state)| {
+            let what = match state.as_deref() {
+                Some("no password") => "no password".to_string(),
+                Some("locked") => "its password is locked".to_string(),
+                None => "its password could not be read from /etc/shadow".to_string(),
+                Some(other) => other.to_string(),
+            };
+            format!("'{name}' ({what})")
+        })
+        .collect();
+    if list.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "the display manager logs {} in automatically with no usable password, so a screen lock would leave the desktop locked with nothing to unlock it; set a password by hand, then run again",
+        list.join(", ")
+    ))
+}
+
+/// The desktop rows for this machine: every row, or every row but the
+/// session-lock ones when the lock is blocked.
+pub fn desktop_rows_for(lock_blocked: bool) -> Vec<&'static DesktopSetting> {
+    DESKTOP_SETTINGS
+        .iter()
+        .filter(|r| !(lock_blocked && r.session_lock))
+        .collect()
+}
+
+/// `session_lock_blocker` for the machine as it stands.
+async fn session_lock_blocker_now() -> Option<String> {
+    let mut states = Vec::new();
+    for name in account_permissions::autologin_accounts().await {
+        let state = user_ops::password_state(&name).await;
+        states.push((name, state));
+    }
+    // An unreadable display-manager config means auto-login is unknown, which
+    // blocks just as an unusable password does.
+    if let Some(why) = account_permissions::autologin_config_unreadable().await {
+        return Some(why);
+    }
+    session_lock_blocker(&states)
+}
+
+/// The desktop rows this run enforces. This is called from
 /// `read_system_state`, the dry run, the real run and `verify`, so it must not
-/// record anything: a row that must not apply on this machine is dropped by the
-/// caller that records it (only the `execute` paths), not here, or each Skipped
-/// would be logged several times per run.
-fn desktop_rows() -> Vec<&'static DesktopSetting> {
-    DESKTOP_SETTINGS.iter().collect()
+/// record anything: the guard's Skipped is recorded by `enforce_desktop` (only
+/// the `execute` paths), or each Skipped would be logged several times per run.
+async fn desktop_rows() -> Vec<&'static DesktopSetting> {
+    desktop_rows_for(session_lock_blocker_now().await.is_some())
+}
+
+/// Enforce the desktop rows. The auto-login guard's Skipped is recorded here,
+/// once per run: this is the only caller that records.
+async fn enforce_desktop() -> Result<(), String> {
+    let blocker = session_lock_blocker_now().await;
+    if let Some(why) = &blocker {
+        ui::markup_line(&format!(
+            "[yellow]⚠ Screen lock not set: {}[/]",
+            ui::escape(why)
+        ));
+        remediation::record_skipped(
+            "dconf:session lock",
+            "screen lock on, immediate, after 10 minutes idle, and locked (UBTU-22-271020, 271025)",
+            why,
+        );
+    }
+    dconf_ops::enforce(&desktop_rows_for(blocker.is_some())).await
 }
 
 #[async_trait]
@@ -124,7 +198,7 @@ impl Task for SecurityHardeningTask {
         ));
         lines.push(format!(
             "dconf desktop settings: {}",
-            dconf_ops::describe(&desktop_rows()).await
+            dconf_ops::describe(&desktop_rows().await).await
         ));
         SystemInfo {
             raw_output: Some(lines.join("\n")),
@@ -163,7 +237,7 @@ impl Task for SecurityHardeningTask {
             // update-grub sits inside remediation::apply's write, so it cannot run here.
             let _ = enable_boot_audit().await;
             // Every write is inside remediation::apply, so this records and skips.
-            let _ = dconf_ops::enforce(&desktop_rows()).await;
+            let _ = enforce_desktop().await;
             result.message = format!(
                 "DRY RUN: would apply {} hardening settings.",
                 HARDENING_SETTINGS.len()
@@ -282,7 +356,7 @@ impl Task for SecurityHardeningTask {
 
         // --- desktop ------------------------------------------------------------
         result.items_attempted += 1;
-        match dconf_ops::enforce(&desktop_rows()).await {
+        match enforce_desktop().await {
             Ok(()) => result.items_succeeded += 1,
             Err(e) => failures.push(format!("dconf desktop settings ({e})")),
         }
@@ -359,7 +433,7 @@ impl Task for SecurityHardeningTask {
         sysctl_conflicts_on_disk().await.is_empty()
             && sshd_conflicts_on_disk().await.is_empty()
             && boot_audit_holds().await
-            && dconf_ops::holds(&desktop_rows()).await
+            && dconf_ops::holds(&desktop_rows().await).await
     }
 }
 
@@ -1414,6 +1488,46 @@ mod tests {
         // update-grub sits inside remediation::apply's write, so it can't run in
         // a dry run, and neither can the backup of /etc/default/grub.
         assert!(!std::path::Path::new("/etc/default/grub.pinnacle.bak").exists());
+    }
+
+    fn al(name: &str, state: Option<&str>) -> (String, Option<String>) {
+        (name.to_string(), state.map(String::from))
+    }
+
+    #[test]
+    fn no_auto_login_leaves_the_session_lock_on() {
+        assert_eq!(session_lock_blocker(&[]), None);
+    }
+
+    #[test]
+    fn an_auto_login_account_with_a_password_keeps_the_session_lock() {
+        assert_eq!(session_lock_blocker(&[al("perry", Some("set"))]), None);
+    }
+
+    #[test]
+    fn an_auto_login_account_without_a_usable_password_blocks_the_session_lock() {
+        for state in [Some("no password"), Some("locked"), None] {
+            let r = session_lock_blocker(&[al("perry", state)])
+                .unwrap_or_else(|| panic!("{state:?} did not block"));
+            assert!(r.contains("perry") && r.contains("set a password"), "{r}");
+        }
+    }
+
+    #[test]
+    fn only_the_passwordless_auto_login_account_is_named() {
+        let r = session_lock_blocker(&[al("alice", Some("set")), al("bob", Some("no password"))])
+            .unwrap();
+        assert!(r.contains("bob") && !r.contains("alice"), "{r}");
+    }
+
+    #[test]
+    fn a_blocked_session_lock_drops_only_the_lock_rows() {
+        let all = desktop_rows_for(false);
+        assert_eq!(all.len(), DESKTOP_SETTINGS.len());
+        assert!(all.iter().any(|r| r.session_lock));
+        let kept = desktop_rows_for(true);
+        assert!(kept.iter().all(|r| !r.session_lock));
+        assert_eq!(kept.iter().filter(|r| r.key == "logout").count(), 2);
     }
 
     const STOCK_GRUB: &str = "GRUB_DEFAULT=0\nGRUB_TIMEOUT_STYLE=hidden\nGRUB_TIMEOUT=0\n\
