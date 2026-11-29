@@ -42,6 +42,20 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.32.0
+
+### Added
+
+- **Linux: system-account nologin and inactivity default (STIG UG02c).**
+  Accounts with uid 1-999 that have an interactive shell are set to nologin,
+  except the exempt set: halt, sync and shutdown; hidden humans (including an
+  empty shell); admins; the SUDO_USER; auto-login accounts; restricted shells;
+  README-authorised names; and accounts with SSH authorized_keys. Key files are
+  read safely (O_NONBLOCK, fstat, 64 KiB cap), and an exempt account is
+  reported instead of changed. `useradd -D -f 35` sets the default inactivity
+  period to 35 days. Shared uids are reported (STIG 411015) as a Manual row
+  rather than changed.
+
 ## 1.31.0
 
 ### Added
