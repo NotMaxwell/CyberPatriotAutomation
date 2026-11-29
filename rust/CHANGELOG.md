@@ -42,6 +42,20 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.34.0
+
+### Added
+
+- **Desktop Ctrl-Alt-Del logout binding cleared and locked (STIG UBTU-22-271030, UG03a).**
+  Desktop settings are enforced through the dconf system database: the
+  profile must name `system-db:local`, `local.d/00-pinnacle` holds the value,
+  `local.d/locks/00-pinnacle` locks it so a per-user value cannot win, and
+  `dconf update` compiles it. Contrary lines in other `local.d` keyfiles are
+  commented out in place, with no backup file beside them (dconf compiles every
+  file in that directory). The read-back is structural and effective
+  (`gsettings get` returns the value). With no desktop installed nothing is
+  written; without `dconf-cli` the run is Failed and nothing is written.
+
 ## 1.33.3
 
 ### Fixed
