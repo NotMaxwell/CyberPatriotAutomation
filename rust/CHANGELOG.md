@@ -42,6 +42,18 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.33.3
+
+### Fixed
+
+- **Safety: secedit temp files go in the private temp directory (STIG C3, P5a).**
+  The Windows policy writer exported and imported security policy through
+  fixed, predictable paths in `%TEMP%`, so a local user could plant a file or
+  link there before the write. Those files now go into the same owner-only
+  private temp directory as the README download (`core::private_temp`), and
+  the cached private directory is re-checked before each use so a directory
+  replaced after creation is not trusted. No change to what the tasks set.
+
 ## 1.33.2
 
 ### Fixed
