@@ -184,7 +184,8 @@ rust/
     │   │   ├── readme_services.rs the Windows service-name table
     │   │   ├── native/            Win32 APIs (#[cfg(windows)] only)
     │   │   ├── {account,policy,registry,service}_ops.rs   proved writes
-    │   │   ├── knowledge.rs       registry settings, packages, service names
+    │   │   ├── knowledge.rs       registry settings, packages, service names, user rights
+    │   │   ├── user_rights.rs     who keeps a user right (pure planner, WN11-UR)
     │   │   ├── chocolatey.rs
     │   │   └── tasks/
     │   └── tests/

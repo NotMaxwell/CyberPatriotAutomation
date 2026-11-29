@@ -813,6 +813,165 @@ pub const REMOTE_DESKTOP_VALUES: &[&str] = &["fDenyTSConnections", "AllowTSConne
 /// authenticates, not whether it works, and the Windows 11 Training Round 2
 /// key scores `AllowUnencryptedTraffic=0` (item 15).
 pub const WINRM_SHELL_VALUES: &[&str] = &["AllowRemoteShellAccess"];
+// --- User rights (WN11-UR) ---
+
+pub const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
+pub const USERS_SID: &str = "S-1-5-32-545";
+pub const GUESTS_SID: &str = "S-1-5-32-546";
+pub const LOCAL_SERVICE_SID: &str = "S-1-5-19";
+pub const NETWORK_SERVICE_SID: &str = "S-1-5-20";
+pub const SERVICE_SID: &str = "S-1-5-6";
+/// NT VIRTUAL MACHINE\Virtual Machines, present where Hyper-V is installed.
+pub const VIRTUAL_MACHINES_SID: &str = "S-1-5-83-0";
+
+/// Display names for the SIDs USER_RIGHTS lists, for intent and refusal text.
+pub const RIGHT_SID_NAMES: &[(&str, &str)] = &[
+    (ADMINISTRATORS_SID, "Administrators"),
+    (USERS_SID, "Users"),
+    (GUESTS_SID, "Guests"),
+    (LOCAL_SERVICE_SID, "LOCAL SERVICE"),
+    (NETWORK_SERVICE_SID, "NETWORK SERVICE"),
+    (SERVICE_SID, "SERVICE"),
+    (VIRTUAL_MACHINES_SID, "Virtual Machines"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RightRule {
+    /// A ceiling: holders outside the list are removed (unless protected);
+    /// the listed SIDs are never granted. Granting would widen access on the
+    /// strength of a STIG "only X" sentence, which is a ceiling, not a floor.
+    OnlyThese(&'static [&'static str]),
+    /// A floor, for deny rights: the listed SIDs are added; nothing is removed.
+    /// Dropping a deny entry could let someone log on.
+    MustInclude(&'static [&'static str]),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UserRight {
+    pub right: &'static str,
+    pub label: &'static str,
+    pub rule: RightRule,
+    /// CAT I in the STIG: a direct grant to a user account is removed even
+    /// when the README authorises that user (manager decision, WG04b).
+    pub cat_i: bool,
+}
+
+/// The WG04 user-rights rows. UR-010 (`SeNetworkLogonRight`) is absent: it is
+/// WG06 and ReadmeGated. The domain-account parts of the deny rows are
+/// domain-only and not listed.
+pub const USER_RIGHTS: &[UserRight] = &[
+    // STIG: WN11-UR-000005
+    UserRight {
+        right: "SeTrustedCredManAccessPrivilege",
+        label: "Access Credential Manager as a trusted caller",
+        rule: RightRule::OnlyThese(&[]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000015
+    UserRight {
+        right: "SeTcbPrivilege",
+        label: "Act as part of the operating system",
+        rule: RightRule::OnlyThese(&[]),
+        cat_i: true,
+    },
+    // STIG: WN11-UR-000025 (guarded by the logon lock-out check in `user_rights`)
+    UserRight {
+        right: "SeInteractiveLogonRight",
+        label: "Allow log on locally",
+        rule: RightRule::OnlyThese(&[ADMINISTRATORS_SID, USERS_SID]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000030
+    UserRight {
+        right: "SeBackupPrivilege",
+        label: "Back up files and directories",
+        rule: RightRule::OnlyThese(&[ADMINISTRATORS_SID]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000035
+    UserRight {
+        right: "SeSystemtimePrivilege",
+        label: "Change the system time",
+        rule: RightRule::OnlyThese(&[ADMINISTRATORS_SID, LOCAL_SERVICE_SID]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000040
+    UserRight {
+        right: "SeCreatePagefilePrivilege",
+        label: "Create a pagefile",
+        rule: RightRule::OnlyThese(&[ADMINISTRATORS_SID]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000045
+    UserRight {
+        right: "SeCreateTokenPrivilege",
+        label: "Create a token object",
+        rule: RightRule::OnlyThese(&[]),
+        cat_i: true,
+    },
+    // STIG: WN11-UR-000050
+    UserRight {
+        right: "SeCreateGlobalPrivilege",
+        label: "Create global objects",
+        rule: RightRule::OnlyThese(&[
+            ADMINISTRATORS_SID,
+            SERVICE_SID,
+            LOCAL_SERVICE_SID,
+            NETWORK_SERVICE_SID,
+        ]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000055
+    UserRight {
+        right: "SeCreatePermanentPrivilege",
+        label: "Create permanent shared objects",
+        rule: RightRule::OnlyThese(&[]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000060 (the check text allows NT VIRTUAL MACHINE\Virtual
+    // Machines where Hyper-V is in use)
+    UserRight {
+        right: "SeCreateSymbolicLinkPrivilege",
+        label: "Create symbolic links",
+        rule: RightRule::OnlyThese(&[ADMINISTRATORS_SID, VIRTUAL_MACHINES_SID]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000065
+    UserRight {
+        right: "SeDebugPrivilege",
+        label: "Debug programs",
+        rule: RightRule::OnlyThese(&[ADMINISTRATORS_SID]),
+        cat_i: true,
+    },
+    // STIG: WN11-UR-000070 (the "all systems" Guests part only)
+    UserRight {
+        right: "SeDenyNetworkLogonRight",
+        label: "Deny access to this computer from the network",
+        rule: RightRule::MustInclude(&[GUESTS_SID]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000085 (the "all systems" Guests part only)
+    UserRight {
+        right: "SeDenyInteractiveLogonRight",
+        label: "Deny log on locally",
+        rule: RightRule::MustInclude(&[GUESTS_SID]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000090 (the "all systems" Guests part only)
+    UserRight {
+        right: "SeDenyRemoteInteractiveLogonRight",
+        label: "Deny log on through Remote Desktop Services",
+        rule: RightRule::MustInclude(&[GUESTS_SID]),
+        cat_i: false,
+    },
+    // STIG: WN11-UR-000095
+    UserRight {
+        right: "SeEnableDelegationPrivilege",
+        label: "Enable computer and user accounts to be trusted for delegation",
+        rule: RightRule::OnlyThese(&[]),
+        cat_i: false,
+    },
+];
 
 /// Software treated as prohibited even when the README does not name it.
 ///
@@ -1461,5 +1620,102 @@ mod tests {
             assert!(!seen.contains(&lower), "{feature} is listed twice");
             seen.push(lower);
         }
+    }
+
+    /// Catches a right listed twice (copy-paste) so one would shadow the other.
+    #[test]
+    fn every_user_right_is_listed_once() {
+        let mut seen = Vec::new();
+        for r in USER_RIGHTS {
+            let lower = r.right.to_lowercase();
+            assert!(!seen.contains(&lower), "{} is listed twice", r.right);
+            seen.push(lower);
+        }
+    }
+
+    /// Catches a typo in a right name, which LSA would never receive.
+    #[test]
+    fn user_right_names_are_privilege_or_logon_constants() {
+        for r in USER_RIGHTS {
+            assert!(
+                crate::native::user_rights::is_right_name(r.right),
+                "{} is not a privilege or logon-right name",
+                r.right
+            );
+        }
+    }
+
+    /// Catches a malformed SID, or one with no display name for ledger text.
+    #[test]
+    fn every_listed_sid_is_well_formed_and_named() {
+        for r in USER_RIGHTS {
+            let (RightRule::OnlyThese(l) | RightRule::MustInclude(l)) = r.rule;
+            for sid in l {
+                assert!(
+                    crate::native::private_dir::is_sid_string(sid),
+                    "{sid} is not a SID"
+                );
+                assert!(
+                    RIGHT_SID_NAMES.iter().any(|(s, _)| s == sid),
+                    "{sid} has no display name"
+                );
+            }
+        }
+    }
+
+    /// Catches a deny row that would grant, or an allow row that would deny.
+    #[test]
+    fn deny_rows_only_ever_add_guests() {
+        for r in USER_RIGHTS {
+            let must = matches!(r.rule, RightRule::MustInclude(_));
+            assert_eq!(must, r.right.starts_with("SeDeny"), "{}", r.right);
+            if let RightRule::MustInclude(l) = r.rule {
+                assert_eq!(l, &[GUESTS_SID], "{}", r.right);
+            }
+        }
+    }
+
+    /// Catches an allow list that would grant a right to everyone, to Guests
+    /// or to a specific user account.
+    #[test]
+    fn no_allow_list_grants_everyone_guests_or_a_user_account() {
+        for r in USER_RIGHTS {
+            if let RightRule::OnlyThese(l) = r.rule {
+                for sid in l {
+                    assert!(
+                        !["S-1-1-0", "S-1-5-11", "S-1-5-7", GUESTS_SID].contains(sid)
+                            && !sid.starts_with("S-1-5-21-"),
+                        "{} allows {sid}",
+                        r.right
+                    );
+                }
+            }
+        }
+    }
+
+    /// Catches a CAT I flag set or dropped on the wrong row.
+    #[test]
+    fn the_cat_i_rows_are_exactly_tcb_create_token_and_debug() {
+        let mut cat_i: Vec<&str> = USER_RIGHTS
+            .iter()
+            .filter(|r| r.cat_i)
+            .map(|r| r.right)
+            .collect();
+        cat_i.sort();
+        assert_eq!(
+            cat_i,
+            [
+                "SeCreateTokenPrivilege",
+                "SeDebugPrivilege",
+                "SeTcbPrivilege"
+            ]
+        );
+    }
+
+    /// Catches scope creep: UR-010 is WG06 and ReadmeGated.
+    #[test]
+    fn wg04_covers_exactly_fifteen_rights() {
+        assert_eq!(USER_RIGHTS.len(), 15);
+        assert!(!USER_RIGHTS.iter().any(|r| r.right == "SeNetworkLogonRight"));
     }
 }
