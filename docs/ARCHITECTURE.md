@@ -172,6 +172,7 @@ rust/
     │   │   ├── run_log.rs         transcript, diagnostics, remediation ledger
     │   │   ├── software_matching.rs
     │   │   ├── app_config.rs      README discovery, defaults, version
+    │   │   ├── bounded_read.rs    capped, non-blocking reads of user-writable files
     │   │   ├── command.rs         process execution
     │   │   ├── ui.rs              console output
     │   │   └── models/            data models
@@ -1486,6 +1487,14 @@ terminates a shortcut that points at itself.
   image and changes every competition.
 - Files are read leniently: UTF-16 LE/BE and UTF-8 BOMs are all handled, because
   Windows tools routinely write UTF-16.
+- Shortcuts come from every user's desktop, which any local user can write, so
+  they are read through `bounded_read`. A stat of the path comes first, and
+  anything that isn't a regular file (a FIFO, device or directory, or a symlink
+  to one) is refused without being opened. A FIFO there once hung discovery and
+  a `/dev/zero` link could exhaust memory. Only a regular file of at most 64 KiB
+  is opened, non-blocking, and checked again on the handle. The README document
+  is capped at 16 MiB. Over the cap is refused, never truncated, because a
+  cut-off README can lose authorised users.
 
 **Wildcard expansion** enumerates the starred position only.
 

@@ -48,7 +48,7 @@ rust/
     │   ├── readme_services.rs           service-name matching, table as a parameter
     │   ├── remediation.rs               prove-and-record wrapper for every change
     │   ├── run_log.rs                   transcript, diagnostics, remediation ledger
-    │   ├── app_config.rs · command.rs · ui.rs · software_matching.rs
+    │   ├── app_config.rs · command.rs · ui.rs · software_matching.rs · bounded_read.rs
     │   ├── models/                      data models
     │   └── tests/                       README corpus and snapshots
     ├── windows/       pinnacle-windows  — fifteen tasks

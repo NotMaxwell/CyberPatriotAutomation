@@ -65,12 +65,18 @@ pub async fn parse_html_readme_async(file_path: &str) -> ReadmeData {
         return data;
     }
 
-    let content = match tokio::fs::read_to_string(file_path).await {
+    // Refused rather than truncated: a cut-off README loses authorised users,
+    // and an empty ReadmeData already means "delete nothing".
+    let content = match crate::bounded_read::read_utf8(
+        std::path::Path::new(file_path),
+        crate::bounded_read::README_CAP,
+    ) {
         Ok(c) => c,
-        Err(e) => {
+        Err(why) => {
             ui::markup_line(&format!(
-                "[red]Error parsing README: {}[/]",
-                ui::escape(&e.to_string())
+                "[red]Could not read README {}: {}[/]",
+                ui::escape(file_path),
+                ui::escape(&why.to_string())
             ));
             return data;
         }

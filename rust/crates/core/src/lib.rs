@@ -17,6 +17,7 @@
 //! is selected by the binary at compile time.
 
 pub mod app_config;
+pub mod bounded_read;
 pub mod command;
 pub mod directives;
 pub mod engine;
