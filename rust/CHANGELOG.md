@@ -42,6 +42,18 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.35.1
+
+### Fixed
+
+- **Windows WinRS (`AllowRemoteShellAccess`) follows the README's WinRM
+  requirement (README gate, P4).** The `AllowRemoteShellAccess=0` row was
+  applied unconditionally, so on an image whose README requires WinRM it still
+  refused remote shells. It now applies only when `readme_services::is_critical`
+  reports WinRM as not required, the same mechanism as the Remote Desktop rows.
+  When WinRM is required the row is Skipped, with the reason in the run log.
+  Decision tests cover README-requires-WinRM, README-does-not, and no README.
+
 ## 1.35.0
 
 ### Added
