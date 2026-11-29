@@ -379,8 +379,9 @@ LightDM) are never locked, only reported with a "set a password by hand" note.
 Root, any other uid-0 account and any account with full sudo are locked only
 while `usable_sudo_admins` confirms a person with a password keeps sudo, the
 same guard as the everyone rule; an empty set, an unreadable `/etc/shadow` or
-untrusted sudoers all mean "report, don't lock". A shadow entry with no `/etc/passwd` record is reported
-(check with `pwck`), and a name `usermod` can't take safely is reported too.
+untrusted sudoers all mean "report, don't lock". A shadow entry with no
+`/etc/passwd` record is reported (check with `pwck`), and a name `usermod`
+can't take safely is reported too.
 Both guards count `/etc/sudoers.d/*` only when `/etc/sudoers` includes the
 directory (`sudo_ops::read_by_sudo`), since an admin found in a file sudo never
 reads would over-count. Locking a root that has a password stays SkipRisky.
@@ -417,7 +418,9 @@ shell change, never cause one. `postgres` gets nologin on purpose: it keeps
 STIG's intent. UBTU-22-411035 runs `useradd -D -f 35`, the STIG's own fix,
 not the generic writer: `file_ops` would write `INACTIVE = 35`, which useradd's
 parser ignores, so the read-back parses the way useradd does (`INACTIVE=` with
-no spaces, last wins). It only affects accounts created later. Duplicate uids
+no spaces). Several definitions are never compliant: `useradd -D` rewrites only
+the first, so the extra line must be removed by hand and the run reports
+Failed until then. It only affects accounts created later. Duplicate uids
 (UBTU-22-411015) are reported, never renumbered, since that orphans every file
 the account owns.
 

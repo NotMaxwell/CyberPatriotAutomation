@@ -376,9 +376,10 @@ pub async fn set_shell(name: &str, shell: &str, why: &str) -> Result<(), String>
 pub const USERADD_DEFAULTS: &str = "/etc/default/useradd";
 
 /// INACTIVE as useradd itself reads it: lines starting exactly `INACTIVE=` (no
-/// leading space, no space before '='), last wins. `"absent"` when none;
-/// `"a, b (2 definitions)"` when several, so a stray earlier line is never
-/// mistaken for compliance.
+/// leading space, no space before '='). `"absent"` when none;
+/// `"a, b (2 definitions)"` when several, which is never compliant:
+/// `useradd -D` rewrites only the first, so the extra line must be removed by
+/// hand.
 ///
 /// Not `file_ops::Style::Equals`: that accepts `INACTIVE = 35`, which useradd
 /// ignores and the STIG's `grep INACTIVE=35` doesn't match.

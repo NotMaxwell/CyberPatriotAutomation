@@ -52,7 +52,7 @@ use pinnacle_core::models::{ReadmeData, SystemInfo, TaskResult};
 use pinnacle_core::task::Task;
 use pinnacle_core::{impl_task_meta, remediation, ui};
 
-use crate::knowledge::FIRST_HUMAN_UID;
+use crate::knowledge::{FIRST_HUMAN_UID, SYSTEM_ACCOUNTS};
 use crate::sudo_ops;
 use crate::tasks::user_management::{self, Authorised};
 use crate::user_ops::{self, Account};
@@ -146,6 +146,33 @@ pub fn stig_interactive_shell(shell: &str) -> bool {
     !(shell.ends_with("nologin") || shell.ends_with("false"))
 }
 
+/// Does an account have SSH keys, given what reading its `authorized_keys`
+/// and `authorized_keys2` returned (`Err` carries the error kind)? Any file
+/// with non-blank content counts, and so does any read error other than
+/// NotFound (an unreadable home or key file is "has keys", never "no keys").
+pub fn has_ssh_keys(reads: &[Result<String, std::io::ErrorKind>]) -> bool {
+    reads.iter().any(|r| match r {
+        Ok(text) => !text.trim().is_empty(),
+        Err(kind) => *kind != std::io::ErrorKind::NotFound,
+    })
+}
+
+/// Names of the accounts in `accounts` that have SSH keys in their passwd home.
+async fn accounts_with_ssh_keys(accounts: &[Account]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for a in accounts {
+        let mut reads = Vec::new();
+        for file in ["authorized_keys", "authorized_keys2"] {
+            let path = std::path::Path::new(&a.home).join(".ssh").join(file);
+            reads.push(tokio::fs::read_to_string(&path).await.map_err(|e| e.kind()));
+        }
+        if has_ssh_keys(&reads) {
+            names.insert(a.name.clone());
+        }
+    }
+    names
+}
+
 /// What to do about system accounts that have a shell.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ShellPlan {
@@ -161,12 +188,16 @@ pub struct ShellPlan {
 /// may be logging in through is reported instead: people hiding below uid
 /// 1000, admins, the protected accounts, README-authorised names (lowercase,
 /// from [`readme_accounts`]; a README may list an account below uid 1000
-/// whose home is outside `/home`) and restricted shells.
+/// whose home is outside `/home`), restricted shells, and accounts with SSH
+/// keys (`ssh_keys`, from [`has_ssh_keys`]): sshd runs even a forced command
+/// through the login shell, so nologin would break a Gitea or GitLab `git`
+/// user. Those stay red findings, so a backdoor key stays visible.
 pub fn system_shell_plan(
     accounts: &[Account],
     admins: &[String],
     protected: &[(String, String)],
     readme_authorised: Option<&HashSet<String>>,
+    ssh_keys: &HashSet<String>,
 ) -> ShellPlan {
     let mut plan = ShellPlan::default();
     for a in accounts {
@@ -180,8 +211,21 @@ pub fn system_shell_plan(
         let basename = a.shell.rsplit('/').next().unwrap_or_default();
         let keep = if let Some((_, why)) = protected.iter().find(|(n, _)| *n == a.name) {
             Some(why.clone())
-        } else if a.is_hidden_human() {
+        } else if a.is_hidden_human()
+            // An empty shell field is /bin/sh to login, but can_log_in says no.
+            || (a.shell.is_empty()
+                && a.home.starts_with("/home/")
+                && !SYSTEM_ACCOUNTS
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case(&a.name)))
+        {
             Some("a person below uid 1000; User Management decides with the README".to_string())
+        } else if ssh_keys.contains(&a.name) {
+            Some(
+                "it has SSH keys: a service or person logs in to it over SSH, and sshd \
+                 runs their commands through the login shell"
+                    .to_string(),
+            )
         } else if admins.contains(&a.name) {
             Some("it has administrative rights".to_string())
         } else if readme_authorised.is_some_and(|r| r.contains(&a.name.to_lowercase())) {
@@ -465,11 +509,18 @@ async fn shell_plan_now(
         .collect();
     let mut admins = user_ops::administrators().await;
     admins.extend(full_sudo_accounts(&texts, accounts, &groups));
+    let candidates: Vec<Account> = accounts
+        .iter()
+        .filter(|a| a.uid > 0 && a.uid < FIRST_HUMAN_UID)
+        .cloned()
+        .collect();
+    let ssh_keys = accounts_with_ssh_keys(&candidates).await;
     system_shell_plan(
         accounts,
         &admins,
         &protected_accounts().await,
         readme_authorised,
+        &ssh_keys,
     )
 }
 
@@ -1393,7 +1444,7 @@ AutomaticLogin=perry
     }
 
     fn shell_plan(accounts: &[Account]) -> ShellPlan {
-        system_shell_plan(accounts, &[], &[], None)
+        system_shell_plan(accounts, &[], &[], None, &HashSet::new())
     }
 
     fn in_no_list(plan: &ShellPlan, name: &str) -> bool {
@@ -1454,19 +1505,19 @@ AutomaticLogin=perry
     fn readme_authorised_service_style_accounts_are_reported_not_changed() {
         let deploy = [svc("deploy", 500, "/srv/deploy", "/bin/bash")];
         let named = set(&["deploy"]);
-        let plan = system_shell_plan(&deploy, &[], &[], Some(&named));
+        let plan = system_shell_plan(&deploy, &[], &[], Some(&named), &HashSet::new());
         assert!(plan.to_nologin.is_empty());
         assert_eq!(
             plan.kept,
             [("deploy".to_string(), "the README authorises it".to_string())]
         );
         assert_eq!(
-            system_shell_plan(&deploy, &[], &[], None).to_nologin,
+            system_shell_plan(&deploy, &[], &[], None, &HashSet::new()).to_nologin,
             ["deploy"]
         );
 
         let readme = readme_accounts(Some(&readme_with_admins(&["kirk"], &["Deploy"]))).unwrap();
-        let plan = system_shell_plan(&deploy, &[], &[], Some(&readme.everyone));
+        let plan = system_shell_plan(&deploy, &[], &[], Some(&readme.everyone), &HashSet::new());
         assert!(plan.to_nologin.is_empty() && plan.kept.len() == 1);
     }
 
@@ -1481,7 +1532,13 @@ AutomaticLogin=perry
             "kirk".to_string(),
             "it is the account running this tool".to_string(),
         )];
-        let plan = system_shell_plan(&accounts, &["ops".to_string()], &protected, None);
+        let plan = system_shell_plan(
+            &accounts,
+            &["ops".to_string()],
+            &protected,
+            None,
+            &HashSet::new(),
+        );
         assert!(plan.to_nologin.is_empty());
         let why = |n: &str| plan.kept.iter().find(|(k, _)| k == n).unwrap().1.clone();
         assert!(why("liv").contains("a person below uid 1000"));
@@ -1503,6 +1560,38 @@ AutomaticLogin=perry
     #[test]
     fn an_unsafe_name_is_reported_not_passed_to_usermod_for_a_shell() {
         let plan = shell_plan(&[svc("-x", 200, "/var/x", "/bin/bash")]);
+        assert!(plan.to_nologin.is_empty());
+        assert_eq!(plan.kept.len(), 1);
+    }
+
+    #[test]
+    fn ssh_keys_are_found_absent_or_assumed_when_unreadable() {
+        use std::io::ErrorKind::{NotFound, PermissionDenied};
+        let nf = || Err(NotFound);
+        assert!(has_ssh_keys(&[Ok("ssh-ed25519 AAAA git\n".into()), nf()]));
+        assert!(has_ssh_keys(&[
+            nf(),
+            Ok("command=\"x\" ssh-rsa AAAA\n".into())
+        ]));
+        assert!(!has_ssh_keys(&[nf(), nf()]));
+        assert!(!has_ssh_keys(&[Ok(" \n".into()), nf()]));
+        assert!(has_ssh_keys(&[Err(PermissionDenied), nf()]));
+    }
+
+    #[test]
+    fn a_gitea_style_git_user_with_keys_keeps_its_shell() {
+        let git = [svc("git", 998, "/var/opt/gitlab", "/bin/bash")];
+        let keys = set(&["git"]);
+        let plan = system_shell_plan(&git, &[], &[], None, &keys);
+        assert!(plan.to_nologin.is_empty());
+        assert!(plan.kept[0].1.contains("SSH keys"), "{:?}", plan.kept);
+        let plan = system_shell_plan(&git, &[], &[], None, &HashSet::new());
+        assert_eq!(plan.to_nologin, ["git"]);
+    }
+
+    #[test]
+    fn a_person_below_uid_1000_with_an_empty_shell_is_kept() {
+        let plan = shell_plan(&[svc("liv", 999, "/home/liv", "")]);
         assert!(plan.to_nologin.is_empty());
         assert_eq!(plan.kept.len(), 1);
     }
