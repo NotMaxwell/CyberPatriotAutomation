@@ -187,7 +187,8 @@ supplied, so README-driven items are tested against synthetic README data.
   2019 T2) matches no pattern. README-required software (Wireshark) must be exempt
   from the file patterns.
 - [x] **Domain controller shares.** The share audit would remove `NETLOGON` and
-  `SYSVOL` on a Server image that is a DC.
+  `SYSVOL` on a Server image that is a DC. An unreadable `ProductType` counts
+  as possibly a DC: the shares are left in place and reported (P3).
 
 ### Tests
 - [x] Encode each of the four keys as an answer-key test file, one test per

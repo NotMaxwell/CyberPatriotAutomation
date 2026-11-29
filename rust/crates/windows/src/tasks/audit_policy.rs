@@ -499,10 +499,14 @@ impl AuditPolicyTask {
 
         // Read once; see DomainRole for why Unknown is not "not a DC".
         let role = registry_ops::domain_role().await;
-        if role == registry_ops::DomainRole::Unknown {
-            ui::markup_line(
+        match role {
+            registry_ops::DomainRole::DomainController => ui::markup_line(
+                "[yellow]! Domain controller: NullSessionPipes keeps netlogon, samr, lsarpc[/]",
+            ),
+            registry_ops::DomainRole::Unknown => ui::markup_line(
                 "[yellow]! Could not read ProductType: NullSessionPipes is left as it is[/]",
-            );
+            ),
+            registry_ops::DomainRole::NotDomainController => {}
         }
 
         // Through `apply_setting_for`, so each row is written as its own type

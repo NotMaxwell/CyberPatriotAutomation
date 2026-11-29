@@ -160,7 +160,7 @@ so `--help` and a run log read the same way on either.
 | Prohibited Media | `-m` | Finds and permanently deletes media, games and hacking tools under `C:\Users` |
 | Software Management | `--software-management` | Removes prohibited software (including leftover Program Files folders and shortcuts), installs required software, runs a Defender scan |
 | Software Updates | `--software-updates` | Updates installed applications via Chocolatey, including ones Chocolatey did not install; warns if an app moves from its install location |
-| Shared Folders Audit | `--shared-folders` | Removes shares beyond `ADMIN$`, `C$`, `IPC$` (plus `NETLOGON` and `SYSVOL` on a domain controller) |
+| Shared Folders Audit | `--shared-folders` | Removes shares beyond `ADMIN$`, `C$`, `IPC$` (plus `NETLOGON` and `SYSVOL` on a domain controller; never removes those two when the role can't be read) |
 | Hosts File Audit | `--hosts-file` | Removes unauthorised `hosts` entries |
 | DNS Settings Audit | `--dns-settings` | Reports public resolvers (report only — never changes DNS) |
 | Scheduled Tasks Audit | `--scheduled-tasks` | Disables tasks matching suspicious keywords |

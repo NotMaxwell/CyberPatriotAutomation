@@ -382,9 +382,8 @@ pub const REGISTRY_SETTINGS: &[RegistrySetting] = &[
     // README-gated: these change how a peer authenticates, not whether SMB
     // or RDP runs, and every client since Windows Vista already meets them.
     // Most are the Windows 11 default and only undo a value the image
-    // author weakened. See docs/ARCHITECTURE.md §4.7. Two rows
-    // are skipped on a domain controller (P2): RestrictRemoteSAM and Kerberos
-    // AES-only.
+    // author weakened. See docs/ARCHITECTURE.md §4.7. Two rows are skipped
+    // on a domain controller (P2): RestrictRemoteSAM and Kerberos AES-only.
     // STIG: WN11-SO-000165
     // Anonymous only; authenticated access to a required share is
     // unaffected. The audit task empties NullSessionShares/Pipes.
@@ -921,8 +920,7 @@ mod tests {
     /// The WG01 rows as the Windows 11 V2R11 check text states them: STIG id,
     /// path and name in the STIG's own spelling (so the lookup must ignore
     /// case, as Windows does), and the value the check gives. WN11-SO-000190
-    /// was added by P2, and is skipped on a domain
-    /// controller.
+    /// was added by P2, and is skipped on a domain controller.
     const WG01_STIG_ROWS: &[(&str, &str, &str, RegValue)] = &[
         (
             "WN11-SO-000060",

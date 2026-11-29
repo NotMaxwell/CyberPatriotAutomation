@@ -1159,6 +1159,15 @@ item (`fsmgmt.msc`). Anything else is a file-sharing exposure.
 **Allowed:** `ADMIN$`, `C$`, `IPC$`. Everything else is deleted with
 `net share <name> /delete /y`.
 
+**Domain controllers.** The role comes from `registry_ops::domain_role()` (see
+§ registry_ops). On a DC, `NETLOGON` and `SYSVOL` are allowed. When
+`ProductType` can't be read they are never removed: they are reported as "left
+in place" and recorded as Skipped, and `verify` doesn't pass while any is held.
+Off a DC they are removed like any other share.
+
+> The old check treated an unreadable `ProductType` as "not a DC" and would have
+> deleted `NETLOGON` and `SYSVOL` from a domain controller.
+
 > The `/y` answers "There are open files ... force them closed? (Y/N)", which the
 > command asks when the share is in use. Without it the command waits on a
 > keypress that never arrives.
@@ -1381,7 +1390,8 @@ exposed (Ubuntu 22, Mint 21, Windows 11, Server 2019; the list is in
   service's `ImagePath`) and given `ServerSignature Off` and `ServerTokens Prod`.
   A backup is made first, and the service restarts only if it was running.
 - *Shared Folders Audit:* on a domain controller (`ProductType` `LanmanNt`),
-  `NETLOGON` and `SYSVOL` are allowed.
+  `NETLOGON` and `SYSVOL` are allowed; when `ProductType` can't be read they're
+  left in place and reported.
 - *Software Management:* BitTorrent, uTorrent, Burp Suite, Nmap and Wireshark are
   prohibited by default, and a README that requires one keeps it. Windows 11
   requires Wireshark; Server 2019 scores its removal. When a prohibited program
@@ -2167,7 +2177,7 @@ actually went wrong.
 | **Bare launch does nothing destructive** | "No task flag" used to mean "run every task", so double-clicking the executable began a full destructive run. It now opens a front end (the GUI or the web UI), or prints help. |
 | **Unknown arguments are rejected (exit 2)** | Combined with the above, a typo — or `--help`, which was not a flag — started that same run. |
 | **Empty authorised set aborts user deletion and admin demotion** | A README that failed to parse would otherwise delete every account, or strip every administrator, on the image. Both platforms; an empty administrator set also refuses deletion. Recorded as Skipped in the ledger and the task fails. |
-| **Unreadable ProductType is not "not a DC"** | Domain-controller-sensitive registry rows (RestrictRemoteSAM, Kerberos AES-only, NullSessionPipes) are left alone and recorded as Skipped, because the member value can break a DC and the DC value opens anonymous pipes on a workstation. |
+| **Unreadable ProductType is not "not a DC"** | Domain-controller-sensitive registry rows (RestrictRemoteSAM, Kerberos AES-only, NullSessionPipes) are left alone and recorded as Skipped, because the member value can break a DC and the DC value opens anonymous pipes on a workstation. The Shared Folders Audit likewise never removes `NETLOGON`/`SYSVOL` (left in place, recorded as Skipped). |
 | **Critical ∩ prohibited = ∅** | Enforced in the parser *and* when the service lists are built. Disabling a scored critical service is the costliest available mistake. |
 | **CCS Client is never stopped** | Special-cased by name in the parser and the service-name map. It is the scoring engine. |
 | **The primary `(you)` account keeps its password** | READMEs state plainly that changing it can lock you out of the machine. |

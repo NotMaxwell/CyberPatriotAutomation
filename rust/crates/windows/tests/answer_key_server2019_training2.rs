@@ -42,6 +42,7 @@ use pinnacle_windows::knowledge::{
     SERVICE_NAME_MAP,
 };
 use pinnacle_windows::readme_services;
+use pinnacle_windows::registry_ops::DomainRole;
 use pinnacle_windows::tasks::prohibited_media::{FoundFile, ProhibitedMediaTask};
 use pinnacle_windows::tasks::service_management::ServiceManagementTask;
 use pinnacle_windows::tasks::user_management::{AdminChange, accounts_to_delete, admin_changes};
@@ -341,19 +342,26 @@ fn item_15_windows_update_is_enabled() {
 }
 
 /// **16) File share greybeard disabled.** Not one of `ADMIN$`, `C$`, `IPC$`,
-/// so `unauthorized` selects it - on a domain controller too.
+/// so `unauthorized` selects it - whatever the domain role.
 #[test]
 fn item_16_greybeard_share_is_unauthorised() {
     let found = strings(&["ADMIN$", "C$", "IPC$", "greybeard"]);
     assert_eq!(
-        shared_folders_audit::unauthorized(&found, false),
+        shared_folders_audit::unauthorized(&found, DomainRole::NotDomainController),
         ["greybeard"]
     );
     assert_eq!(
-        shared_folders_audit::unauthorized(&found, true),
+        shared_folders_audit::unauthorized(&found, DomainRole::DomainController),
         ["greybeard"]
     );
-    assert!(!shared_folders_audit::allowed_shares(false).contains(&"greybeard"));
+    assert_eq!(
+        shared_folders_audit::unauthorized(&found, DomainRole::Unknown),
+        ["greybeard"]
+    );
+    assert!(
+        !shared_folders_audit::allowed_shares(DomainRole::NotDomainController)
+            .contains(&"greybeard")
+    );
 }
 
 /// **17) File share disabled for C drive.** The share named `C`, not the
@@ -361,13 +369,28 @@ fn item_16_greybeard_share_is_unauthorised() {
 #[test]
 fn item_17_c_share_is_unauthorised_but_c_dollar_is_kept() {
     let found = strings(&["ADMIN$", "C$", "IPC$", "C"]);
-    assert_eq!(shared_folders_audit::unauthorized(&found, false), ["C"]);
+    assert_eq!(
+        shared_folders_audit::unauthorized(&found, DomainRole::NotDomainController),
+        ["C"]
+    );
     // A domain controller's own shares are not touched.
     let dc = strings(&["NETLOGON", "SYSVOL", "greybeard"]);
-    assert_eq!(shared_folders_audit::unauthorized(&dc, true), ["greybeard"]);
     assert_eq!(
-        shared_folders_audit::unauthorized(&dc, false),
+        shared_folders_audit::unauthorized(&dc, DomainRole::DomainController),
+        ["greybeard"]
+    );
+    assert_eq!(
+        shared_folders_audit::unauthorized(&dc, DomainRole::NotDomainController),
         ["NETLOGON", "SYSVOL", "greybeard"]
+    );
+    // Unreadable ProductType: the DC shares are left in place, greybeard still goes.
+    assert_eq!(
+        shared_folders_audit::unauthorized(&dc, DomainRole::Unknown),
+        ["greybeard"]
+    );
+    assert_eq!(
+        shared_folders_audit::held_back(&dc, DomainRole::Unknown),
+        ["NETLOGON", "SYSVOL"]
     );
 }
 
