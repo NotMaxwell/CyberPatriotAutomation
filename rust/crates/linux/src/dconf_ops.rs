@@ -26,6 +26,10 @@
 //! match would read as enforced while nothing is, and files that were never
 //! compiled would look enforced to a grep.
 //!
+//! The escape check is made once before writing and the writes then go by path,
+//! so a directory under `/etc/dconf` that a non-root user can write could still
+//! race it; this tool does not make such a directory, and does not fix one.
+//!
 //! An owned path that resolves outside `/etc/dconf` through a link is refused
 //! (Failed), so a planted link to `/etc/shadow` is never read into, copied to
 //! or chmodded as a world-readable file.
@@ -229,6 +233,16 @@ pub struct Snapshot {
 /// What is still wrong, one string per problem. Empty means enforced.
 pub fn problems(rows: &[&DesktopSetting], s: &Snapshot) -> Vec<String> {
     let mut out = Vec::new();
+    // Nothing was read through an escaped path, so the escapes are the only
+    // finding: values from a link's target must not reach the run log.
+    if !s.escaped.is_empty() {
+        for e in &s.escaped {
+            out.push(format!(
+                "{e}; refused, so nothing is read through it or copied into a file desktop users can read"
+            ));
+        }
+        return out;
+    }
     match &s.profile {
         None => out.push(format!("{PROFILE} is absent")),
         Some(t) if !profile_reads_local(t) => {
@@ -292,11 +306,6 @@ pub fn problems(rows: &[&DesktopSetting], s: &Snapshot) -> Vec<String> {
     for path in &s.unreadable {
         out.push(format!("{path} is not readable by desktop users"));
     }
-    for e in &s.escaped {
-        out.push(format!(
-            "{e} resolves outside {DCONF_ROOT}; refused, so nothing is read through it or copied into a file desktop users can read"
-        ));
-    }
     for (r, eff) in rows.iter().zip(&s.effective) {
         if squash(eff) != squash(r.value) {
             out.push(format!(
@@ -351,18 +360,37 @@ async fn read_optional(path: &str) -> Result<Option<String>, ()> {
 async fn escape_of(path: &std::path::Path, root: &std::path::Path) -> Result<Option<String>, ()> {
     match tokio::fs::canonicalize(path).await {
         Ok(real) if resolves_inside(&real, root) => Ok(None),
-        Ok(real) => Ok(Some(format!("{} -> {}", path.display(), real.display()))),
+        Ok(real) => Ok(Some(format!(
+            "{} -> {} resolves outside {DCONF_ROOT}",
+            path.display(),
+            real.display()
+        ))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(()),
     }
 }
 
-/// Every `OWNED_PATHS` entry that escapes `/etc/dconf`. `None` is a failed resolve.
+/// `Some("path is hard-linked (N links)")` for a regular file with more than one
+/// link. A hardlink to `/etc/shadow` resolves inside `/etc/dconf` by name, so
+/// `escape_of` can't see it, yet reading, copying or chmodding it acts on the
+/// shared inode.
+async fn hardlink_of(path: &std::path::Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = tokio::fs::symlink_metadata(path).await.ok()?;
+    (m.file_type().is_file() && m.nlink() > 1)
+        .then(|| format!("{} is hard-linked ({} links)", path.display(), m.nlink()))
+}
+
+/// Every `OWNED_PATHS` entry that escapes `/etc/dconf` or is a hard-linked file.
+/// `None` is a failed resolve.
 async fn escaped_paths() -> Option<Vec<String>> {
     let root = std::path::Path::new(DCONF_ROOT);
     let mut out = Vec::new();
     for p in OWNED_PATHS {
-        if let Some(e) = escape_of(std::path::Path::new(p), root).await.ok()? {
+        let path = std::path::Path::new(p);
+        if let Some(e) = escape_of(path, root).await.ok()? {
+            out.push(e);
+        } else if let Some(e) = hardlink_of(path).await {
             out.push(e);
         }
     }
@@ -529,9 +557,12 @@ async fn widen_other_databases() {
         let is_dir = tokio::fs::symlink_metadata(entry.path())
             .await
             .is_ok_and(|m| m.is_dir());
-        let is_file = tokio::fs::symlink_metadata(&path)
-            .await
-            .is_ok_and(|m| m.file_type().is_file());
+        // Only a lone, root-owned regular file: a hardlink would chmod the
+        // shared inode (a planted link to /etc/shadow).
+        let is_file = tokio::fs::symlink_metadata(&path).await.is_ok_and(|m| {
+            use std::os::unix::fs::MetadataExt;
+            m.file_type().is_file() && m.nlink() == 1 && m.uid() == 0
+        });
         if is_dir
             && is_file
             && let Err(e) = ensure_mode_bits(&path, 0o004).await
@@ -562,6 +593,18 @@ async fn unreadable_paths() -> Vec<String> {
 
 async fn snapshot(rows: &[&DesktopSetting]) -> Option<Snapshot> {
     let escaped = escaped_paths().await?;
+    if !escaped.is_empty() {
+        return Some(Snapshot {
+            profile: None,
+            keyfile: None,
+            lockfile: None,
+            others: vec![],
+            db_fresh: false,
+            unreadable: vec![],
+            escaped,
+            effective: vec![],
+        });
+    }
     let profile = read_optional(PROFILE).await.ok()?;
     let keyfile = read_optional(KEYFILE).await.ok()?;
     let lockfile = read_optional(LOCKFILE).await.ok()?;
@@ -602,7 +645,7 @@ async fn write_all(rows: &[&DesktopSetting]) -> Result<(), String> {
         .ok_or_else(|| format!("could not resolve the paths under {DCONF_ROOT}"))?;
     if !escaped.is_empty() {
         return Err(format!(
-            "refused, nothing written: {} resolve(s) outside {DCONF_ROOT} through a symbolic link, \
+            "refused, nothing written: {} (a symbolic or hard link), \
              and writing would copy or expose the target. Remove the link by hand and run again",
             escaped.join(", ")
         ));
@@ -675,20 +718,29 @@ pub async fn enforce(rows: &[&'static DesktopSetting]) -> Result<(), String> {
             reason,
         );
     }
-    if rows.is_empty() {
+    // Files from an earlier run may still carry rows that no longer apply (the
+    // auto-login guard dropped the lock rows); they must be withdrawn even when
+    // no row applies now.
+    let ours_exist = tokio::fs::symlink_metadata(KEYFILE).await.is_ok()
+        || tokio::fs::symlink_metadata(LOCKFILE).await.is_ok();
+    if rows.is_empty() && !ours_exist {
         ui::markup_line(
-            "[dim]No GNOME or Cinnamon settings schema on this machine; desktop settings skipped.[/]",
+            "[dim]No GNOME or Cinnamon settings to enforce on this machine; desktop settings skipped.[/]",
         );
         return Ok(());
     }
-    let intent = format!(
-        "{} desktop setting(s) set and locked in the dconf system database: {}",
-        rows.len(),
-        rows.iter()
-            .map(|r| format!("{} {} = {}", r.schema, r.key, r.value))
-            .collect::<Vec<_>>()
-            .join("; ")
-    );
+    let intent = if rows.is_empty() {
+        "no desktop setting applies now; withdraw the settings and locks an earlier run wrote to the dconf system database".to_string()
+    } else {
+        format!(
+            "{} desktop setting(s) set and locked in the dconf system database: {}",
+            rows.len(),
+            rows.iter()
+                .map(|r| format!("{} {} = {}", r.schema, r.key, r.value))
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
+    };
     let action = if dconf_path().is_none() {
         "nothing: dconf (package dconf-cli) is not installed"
     } else {
@@ -784,6 +836,29 @@ mod tests {
         assert_eq!(escape_of(&profile.join("inner"), &root).await, Ok(None));
         assert_eq!(escape_of(&profile.join("absent"), &root).await, Ok(None));
         assert_eq!(escape_of(&profile.join("dangling"), &root).await, Ok(None));
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[tokio::test]
+    async fn a_hard_linked_owned_file_is_refused() {
+        let scratch =
+            std::env::temp_dir().join(format!("pinnacle-ug03b-hard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let secret = scratch.join("secret");
+        std::fs::write(&secret, "root:$6$hash").unwrap();
+        let alone = scratch.join("alone");
+        std::fs::write(&alone, "x").unwrap();
+        let linked = scratch.join("user");
+        std::fs::hard_link(&secret, &linked).unwrap();
+
+        let out = hardlink_of(&linked).await;
+        assert!(
+            out.as_deref().is_some_and(|s| s.contains("hard-linked")),
+            "{out:?}"
+        );
+        assert_eq!(hardlink_of(&alone).await, None);
+        assert_eq!(hardlink_of(&scratch.join("absent")).await, None);
         let _ = std::fs::remove_dir_all(&scratch);
     }
 

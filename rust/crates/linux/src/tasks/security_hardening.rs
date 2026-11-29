@@ -144,6 +144,11 @@ async fn session_lock_blocker_now() -> Option<String> {
         let state = user_ops::password_state(&name).await;
         states.push((name, state));
     }
+    // An unreadable display-manager config means auto-login is unknown, which
+    // blocks just as an unusable password does.
+    if let Some(why) = account_permissions::autologin_config_unreadable().await {
+        return Some(why);
+    }
     session_lock_blocker(&states)
 }
 
