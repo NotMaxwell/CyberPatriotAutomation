@@ -21,20 +21,54 @@
 //! directory and the same one (same device/inode and owner and still no
 //! group/other bits on unix; same creation time where both reads report one).
 //! If it isn't, `fresh_file` fails and `process_dir()` makes a new directory;
-//! the old one is left alone, since it may now belong to someone else. On
-//! Windows the identity check is weak (file-name tunnelling can carry a
-//! creation time over to a recreated name); the owner-only ACL is the real
-//! Windows check.
+//! the old one is left alone, since it may now belong to someone else. Where a
+//! creation time is the only identity there is, that check is weak (file-name
+//! tunnelling can carry it over to a recreated name). A platform can add its
+//! own creator and check (`DirGuard`, installed at startup from
+//! `Platform::PRIVATE_DIR`), and that check is the real one there.
 
 use std::hash::BuildHasher;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// Bounds the retry when a name is already taken, so a hostile or full temp
 /// directory gives an error rather than a loop.
 const MAX_ATTEMPTS: usize = 16;
+
+/// How a platform makes the private directory and proves it is still private.
+///
+/// `create` makes exactly the last path component and fails with
+/// `ErrorKind::AlreadyExists` if anything is there (that kind alone means
+/// "try another name"). `verify` runs after the generic checks, on creation
+/// and before every use; an error means the directory is not private.
+#[derive(Clone, Copy, Debug)]
+pub struct DirGuard {
+    pub create: fn(&Path) -> io::Result<()>,
+    pub verify: fn(&Path) -> io::Result<()>,
+}
+
+impl DirGuard {
+    /// An exclusive mkdir (mode 0700 where the filesystem has modes), no extra check.
+    pub const STD: DirGuard = DirGuard {
+        create: make_dir,
+        verify: no_platform_check,
+    };
+}
+
+static GUARD: OnceLock<DirGuard> = OnceLock::new();
+
+/// Set the guard `process_dir()` uses. Call once at startup, before anything
+/// touches the temp directory; later calls are ignored. Without it the
+/// guard is `DirGuard::STD`.
+pub fn install(guard: DirGuard) {
+    let _ = GUARD.set(guard);
+}
+
+fn installed_guard() -> DirGuard {
+    GUARD.get().copied().unwrap_or(DirGuard::STD)
+}
 
 /// A directory this process created, that nobody else had a name for.
 #[derive(Debug)]
@@ -43,12 +77,19 @@ pub struct PrivateDir {
     next: AtomicU64,
     /// `symlink_metadata` taken right after the mkdir: what `still_ours` compares against.
     created: std::fs::Metadata,
+    /// Made this directory; its verify runs in still_ours.
+    guard: DirGuard,
 }
 
 impl PrivateDir {
     /// Create `<parent>/<prefix>-<32 hex>`, exclusively.
     pub fn create_in(parent: &Path, prefix: &str) -> io::Result<PrivateDir> {
-        create_unique_dir(parent, || format!("{prefix}-{}", random_suffix()))
+        PrivateDir::create_in_with(parent, prefix, DirGuard::STD)
+    }
+
+    /// `create_in`, with a platform's creator and check.
+    pub fn create_in_with(parent: &Path, prefix: &str, guard: DirGuard) -> io::Result<PrivateDir> {
+        create_unique_dir(parent, guard, || format!("{prefix}-{}", random_suffix()))
     }
 
     pub fn path(&self) -> &Path {
@@ -61,25 +102,15 @@ impl PrivateDir {
         if !now.file_type().is_dir() {
             return Err(changed("it is no longer a plain directory"));
         }
+        #[cfg(unix)]
+        unix_identity_check(UnixId::of(&self.created), UnixId::of(&now))?;
         if let (Ok(then), Ok(now_c)) = (self.created.created(), now.created())
             && then != now_c
         {
             return Err(changed("its creation time differs"));
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if (now.dev(), now.ino()) != (self.created.dev(), self.created.ino()) {
-                return Err(changed("it is a different directory under the same name"));
-            }
-            if now.uid() != self.created.uid() {
-                return Err(changed("its owner differs"));
-            }
-            if now.mode() & 0o077 != 0 {
-                return Err(changed("other users can now open it"));
-            }
-        }
-        Ok(())
+        (self.guard.verify)(&self.path)
+            .map_err(|e| changed(&format!("the platform check failed: {e}")))
     }
 
     /// A path inside the directory that does not exist yet:
@@ -118,10 +149,11 @@ impl PrivateDir {
 /// paths inside it for the whole process.
 pub fn process_dir() -> io::Result<&'static PrivateDir> {
     static DIR: Mutex<Option<&'static PrivateDir>> = Mutex::new(None);
+    let guard = installed_guard();
     let mut slot = DIR.lock().unwrap_or_else(|p| p.into_inner());
     reuse_or_create(
         &mut slot,
-        || PrivateDir::create_in(&std::env::temp_dir(), "pinnaclecypat"),
+        || PrivateDir::create_in_with(&std::env::temp_dir(), "pinnaclecypat", guard),
         |old, e| {
             crate::ui::markup_line(&format!(
                 "[yellow]⚠ The private temp folder {} changed since this run created it ({}); using a new one[/]",
@@ -157,21 +189,31 @@ fn reuse_or_create(
 
 fn create_unique_dir(
     parent: &Path,
+    guard: DirGuard,
     mut next_name: impl FnMut() -> String,
 ) -> io::Result<PrivateDir> {
     for _ in 0..MAX_ATTEMPTS {
         let path = parent.join(next_name());
-        match make_dir(&path) {
+        match (guard.create)(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
-        // P5b: the platform guard's verify runs here, and a failure removes the new dir.
         let created = plain_dir_metadata(&path)?;
+        if let Err(e) = (guard.verify)(&path) {
+            // Only an empty directory is removed, and rmdir never follows a link:
+            // a dir that failed its platform check must not be left for reuse.
+            let _ = std::fs::remove_dir(&path);
+            return Err(io::Error::new(
+                e.kind(),
+                format!("the new private temp directory failed the platform check: {e}"),
+            ));
+        }
         return Ok(PrivateDir {
             path,
             next: AtomicU64::new(1),
             created,
+            guard,
         });
     }
     Err(io::Error::new(
@@ -180,7 +222,6 @@ fn create_unique_dir(
     ))
 }
 
-// P5b: this becomes `DirGuard::STD.create`.
 fn make_dir(path: &Path) -> io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     // Never create parents. Only the last component is ours, and mkdir on it
@@ -192,6 +233,10 @@ fn make_dir(path: &Path) -> io::Result<()> {
         builder.mode(0o700);
     }
     builder.create(path)
+}
+
+fn no_platform_check(_: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 fn plain_dir_metadata(path: &Path) -> io::Result<std::fs::Metadata> {
@@ -208,6 +253,43 @@ fn changed(why: &str) -> io::Error {
     io::Error::other(format!(
         "the private temp directory changed since it was created: {why}"
     ))
+}
+
+/// The unix identity `still_ours` compares; plain values so each branch is testable.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+struct UnixId {
+    dev: u64,
+    ino: u64,
+    uid: u32,
+    mode: u32,
+}
+
+#[cfg(unix)]
+impl UnixId {
+    fn of(m: &std::fs::Metadata) -> UnixId {
+        use std::os::unix::fs::MetadataExt;
+        UnixId {
+            dev: m.dev(),
+            ino: m.ino(),
+            uid: m.uid(),
+            mode: m.mode(),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn unix_identity_check(then: UnixId, now: UnixId) -> io::Result<()> {
+    if (now.dev, now.ino) != (then.dev, then.ino) {
+        return Err(changed("it is a different directory under the same name"));
+    }
+    if now.uid != then.uid {
+        return Err(changed("its owner differs"));
+    }
+    if now.mode & 0o077 != 0 {
+        return Err(changed("other users can now open it"));
+    }
+    Ok(())
 }
 
 /// 32 lowercase hex characters. The unpredictability comes from
@@ -291,7 +373,7 @@ mod tests {
     fn a_planted_file_under_the_chosen_name_is_skipped_and_left_alone() {
         let s = scratch("file");
         std::fs::write(s.join("planted"), b"attacker").unwrap();
-        let d = create_unique_dir(&s, names(&["planted", "fresh"])).unwrap();
+        let d = create_unique_dir(&s, DirGuard::STD, names(&["planted", "fresh"])).unwrap();
         assert_eq!(d.path(), s.join("fresh"));
         assert_eq!(std::fs::read(s.join("planted")).unwrap(), b"attacker");
         let _ = std::fs::remove_dir_all(&s);
@@ -305,7 +387,8 @@ mod tests {
         std::fs::create_dir(s.join("victim")).unwrap();
         symlink(s.join("victim"), s.join("link")).unwrap();
         symlink(s.join("nowhere"), s.join("dangling")).unwrap();
-        let d = create_unique_dir(&s, names(&["link", "dangling", "fresh"])).unwrap();
+        let d =
+            create_unique_dir(&s, DirGuard::STD, names(&["link", "dangling", "fresh"])).unwrap();
         assert_eq!(d.path(), s.join("fresh"));
         assert_eq!(std::fs::read_dir(s.join("victim")).unwrap().count(), 0);
         assert!(!s.join("nowhere").exists());
@@ -323,7 +406,7 @@ mod tests {
         let s = scratch("dir");
         std::fs::create_dir(s.join("taken")).unwrap();
         std::fs::write(s.join("taken").join("f"), b"x").unwrap();
-        let d = create_unique_dir(&s, names(&["taken", "fresh"])).unwrap();
+        let d = create_unique_dir(&s, DirGuard::STD, names(&["taken", "fresh"])).unwrap();
         assert_eq!(d.path(), s.join("fresh"));
         assert_eq!(std::fs::read(s.join("taken").join("f")).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(&s);
@@ -334,7 +417,7 @@ mod tests {
         let s = scratch("giveup");
         std::fs::write(s.join("planted"), b"x").unwrap();
         let mut calls = 0;
-        let r = create_unique_dir(&s, || {
+        let r = create_unique_dir(&s, DirGuard::STD, || {
             calls += 1;
             "planted".to_string()
         });
@@ -494,6 +577,193 @@ mod tests {
         std::fs::remove_dir(d.path()).unwrap();
         assert!(d.fresh_file("readme", "html").is_err());
         assert!(!d.path().exists());
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_guarded_dir_is_verified_on_creation_and_before_each_use() {
+        use std::sync::atomic::AtomicUsize;
+        static CREATES: AtomicUsize = AtomicUsize::new(0);
+        static VERIFIES: AtomicUsize = AtomicUsize::new(0);
+        fn create(p: &Path) -> io::Result<()> {
+            CREATES.fetch_add(1, Ordering::SeqCst);
+            make_dir(p)
+        }
+        fn verify(_: &Path) -> io::Result<()> {
+            VERIFIES.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        let g = DirGuard { create, verify };
+        let s = scratch("guard-calls");
+        let d = PrivateDir::create_in_with(&s, "t", g).unwrap();
+        assert_eq!(CREATES.load(Ordering::SeqCst), 1);
+        assert_eq!(VERIFIES.load(Ordering::SeqCst), 1);
+        d.fresh_file("readme", "html").unwrap();
+        assert_eq!(VERIFIES.load(Ordering::SeqCst), 2);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_new_dir_that_fails_the_guard_check_is_removed_and_not_retried() {
+        use std::sync::atomic::AtomicUsize;
+        static CREATES: AtomicUsize = AtomicUsize::new(0);
+        fn create(p: &Path) -> io::Result<()> {
+            CREATES.fetch_add(1, Ordering::SeqCst);
+            make_dir(p)
+        }
+        // AlreadyExists on purpose: it must not be mistaken for a taken name.
+        fn verify(_: &Path) -> io::Result<()> {
+            Err(io::Error::new(ErrorKind::AlreadyExists, "acl"))
+        }
+        let s = scratch("guard-fail");
+        let r = PrivateDir::create_in_with(&s, "t", DirGuard { create, verify });
+        assert!(r.is_err());
+        assert_eq!(CREATES.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read_dir(&s).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_guard_create_reporting_a_taken_name_moves_on_to_the_next_name() {
+        use std::sync::atomic::AtomicUsize;
+        static CREATES: AtomicUsize = AtomicUsize::new(0);
+        fn create(p: &Path) -> io::Result<()> {
+            if CREATES.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(io::Error::from(ErrorKind::AlreadyExists));
+            }
+            make_dir(p)
+        }
+        let s = scratch("guard-taken");
+        let d = PrivateDir::create_in_with(
+            &s,
+            "t",
+            DirGuard {
+                create,
+                verify: no_platform_check,
+            },
+        )
+        .unwrap();
+        assert_eq!(CREATES.load(Ordering::SeqCst), 2);
+        assert!(d.path().is_dir());
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_guard_create_failure_of_another_kind_is_returned_at_once() {
+        use std::sync::atomic::AtomicUsize;
+        static CREATES: AtomicUsize = AtomicUsize::new(0);
+        fn create(_: &Path) -> io::Result<()> {
+            CREATES.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::from(ErrorKind::PermissionDenied))
+        }
+        let s = scratch("guard-denied");
+        let r = PrivateDir::create_in_with(
+            &s,
+            "t",
+            DirGuard {
+                create,
+                verify: no_platform_check,
+            },
+        );
+        assert_eq!(r.unwrap_err().kind(), ErrorKind::PermissionDenied);
+        assert_eq!(CREATES.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read_dir(&s).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_dir_whose_guard_check_starts_failing_is_refused_and_replaced() {
+        static BAD: Mutex<Option<PathBuf>> = Mutex::new(None);
+        fn verify(p: &Path) -> io::Result<()> {
+            let bad = BAD.lock().unwrap_or_else(|e| e.into_inner());
+            if bad.as_deref() == Some(p) {
+                Err(io::Error::other("acl changed"))
+            } else {
+                Ok(())
+            }
+        }
+        let g = DirGuard {
+            create: make_dir,
+            verify,
+        };
+        let s = scratch("guard-later");
+        let mut slot = None;
+        let old = reuse_or_create(
+            &mut slot,
+            || PrivateDir::create_in_with(&s, "t", g),
+            never_replaced,
+        )
+        .unwrap();
+        *BAD.lock().unwrap() = Some(old.path().to_path_buf());
+        assert!(old.fresh_file("readme", "html").is_err());
+        let mut seen = None;
+        let new = reuse_or_create(
+            &mut slot,
+            || PrivateDir::create_in_with(&s, "t", g),
+            |p, _| seen = Some(p.to_path_buf()),
+        )
+        .unwrap();
+        assert_eq!(seen.as_deref(), Some(old.path()));
+        assert_ne!(new.path(), old.path());
+        assert_eq!(std::fs::read_dir(old.path()).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_unix_identity_check_refuses_a_different_inode_alone() {
+        let then = UnixId {
+            dev: 1,
+            ino: 10,
+            uid: 1000,
+            mode: 0o040700,
+        };
+        let e = unix_identity_check(then, UnixId { ino: 11, ..then }).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("different directory under the same name")
+        );
+        let e = unix_identity_check(then, UnixId { dev: 2, ..then }).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("different directory under the same name")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_unix_identity_check_refuses_a_different_owner_alone() {
+        let then = UnixId {
+            dev: 1,
+            ino: 10,
+            uid: 1000,
+            mode: 0o040700,
+        };
+        let e = unix_identity_check(then, UnixId { uid: 0, ..then }).unwrap_err();
+        assert!(e.to_string().contains("owner differs"));
+        assert!(unix_identity_check(then, then).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_different_dir_renamed_into_place_is_caught_by_its_inode() {
+        use std::os::unix::fs::DirBuilderExt;
+        let s = scratch("renamed");
+        let d = PrivateDir::create_in(&s, "t").unwrap();
+        let other = s.join("other");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&other)
+            .unwrap();
+        std::fs::remove_dir(d.path()).unwrap();
+        std::fs::rename(&other, d.path()).unwrap();
+        let e = d.still_ours().unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("different directory under the same name")
+        );
+        assert!(d.fresh_file("readme", "html").is_err());
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&s);
     }
 }

@@ -40,6 +40,8 @@ async fn main() {
     // Before any output: a Windows console ignores ANSI sequences until the
     // virtual-terminal flag is set.
     ui::init();
+    // Before anything can create the private temp directory (README download, secedit).
+    pinnacle_core::private_temp::install(Host::PRIVATE_DIR);
     run_automation().await;
 }
 
