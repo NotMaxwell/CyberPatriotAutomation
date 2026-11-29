@@ -19,7 +19,8 @@
 //! 5. on a CAT I row a direct grant to a user account is removed, whether or
 //!    not the README authorises the user;
 //! 6. otherwise by kind: users and unresolved SIDs against the README, groups
-//!    by their members, well-known groups removed.
+//!    by their members (on a CAT I row only a service logon account in the
+//!    group protects it), well-known groups removed.
 //!
 //! Text in [`KeepReason::why`], [`RightPlan::refused`] and [`holder_text`]
 //! contains strings that came from the machine. Callers must pass them
@@ -219,7 +220,6 @@ pub fn plan_right(row: &UserRight, holders: &[Holder], ctx: &Context) -> RightPl
             let missing: Vec<&str> = list.iter().copied().filter(|s| !held(s)).collect();
             for sid in &missing {
                 if let Some(why) = guests_refusal(row, sid, ctx) {
-                    plan.change.add.clear();
                     plan.refused = Some(why);
                     return plan;
                 }
@@ -265,6 +265,30 @@ fn guests_refusal(row: &UserRight, sid: &str, ctx: &Context) -> Option<String> {
     if let Some(m) = members.iter().find(|m| is_protected_member(m, ctx)) {
         return Some(format!(
             "{m} is in {name}; adding {name} to {} would deny it",
+            row.label
+        ));
+    }
+    // A local group can hold well-known principals (Authenticated Users,
+    // INTERACTIVE, Everyone), and members come back as names without a SID
+    // type. Denying such a group denies every README user, so every member
+    // must be an account of the running account's own domain (the machine
+    // name for a local account). This holds in any locale, unlike name checks.
+    let own_domain = ctx
+        .running_account
+        .and_then(|a| a.rsplit_once('\\'))
+        .map(|(d, _)| d);
+    let Some(own_domain) = own_domain else {
+        return Some(format!(
+            "the running account's domain is not known, so the members of {name} cannot be vouched for; check {} by hand",
+            row.label
+        ));
+    };
+    if let Some(m) = members.iter().find(|m| {
+        m.rsplit_once('\\')
+            .is_none_or(|(d, _)| !d.eq_ignore_ascii_case(own_domain))
+    }) {
+        return Some(format!(
+            "{m} is in {name} but is not an account of this machine; adding {name} to {} could deny every user; check it by hand",
             row.label
         ));
     }
@@ -336,6 +360,25 @@ fn decide(row: &UserRight, h: &Holder, ctx: &Context) -> Option<KeepReason> {
                 None
             } else {
                 Some(KeepReason::NoAuthorisedList)
+            }
+        }
+        // On a CAT I row the STIG allows no group beyond the table's list, so a
+        // group is judged only by whether it hides a service logon account.
+        // README users and the running account don't protect it: removing a
+        // privilege locks nobody out, and Administrators always contains both.
+        HolderKind::LocalGroup | HolderKind::DomainGroup
+            if row.cat_i && ctx.service_logons.is_some() =>
+        {
+            let logons = ctx.service_logons.expect("checked in the guard");
+            if logons.is_empty() {
+                return None;
+            }
+            match ctx.members.get(&h.sid.to_ascii_uppercase()) {
+                Some(Some(m)) => m
+                    .iter()
+                    .find(|m| logons.contains(&name_part(m).to_lowercase()))
+                    .map(|m| KeepReason::GroupHasProtectedMember(m.clone())),
+                _ => Some(KeepReason::GroupMembersUnreadable),
             }
         }
         HolderKind::LocalGroup | HolderKind::DomainGroup => {
@@ -476,21 +519,56 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_cat_i_right_loses_every_unprotected_holder() {
+    fn an_empty_cat_i_right_loses_every_unprotected_holder_even_real_groups() {
         let f = standard()
             .with_members(BACKUP_OPS, &[])
-            .with_members(ADMINISTRATORS_SID, &[]);
+            .with_members(ADMINISTRATORS_SID, &["PC\\alice", "PC\\runner"])
+            .with_members(USERS_SID, &["PC\\bob"]);
         let holders = [
             admins(),
+            group(USERS_SID, "Users"),
             everyone(),
             user(1500, "mallory"),
             group(BACKUP_OPS, "Backup Operators"),
         ];
         for right in ["SeTcbPrivilege", "SeCreateTokenPrivilege"] {
             let p = f.plan(right, &holders);
-            assert_eq!(removed(&p).len(), 4, "{right}");
+            assert_eq!(removed(&p).len(), 5, "{right}");
             assert!(p.kept.is_empty(), "{right}");
         }
+    }
+
+    #[test]
+    fn a_group_hiding_a_service_logon_account_keeps_a_cat_i_right() {
+        let mut f = standard().with_members(ADMINISTRATORS_SID, &["PC\\alice", "PC\\svc_sql"]);
+        f.service_logons = svc_logons(&["svc_sql"]);
+        let p = f.plan("SeTcbPrivilege", &[admins()]);
+        assert!(p.change.is_empty());
+        assert_eq!(
+            kept(&p),
+            [(
+                ADMINISTRATORS_SID,
+                &KeepReason::GroupHasProtectedMember("PC\\svc_sql".to_string())
+            )]
+        );
+        // Unreadable members with a non-empty service set: keep.
+        f.members.clear();
+        let p = f.plan("SeTcbPrivilege", &[admins()]);
+        assert_eq!(
+            kept(&p),
+            [(ADMINISTRATORS_SID, &KeepReason::GroupMembersUnreadable)]
+        );
+    }
+
+    #[test]
+    fn deny_rows_are_refused_when_guests_holds_a_well_known_principal() {
+        let p = standard()
+            .with_members(
+                GUESTS_SID,
+                &["PC\\Guest", "NT AUTHORITY\\Authenticated Users"],
+            )
+            .plan("SeDenyInteractiveLogonRight", &[everyone()]);
+        assert!(p.refused.is_some() && p.change.is_empty());
     }
 
     #[test]
@@ -531,7 +609,8 @@ mod tests {
     }
 
     #[test]
-    fn a_readme_administrator_loses_a_direct_cat_i_grant_but_keeps_it_through_a_group() {
+    fn a_readme_administrator_loses_a_direct_cat_i_grant_and_a_group_that_holds_it_too() {
+        // alice still holds SeDebug through Administrators, which the STIG allows.
         let alice = user(1503, "alice");
         let debuggers = group("S-1-5-21-1-2-3-2000", "Debuggers");
         let f = standard().with_members(&debuggers.sid, &["PC\\alice"]);
@@ -539,14 +618,8 @@ mod tests {
             "SeDebugPrivilege",
             &[admins(), alice.clone(), debuggers.clone()],
         );
-        assert_eq!(removed(&p), [alice.sid.as_str()]);
-        assert_eq!(
-            kept(&p),
-            [(
-                debuggers.sid.as_str(),
-                &KeepReason::GroupHasProtectedMember("PC\\alice".to_string())
-            )]
-        );
+        assert_eq!(removed(&p), [alice.sid.as_str(), debuggers.sid.as_str()]);
+        assert!(p.kept.is_empty());
     }
 
     #[test]
