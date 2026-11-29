@@ -203,6 +203,9 @@ pub(crate) mod win32 {
         }
         let mut name = vec![0u16; n as usize];
         let mut domain = vec![0u16; d.max(1) as usize];
+        // Pass sizes that always match the buffers.
+        n = name.len() as u32;
+        d = domain.len() as u32;
         // SAFETY: both buffers are at least as long as the sizes the first call reported.
         let second = unsafe {
             LookupAccountSidW(
@@ -220,8 +223,12 @@ pub(crate) mod win32 {
             Err(e) => return Err(e.to_string()),
             Ok(()) => {}
         }
-        let name = String::from_utf16_lossy(&name[..n as usize]);
-        let domain = String::from_utf16_lossy(&domain[..d as usize]);
+        // Cut at the first NUL: MSDN documents the returned lengths only on failure.
+        let cut = |b: &[u16]| {
+            String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())])
+        };
+        let name = cut(&name);
+        let domain = cut(&domain);
         let account = if domain.is_empty() {
             name
         } else {
