@@ -42,6 +42,19 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.33.1
+
+### Fixed
+
+- **Safety: bounded, non-blocking reads for README shortcuts and the README
+  (STIG C1).** README discovery read `.desktop`, `.url` and `.lnk` files from
+  every `/home/*/Desktop` with no type check or size cap. A user-planted FIFO
+  could hang discovery (CLI, GUI and web UI), and a `/dev/zero` symlink could
+  exhaust memory. Shortcut files are now stat-checked by path and opened only
+  if they are small regular files (non-blocking open, then fstat on the
+  handle), and the read is capped. The README file read is capped too. Windows
+  `.lnk` and `.url` paths go through the same helper.
+
 ## 1.33.0
 
 ### Added
