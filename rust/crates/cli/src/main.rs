@@ -485,12 +485,22 @@ async fn show_events(mut receiver: mpsc::UnboundedReceiver<RunEvent>) {
 mod tests {
     use super::*;
 
-    /// `main`'s body, cut from this file's source. Only the body is searched:
-    /// this test names the call too, so a whole-file search always finds it.
-    fn main_body(src: &str) -> &str {
+    /// `main`'s body, cut from this file's source, without comments. Only the
+    /// body is searched: this test names the call too, so a whole-file search
+    /// always finds it. Comments are dropped because commenting the install
+    /// out is the likeliest way it gets switched off.
+    fn main_body(src: &str) -> String {
         let start = src.find("fn main()").expect("main.rs defines main");
         let end = start + src[start..].find("\n}").expect("main has a closing brace");
-        &src[start..end]
+        let mut body = src[start..end].to_string();
+        while let Some(open) = body.find("/*") {
+            let close = body[open..].find("*/").map_or(body.len(), |c| open + c + 2);
+            body.replace_range(open..close, "");
+        }
+        body.lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// Without the install, `private_temp` silently falls back to
