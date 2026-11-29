@@ -1388,11 +1388,7 @@ async fn write_banner(path: &str) -> Result<(), String> {
         },
         |state| state == "a plain notice",
         "wrote a legal notice with no escapes in it",
-        || async {
-            tokio::fs::write(path, BANNER_TEXT)
-                .await
-                .map_err(|e| format!("could not write {path}: {e}"))
-        },
+        || async { file_ops::write_atomically(path, BANNER_TEXT).await },
     )
     .await
 }
@@ -1439,9 +1435,7 @@ async fn write_module_blacklist() -> Result<(), String> {
             if let Some(parent) = std::path::Path::new(MODPROBE_DROPIN).parent() {
                 let _ = tokio::fs::create_dir_all(parent).await;
             }
-            tokio::fs::write(MODPROBE_DROPIN, &wanted)
-                .await
-                .map_err(|e| format!("could not write {MODPROBE_DROPIN}: {e}"))
+            file_ops::write_atomically(MODPROBE_DROPIN, &wanted).await
         },
     )
     .await

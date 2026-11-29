@@ -466,7 +466,8 @@ GDM or LightDM auto-login account has no usable password (no password, locked or
 unreadable): a lock there would leave the desktop locked with nothing that
 unlocks it, the same accounts Account Permissions refuses to lock. Our keyfile
 and lock file must hold exactly the enforced rows, so a lock from an earlier run
-is withdrawn. A path under `/etc/dconf` that resolves outside it through a
+is withdrawn, and is still reported by the verify check and the state dump
+when no row applies any more. A path under `/etc/dconf` that resolves outside it through a
 symbolic link is refused (Failed, nothing written), so a planted `profile/user ->
 /etc/shadow` is never copied into a world-readable file. Only `/etc/dconf`,
 `profile` and `db` are made o+rx; compiled databases rebuilt by `dconf update`
@@ -499,10 +500,16 @@ place:
   one, so a duplicate reads as non-compliant and gets cleaned up.
 
 Writes are atomic — a temporary file in the same directory, renamed over the
-original, with the original's mode preserved. The naive path leaves a
-zero-length `/etc/shadow` or `sshd_config` if it is interrupted, which locks the
-machine out of the very thing being hardened. The pre-change contents are kept
-once per file as `<path>.pinnacle.bak` (sudoers files excepted; see above).
+original, with the original's mode preserved. The temp file is created
+exclusively at that mode (never briefly wider), and a link planted at the temp
+name is removed, never written through. The naive path leaves a zero-length
+`/etc/shadow` or `sshd_config` if it is interrupted, which locks the machine out
+of the very thing being hardened. The pre-change contents are kept once per file
+as `<path>.pinnacle.bak`, at 0600, created exclusively and linked into place. A
+regular file already there is kept, a symbolic link there is replaced by a real
+copy (never followed), and any other file type stops the edit (sudoers files
+excepted; see above). Banners, audit rules, the modprobe drop-in and
+pam-configs profiles are written the same atomic way.
 
 **`systemd_ops` — what `service_ops` is on Windows.** `systemctl` is the whole
 interface; unlike `net` and `sc` its query subcommands answer in stable,
