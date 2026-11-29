@@ -294,7 +294,7 @@ in the same shape, and the parser already recognised `ubuntu`, `debian`,
 
 | Table | Linux | Windows |
 |---|--:|--:|
-| Hardening settings | 72 | 57 |
+| Hardening settings | 72 | 66 |
 | Prohibited services | 60 | 55 |
 | Audit rules | 34 | 9 categories |
 | Kernel modules blocked | 14 | n/a |
@@ -906,31 +906,32 @@ connections not logged. `netsh advfirewall` is the fallback.
 
 **Why.** The long tail of individually-scored registry settings.
 
-**57 registry values**, applied under a progress bar:
+**66 registry values**, applied under a progress bar:
 
 | Area | Values |
 |---|---|
 | UAC | `EnableLUA=1`, `ConsentPromptBehaviorAdmin=5`, `PromptOnSecureDesktop=1`, `EnableInstallerDetection=1` |
 | Logon | `DisableCAD=0`, `dontdisplaylastusername=1`, `undockwithoutlogon=0`, `AutoAdminLogon=0` |
-| AutoRun | `NoAutorun=1`, `NoDriveTypeAutoRun=255` |
-| Remote Desktop | `fDenyTSConnections=1`, `fAllowToGetHelp=0`, `AllowTSConnections=0` |
+| AutoRun | `NoAutorun=1`, `NoDriveTypeAutoRun=255`, policy `NoAutoplayfornonVolume=1` (STIG) |
+| Remote Desktop | `fDenyTSConnections=1`, `fAllowToGetHelp=0`, `AllowTSConnections=0`, and the policy-key `fAllowToGetHelp=0` (Remote Assistance, STIG) |
 | Defender | `DisableAntiSpyware=0`, `ServiceKeepAlive=1`, `DisableRealtimeMonitoring=0`, `DisableIOAVProtection=0` |
 | Windows Update | `NoAutoUpdate=0`, `AUOptions=4`, `AutoInstallMinorUpdates=1` |
-| LSA | `RunAsPPL=1`, `LimitBlankPasswordUse=1`, `restrictanonymous=1`, `restrictanonymoussam=1`, `everyoneincludesanonymous=0`, `disabledomaincreds=1`, `auditbaseobjects=1`, `fullprivilegeauditing=1`, LSASS `AuditLevel=8` |
+| LSA | `RunAsPPL=1`, `LimitBlankPasswordUse=1`, `restrictanonymous=1`, `restrictanonymoussam=1`, `everyoneincludesanonymous=0`, `disabledomaincreds=1`, `auditbaseobjects=1`, `fullprivilegeauditing=1`, LSASS `AuditLevel=8`, WDigest `UseLogonCredential=0` (STIG) |
 | Anonymous / LM / NTLM (STIG) | `RestrictNullSessAccess=1`, `RestrictRemoteSAM="O:BAG:BAD:(A;;RC;;;BA)"` (REG_SZ), `NoLMHash=1`, `LmCompatibilityLevel=5`, `allownullsessionfallback=0`, `NTLMMinClientSec=0x20080000`, `NTLMMinServerSec=0x20080000`, pku2u `AllowOnlineID=0` |
 | Domain protocols (STIG) | Netlogon `RequireStrongKey=1`, `LDAPClientIntegrity=1`, Kerberos `SupportedEncryptionTypes=0x7ffffff8` (AES only) |
-| Memory | `ClearPageFileAtShutdown=1`, `CrashDumpEnabled=0` |
+| Memory | `ClearPageFileAtShutdown=1`, `CrashDumpEnabled=0`, SEHOP `DisableExceptionChainValidation=0` (STIG) |
 | Removable media | `AllocateCDRoms=1`, `AllocateFloppies=1` |
 | SMB | `EnablePlainTextPassword=0` |
 | Explorer | `Hidden=1`, `ShowSuperHidden=1` — show hidden and system files, so a later manual sweep can see them |
 | Browser | SmartScreen `EnabledV9=1`, `DisablePasswordCaching=1`, `WarnonBadCertRecving=1`, `WarnOnPostRedirect=1`, `DoNotTrack=1` |
-| WinRM | `AllowRemoteShellAccess=0` |
+| Windows Installer (STIG) | `AlwaysInstallElevated=0`, `EnableUserControl=0`, `SafeForScripting=0` |
+| WinRM | `AllowRemoteShellAccess=0`; `AllowUnencryptedTraffic=0` and `AllowBasic=0` on service and client; service `DisableRunAs=1`, client `AllowDigest=0` (STIG) |
 
 Several overlap with the audit-policy task deliberately. Both are idempotent, and
 running either alone should leave the machine in the hardened state.
 
-**Not README-gated.** The anonymous-access, LM/NTLM and domain-protocol rows
-apply whatever the README says:
+**Not README-gated.** The anonymous-access, LM/NTLM, domain-protocol, Remote Assistance and WinRM
+rows apply whatever the README says:
 
 - Most are already the Windows 11 defaults and only undo a weakened value.
 - `LmCompatibilityLevel=5` only adds refusing LM/NTLMv1 replies (Windows 11
@@ -940,6 +941,11 @@ apply whatever the README says:
 - None of them stops SMB or RDP, and CyberPatriot scores locally.
 - SMB signing is already required ungated by Audit Policy and Group Policy
   (§4.15).
+- Remote Assistance (`fAllowToGetHelp`, both keys) is not Remote Desktop: it is
+  not in `REMOTE_DESKTOP_VALUES`, so it is turned off even when the README
+  requires RDP.
+- The WinRM rows (no Basic, no cleartext, no stored RunAs credentials, no client
+  Digest) change how WinRM authenticates, not whether it runs.
 
 **Domain controllers.** `ProductType` is read once per run as
 `DomainController`, `NotDomainController` or `Unknown`.
@@ -1846,7 +1852,7 @@ and nothing else, so there is no banner to skip and no localised text to match.
 
 `rust/crates/windows/src/knowledge.rs`
 
-Everything the tool knows about Windows as *data* rather than logic: the 57
+Everything the tool knows about Windows as *data* rather than logic: the 66
 hardening registry settings (`RegistrySetting` rows with a typed `RegValue`; a row can say what it does on a domain controller (same, skip, or another value), and a test proves every row applies unchanged off a DC), the Windows features worth disabling, the display
 names a README might use for a service, the Chocolatey package for a given
 program, the software prohibited by default, and the registry values that turn

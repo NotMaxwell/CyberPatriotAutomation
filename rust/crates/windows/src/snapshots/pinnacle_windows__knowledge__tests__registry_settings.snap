@@ -2,7 +2,7 @@
 source: crates/windows/src/knowledge.rs
 expression: rendered
 ---
-57 rows
+66 rows
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\EnableLUA = REG_DWORD 1 | Enable UAC
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\ConsentPromptBehaviorAdmin = REG_DWORD 5 | UAC prompt for admins
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\PromptOnSecureDesktop = REG_DWORD 1 | UAC on secure desktop
@@ -12,8 +12,10 @@ HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\dontdisplaylastus
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\undockwithoutlogon = REG_DWORD 0 | Disable undocking without logon
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\NoAutorun = REG_DWORD 1 | Disable AutoRun
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\NoDriveTypeAutoRun = REG_DWORD 255 | Disable AutoRun for all drives
+HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer\NoAutoplayfornonVolume = REG_DWORD 1 | Disable AutoPlay for non-volume devices
 HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\fDenyTSConnections = REG_DWORD 1 | Deny RDP connections
 HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\fAllowToGetHelp = REG_DWORD 0 | Disable Remote Assistance
+HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services\fAllowToGetHelp = REG_DWORD 0 | Disable solicited Remote Assistance (policy)
 HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\AllowTSConnections = REG_DWORD 0 | Disable TS connections
 HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\AutoAdminLogon = REG_DWORD 0 | Disable auto admin logon
 HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\DisableAntiSpyware = REG_DWORD 0 | Enable Windows Defender
@@ -42,8 +44,10 @@ HKLM\SYSTEM\CurrentControlSet\Control\Lsa\pku2u\AllowOnlineID = REG_DWORD 0 | Re
 HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters\RequireStrongKey = REG_DWORD 1 | Require a strong Netlogon session key
 HKLM\SYSTEM\CurrentControlSet\Services\LDAP\LDAPClientIntegrity = REG_DWORD 1 | LDAP client negotiates signing
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters\SupportedEncryptionTypes = REG_DWORD 2147483640 | Kerberos: AES only (no DES or RC4) | on a DC: skipped
+HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest\UseLogonCredential = REG_DWORD 0 | WDigest: do not keep plaintext logon credentials
 HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\LSASS.exe\AuditLevel = REG_DWORD 8 | LSASS audit level
 HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\ClearPageFileAtShutdown = REG_DWORD 1 | Clear page file at shutdown
+HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel\DisableExceptionChainValidation = REG_DWORD 0 | Enable SEHOP (exception handler overwrite protection)
 HKLM\SYSTEM\CurrentControlSet\Control\CrashControl\CrashDumpEnabled = REG_DWORD 0 | Disable crash dumps
 HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\AllocateCDRoms = REG_DWORD 1 | Restrict CD-ROM access
 HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\AllocateFloppies = REG_DWORD 1 | Restrict floppy access
@@ -55,8 +59,13 @@ HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\DisablePassword
 HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\WarnonBadCertRecving = REG_DWORD 1 | Warn on bad certificates
 HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\WarnOnPostRedirect = REG_DWORD 1 | Warn on POST redirect
 HKCU\Software\Microsoft\Internet Explorer\Main\DoNotTrack = REG_DWORD 1 | Enable Do Not Track
+HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer\AlwaysInstallElevated = REG_DWORD 0 | Windows Installer: never install with elevated privileges
+HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer\EnableUserControl = REG_DWORD 0 | Windows Installer: users cannot change install options
+HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer\SafeForScripting = REG_DWORD 0 | Windows Installer: keep the prompt for web-based installs
 HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service\WinRS\AllowRemoteShellAccess = REG_DWORD 0 | Disable remote shell
 HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service\AllowUnencryptedTraffic = REG_DWORD 0 | Disallow unencrypted WinRM traffic (service)
 HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service\AllowBasic = REG_DWORD 0 | Disallow Basic authentication (service)
+HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service\DisableRunAs = REG_DWORD 1 | WinRM service does not store RunAs credentials
 HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Client\AllowUnencryptedTraffic = REG_DWORD 0 | Disallow unencrypted WinRM traffic (client)
 HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Client\AllowBasic = REG_DWORD 0 | Disallow Basic authentication (client)
+HKLM\SOFTWARE\Policies\Microsoft\Windows\WinRM\Client\AllowDigest = REG_DWORD 0 | Disallow Digest authentication (client)
