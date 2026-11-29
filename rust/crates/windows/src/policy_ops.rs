@@ -18,7 +18,11 @@
 
 use pinnacle_core::command;
 use pinnacle_core::models::PasswordPolicyInfo;
+use pinnacle_core::private_temp::{self, PrivateDir};
 use pinnacle_core::remediation;
+use pinnacle_core::{bounded_read, ui};
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
 
 /// Set the minimum password length, in characters.
 pub async fn set_min_password_length(characters: i32) -> Result<(), String> {
@@ -171,6 +175,9 @@ pub struct SystemAccessSetting {
 /// Absent is a readable, non-compliant state; `None` means only "could not read".
 pub const NOT_SET: &str = "(not set)";
 
+/// A SECURITYPOLICY export is tens of KB as UTF-16. Over this it is refused, not truncated.
+const SECEDIT_EXPORT_CAP: u64 = 1024 * 1024;
+
 /// Decode a secedit file. secedit exports UTF-16LE with a BOM, and
 /// `read_to_string` rejected it, so complexity always read as off. Accepts
 /// UTF-16LE/BE and UTF-8, each with or without a BOM. Core has the same decoder
@@ -244,6 +251,24 @@ fn encode_utf16le(text: &str) -> Vec<u8> {
     out
 }
 
+/// Read and delete a secedit export. The file is removed on every path,
+/// a refusal included, so nothing of the policy is left in the temp directory.
+fn read_export(path: &Path) -> Option<String> {
+    let read = bounded_read::read(path, SECEDIT_EXPORT_CAP);
+    let _ = std::fs::remove_file(path);
+    match read {
+        Ok(bytes) => Some(decode_inf(&bytes)),
+        Err(refusal) => {
+            ui::markup_line(&format!(
+                "[yellow]⚠ The security policy export at {} was not read: {}[/]",
+                ui::escape(&path.display().to_string()),
+                ui::escape(&refusal.to_string())
+            ));
+            None
+        }
+    }
+}
+
 /// Export the security policy and return it decoded, or `None` when it could
 /// not be read.
 pub async fn export_security_policy() -> Option<String> {
@@ -252,7 +277,19 @@ pub async fn export_security_policy() -> Option<String> {
     // "%TEMP%\..." relative to the working directory, while the `cmd /c type`
     // that read it back did expand the variable and looked somewhere else.
     // Complexity therefore always read as disabled. Resolve the path here.
-    let path = std::env::temp_dir().join("pinnacle_secedit_export.inf");
+    // The file goes in this run's private temp directory; a fixed name in a
+    // shared `%TEMP%` could be pre-planted.
+    let path = match private_temp::process_dir().and_then(|d| d.fresh_file("secedit_export", "inf"))
+    {
+        Ok(p) => p,
+        Err(e) => {
+            ui::markup_line(&format!(
+                "[yellow]⚠ Could not prepare a private file for the security policy export: {}[/]",
+                ui::escape(&e.to_string())
+            ));
+            return None;
+        }
+    };
     let p = path.to_string_lossy().into_owned();
     let (ok, _o, _e) = command::execute(
         "secedit",
@@ -262,11 +299,11 @@ pub async fn export_security_policy() -> Option<String> {
     )
     .await;
     if !ok {
+        // secedit may have left a partial file.
+        let _ = std::fs::remove_file(&path);
         return None;
     }
-    let bytes = std::fs::read(&path).ok();
-    let _ = std::fs::remove_file(&path);
-    bytes.map(|b| decode_inf(&b))
+    read_export(&path)
 }
 
 /// A `[System Access]` key as it stands now: its value, [`NOT_SET`], or `None`
@@ -277,30 +314,42 @@ pub async fn read_system_access(key: &str) -> Option<String> {
         .map(|inf| system_access_value(&inf, key).unwrap_or_else(|| NOT_SET.to_string()))
 }
 
+/// The template, database and journal for one `secedit /configure`, in `dir`.
+/// secedit writes the `.jfm` next to the `.sdb` with the same stem. None of
+/// the three exists yet.
+fn apply_files(dir: &PrivateDir) -> io::Result<[PathBuf; 3]> {
+    let inf = dir.fresh_file("secedit_apply", "inf")?;
+    let sdb = inf.with_extension("sdb");
+    let jfm = inf.with_extension("jfm");
+    // `fresh_file` only proves the .inf name is free. A stale database would
+    // merge an old template, so refuse rather than reuse one.
+    for p in [&sdb, &jfm] {
+        match std::fs::symlink_metadata(p) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Ok(_) => {
+                return Err(io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("{} already exists", p.display()),
+                ));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok([inf, sdb, jfm])
+}
+
 async fn configure_system_access(key: &str, value: u32) -> Result<(), String> {
     use std::io::Write;
-    // A unique name per run, so a leftover or planted file under a predictable
-    // name is never picked up (`%TEMP%` is `C:\Windows\Temp` under SYSTEM, where
-    // other accounts can create files).
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let stem = format!("pinnacle_secedit_apply_{}_{stamp}", std::process::id());
-    let dir = std::env::temp_dir();
-    let inf = dir.join(format!("{stem}.inf"));
-    let db = dir.join(format!("{stem}.sdb"));
-    let jfm = dir.join(format!("{stem}.jfm"));
+    // The files live in this run's private temp directory: `%TEMP%` is
+    // `C:\Windows\Temp` under SYSTEM, where other accounts can create files.
+    let [inf, db, jfm] = private_temp::process_dir()
+        .and_then(apply_files)
+        .map_err(|e| format!("could not prepare secedit files for {key}: {e}"))?;
     let cleanup = || {
         for f in [&inf, &db, &jfm] {
             let _ = std::fs::remove_file(f);
         }
     };
-    // Belt and braces: remove anything under these names, and refuse to go on
-    // if it is still there. A stale database would merge an old template.
-    cleanup();
-    if db.exists() || inf.exists() {
-        return Err(format!("could not clear a stale secedit file for {key}"));
-    }
     // `create_new` fails if the file appeared since, rather than using it.
     let written = std::fs::OpenOptions::new()
         .write(true)
@@ -552,5 +601,79 @@ mod tests {
             system_access_value(&decode_inf(&bytes), "LSAAnonymousNameLookup").as_deref(),
             Some("0")
         );
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("pinnacle-policy-ops-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_secedit_export_is_decoded_and_then_deleted() {
+        let s = scratch("decode");
+        let p = s.join("x.inf");
+        std::fs::write(&p, encode_utf16le(EXPORT)).unwrap();
+        assert_eq!(
+            read_export(&p)
+                .as_deref()
+                .and_then(|t| system_access_value(t, "ClearTextPassword"))
+                .as_deref(),
+            Some("1")
+        );
+        assert!(!p.exists());
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn an_export_over_the_cap_is_refused_and_deleted() {
+        let s = scratch("cap");
+        let p = s.join("x.inf");
+        let f = std::fs::File::create(&p).unwrap();
+        f.set_len(SECEDIT_EXPORT_CAP + 1).unwrap();
+        drop(f);
+        assert_eq!(read_export(&p), None);
+        assert!(!p.exists());
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_directory_at_the_export_path_is_refused() {
+        let s = scratch("dirpath");
+        let p = s.join("x.inf");
+        std::fs::create_dir(&p).unwrap();
+        assert_eq!(read_export(&p), None);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn the_apply_files_share_one_stem_inside_the_private_dir() {
+        let s = scratch("stem");
+        let d = PrivateDir::create_in(&s, "t").unwrap();
+        let files = apply_files(&d).unwrap();
+        for f in &files {
+            assert_eq!(f.parent().unwrap(), d.path());
+            assert_eq!(f.file_stem(), files[0].file_stem());
+            assert!(std::fs::symlink_metadata(f).is_err());
+        }
+        let exts: Vec<_> = files.iter().map(|f| f.extension().unwrap()).collect();
+        assert_eq!(exts, ["inf", "sdb", "jfm"]);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_planted_database_or_journal_blocks_the_apply() {
+        for ext in ["sdb", "jfm"] {
+            let s = scratch(&format!("planted-{ext}"));
+            let d = PrivateDir::create_in(&s, "t").unwrap();
+            let planted = d.path().join(format!("secedit_apply-1.{ext}"));
+            std::fs::write(&planted, b"stale").unwrap();
+            let err = apply_files(&d).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read(&planted).unwrap(), b"stale");
+            let _ = std::fs::remove_dir_all(&s);
+        }
     }
 }
