@@ -16,6 +16,15 @@
 //! unpredictable 128-bit name (mode 0700 on unix), one directory per process,
 //! and counter-named files inside it. `mkdir` fails on any existing entry,
 //! symlinks included, and never follows one, so a planted name is skipped.
+//!
+//! The directory is checked again before each use: it must still be a plain
+//! directory and the same one (same device/inode and owner and still no
+//! group/other bits on unix; same creation time where both reads report one).
+//! If it isn't, `fresh_file` fails and `process_dir()` makes a new directory;
+//! the old one is left alone, since it may now belong to someone else. On
+//! Windows the identity check is weak (file-name tunnelling can carry a
+//! creation time over to a recreated name); the owner-only ACL is the real
+//! Windows check.
 
 use std::hash::BuildHasher;
 use std::io::{self, ErrorKind};
@@ -32,6 +41,8 @@ const MAX_ATTEMPTS: usize = 16;
 pub struct PrivateDir {
     path: PathBuf,
     next: AtomicU64,
+    /// `symlink_metadata` taken right after the mkdir: what `still_ours` compares against.
+    created: std::fs::Metadata,
 }
 
 impl PrivateDir {
@@ -44,13 +55,44 @@ impl PrivateDir {
         &self.path
     }
 
+    /// Refuses unless the directory is still the one this process created.
+    pub fn still_ours(&self) -> io::Result<()> {
+        let now = std::fs::symlink_metadata(&self.path)?;
+        if !now.file_type().is_dir() {
+            return Err(changed("it is no longer a plain directory"));
+        }
+        if let (Ok(then), Ok(now_c)) = (self.created.created(), now.created())
+            && then != now_c
+        {
+            return Err(changed("its creation time differs"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if (now.dev(), now.ino()) != (self.created.dev(), self.created.ino()) {
+                return Err(changed("it is a different directory under the same name"));
+            }
+            if now.uid() != self.created.uid() {
+                return Err(changed("its owner differs"));
+            }
+            if now.mode() & 0o077 != 0 {
+                return Err(changed("other users can now open it"));
+            }
+        }
+        Ok(())
+    }
+
     /// A path inside the directory that does not exist yet:
     /// `<dir>/<stem>-<n>.<ext>`.
     ///
     /// The file is deliberately not created: `command::download_file` treats
     /// "exit 0 and the destination is a file" as success, so an empty
     /// pre-created file would turn a silent downloader failure into success.
+    ///
+    /// Fails if the directory is no longer the one this process created (see
+    /// `still_ours`): a missing directory would otherwise read as "name is free".
     pub fn fresh_file(&self, stem: &str, ext: &str) -> io::Result<PathBuf> {
+        self.still_ours()?;
         for _ in 0..MAX_ATTEMPTS {
             let n = self.next.fetch_add(1, Ordering::Relaxed);
             let p = self.path.join(format!("{stem}-{n}.{ext}"));
@@ -69,19 +111,46 @@ impl PrivateDir {
 
 /// This process's private directory under `std::env::temp_dir()`, created on
 /// first use. A failed creation is not cached, so the next call retries.
+/// A cached directory that fails `still_ours` is replaced, with a warning; the
+/// old one is left alone.
 ///
 /// One allocation is leaked per process on purpose: the GUI and web UI hold
 /// paths inside it for the whole process.
 pub fn process_dir() -> io::Result<&'static PrivateDir> {
     static DIR: Mutex<Option<&'static PrivateDir>> = Mutex::new(None);
     let mut slot = DIR.lock().unwrap_or_else(|p| p.into_inner());
+    reuse_or_create(
+        &mut slot,
+        || PrivateDir::create_in(&std::env::temp_dir(), "pinnaclecypat"),
+        |old, e| {
+            crate::ui::markup_line(&format!(
+                "[yellow]⚠ The private temp folder {} changed since this run created it ({}); using a new one[/]",
+                crate::ui::escape(&old.display().to_string()),
+                crate::ui::escape(&e.to_string())
+            ))
+        },
+    )
+}
+
+/// The cached directory if it is still ours, otherwise a new one from `create`.
+/// Separate from `process_dir` so tests can drive it with scratch parents.
+fn reuse_or_create(
+    slot: &mut Option<&'static PrivateDir>,
+    create: impl FnOnce() -> io::Result<PrivateDir>,
+    on_replace: impl FnOnce(&Path, &io::Error),
+) -> io::Result<&'static PrivateDir> {
     if let Some(dir) = *slot {
-        return Ok(dir);
+        match dir.still_ours() {
+            Ok(()) => return Ok(dir),
+            Err(e) => {
+                on_replace(dir.path(), &e);
+                // Cleared before creating: a failed creation must not leave the
+                // slot pointing at a directory that failed its check.
+                *slot = None;
+            }
+        }
     }
-    let dir: &'static PrivateDir = Box::leak(Box::new(PrivateDir::create_in(
-        &std::env::temp_dir(),
-        "pinnaclecypat",
-    )?));
+    let dir: &'static PrivateDir = Box::leak(Box::new(create()?));
     *slot = Some(dir);
     Ok(dir)
 }
@@ -92,16 +161,18 @@ fn create_unique_dir(
 ) -> io::Result<PrivateDir> {
     for _ in 0..MAX_ATTEMPTS {
         let path = parent.join(next_name());
-        match make_private_dir(&path) {
-            Ok(()) => {
-                return Ok(PrivateDir {
-                    path,
-                    next: AtomicU64::new(1),
-                });
-            }
+        match make_dir(&path) {
+            Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
+        // P5b: the platform guard's verify runs here, and a failure removes the new dir.
+        let created = plain_dir_metadata(&path)?;
+        return Ok(PrivateDir {
+            path,
+            next: AtomicU64::new(1),
+            created,
+        });
     }
     Err(io::Error::new(
         ErrorKind::AlreadyExists,
@@ -109,7 +180,8 @@ fn create_unique_dir(
     ))
 }
 
-fn make_private_dir(path: &Path) -> io::Result<()> {
+// P5b: this becomes `DirGuard::STD.create`.
+fn make_dir(path: &Path) -> io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     // Never create parents. Only the last component is ours, and mkdir on it
     // fails on any existing entry, symlinks included, without following it.
@@ -119,14 +191,23 @@ fn make_private_dir(path: &Path) -> io::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(path)?;
+    builder.create(path)
+}
+
+fn plain_dir_metadata(path: &Path) -> io::Result<std::fs::Metadata> {
     let meta = std::fs::symlink_metadata(path)?;
     if !meta.file_type().is_dir() {
         return Err(io::Error::other(
             "the private temp directory is not a plain directory",
         ));
     }
-    Ok(())
+    Ok(meta)
+}
+
+fn changed(why: &str) -> io::Error {
+    io::Error::other(format!(
+        "the private temp directory changed since it was created: {why}"
+    ))
 }
 
 /// 32 lowercase hex characters. The unpredictability comes from
@@ -307,6 +388,112 @@ mod tests {
         assert_eq!(std::fs::read(&planted).unwrap(), b"attacker");
         #[cfg(unix)]
         assert_eq!(std::fs::read(s.join("victim.txt")).unwrap(), b"victim");
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    fn never_replaced(_: &Path, _: &io::Error) {
+        panic!("an intact directory must not be replaced");
+    }
+
+    #[test]
+    fn an_intact_private_dir_is_reused() {
+        let s = scratch("reuse");
+        let mut slot = None;
+        let a =
+            reuse_or_create(&mut slot, || PrivateDir::create_in(&s, "t"), never_replaced).unwrap();
+        let b =
+            reuse_or_create(&mut slot, || PrivateDir::create_in(&s, "t"), never_replaced).unwrap();
+        assert!(std::ptr::eq(a, b));
+        assert!(a.still_ours().is_ok());
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_removed_private_dir_is_replaced_and_not_recreated() {
+        let s = scratch("removed");
+        let mut slot = None;
+        let old =
+            reuse_or_create(&mut slot, || PrivateDir::create_in(&s, "t"), never_replaced).unwrap();
+        std::fs::remove_dir_all(old.path()).unwrap();
+        let mut seen = None;
+        let new = reuse_or_create(
+            &mut slot,
+            || PrivateDir::create_in(&s, "t"),
+            |p, _| seen = Some(p.to_path_buf()),
+        )
+        .unwrap();
+        assert_eq!(seen.as_deref(), Some(old.path()));
+        assert_ne!(new.path(), old.path());
+        assert!(new.path().is_dir());
+        assert!(!old.path().exists());
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dir_recreated_under_the_same_name_is_not_reused_or_touched() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = scratch("recreated");
+        let mut slot = None;
+        let old =
+            reuse_or_create(&mut slot, || PrivateDir::create_in(&s, "t"), never_replaced).unwrap();
+        std::fs::remove_dir(old.path()).unwrap();
+        std::fs::create_dir(old.path()).unwrap();
+        std::fs::set_permissions(old.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let new = reuse_or_create(&mut slot, || PrivateDir::create_in(&s, "t"), |_, _| {}).unwrap();
+        assert_ne!(new.path(), old.path());
+        assert_eq!(std::fs::read_dir(old.path()).unwrap().count(), 0);
+        let mode = std::fs::metadata(old.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dir_opened_to_other_users_is_refused_and_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = scratch("opened");
+        let mut slot = None;
+        let old =
+            reuse_or_create(&mut slot, || PrivateDir::create_in(&s, "t"), never_replaced).unwrap();
+        std::fs::set_permissions(old.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(old.fresh_file("readme", "html").is_err());
+        let new = reuse_or_create(&mut slot, || PrivateDir::create_in(&s, "t"), |_, _| {}).unwrap();
+        assert_ne!(new.path(), old.path());
+        assert_eq!(std::fs::read_dir(old.path()).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dir_swapped_for_a_symlink_is_never_followed() {
+        use std::os::unix::fs::{DirBuilderExt, symlink};
+        let s = scratch("swapped");
+        let mut slot = None;
+        let old =
+            reuse_or_create(&mut slot, || PrivateDir::create_in(&s, "t"), never_replaced).unwrap();
+        std::fs::remove_dir_all(old.path()).unwrap();
+        let victim = s.join("victim");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&victim)
+            .unwrap();
+        symlink(&victim, old.path()).unwrap();
+        assert!(old.still_ours().is_err());
+        assert!(old.fresh_file("readme", "html").is_err());
+        let new = reuse_or_create(&mut slot, || PrivateDir::create_in(&s, "t"), |_, _| {}).unwrap();
+        assert_ne!(new.path(), old.path());
+        assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_fresh_file_fails_once_its_dir_is_gone() {
+        let s = scratch("gone");
+        let d = PrivateDir::create_in(&s, "t").unwrap();
+        std::fs::remove_dir(d.path()).unwrap();
+        assert!(d.fresh_file("readme", "html").is_err());
+        assert!(!d.path().exists());
         let _ = std::fs::remove_dir_all(&s);
     }
 }

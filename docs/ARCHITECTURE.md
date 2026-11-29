@@ -560,12 +560,17 @@ respectively, through `policy_ops::read_policy`. It falls back to parsing
 Complexity and reversible encryption are the exception: there is no API for
 them, so they are read from `secedit /export` (on the native path too), decoded
 from UTF-16, looking for `PasswordComplexity = 1` and `ClearTextPassword = 0`.
+The export is written to the run's private temp directory and read with a
+1 MiB cap: over it is refused (complexity then reads as unreadable), never
+truncated.
 
 **How it applies changes.** One `policy_ops` setter per numeric value (netapi32,
 with a `net accounts` fallback), each issued only when the current value falls
 short. Complexity and reversible encryption have no setter, so
-`policy_ops::set_system_access` imports a one-key secedit template into a fresh,
-uniquely named database (`/overwrite`) and proves it with a new `secedit /export`:
+`policy_ops::set_system_access` imports a one-key secedit template into a fresh
+database in the run's private temp directory (`secedit_apply-<n>.sdb`, next to
+its `.inf`; a pre-existing `.sdb` or `.jfm` under that name aborts the write)
+(`/overwrite`) and proves it with a new `secedit /export`:
 
 ```
 [Unicode] Unicode=yes / [System Access] ClearTextPassword = 0 / [Version] ...
@@ -1487,6 +1492,10 @@ terminates a shortcut that points at itself.
   the temp directory (`pinnaclecypat-<random>\readme-<n>.html`). The directory is
   created exclusively, with an unpredictable name (0700 on Linux), and an
   existing file or symlink under a candidate name is skipped, never followed.
+  The directory is checked again before each use (still a plain directory, the
+  same one, 0700 and the same owner on Linux). If it changed, the run warns and
+  makes a new one instead of writing into it. The secedit export and template
+  use the same directory.
   The old fixed `/tmp/pinnaclecypat_readme.html` let any local user choose the
   README a root run trusted. **The URL
   is read from the shortcut at run time and never hard-coded** — it is unique per
