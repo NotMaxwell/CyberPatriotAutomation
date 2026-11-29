@@ -860,6 +860,63 @@ pub const KERNEL_BOOT_ARGS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// One GSettings key enforced through the dconf system database by Security
+/// Hardening (`dconf_ops`): written to `local.d/00-pinnacle`, locked, compiled.
+pub struct DesktopSetting {
+    /// GSettings schema id. Its dconf directory is the id with dots as slashes.
+    pub schema: &'static str,
+    pub key: &'static str,
+    /// Typed GVariant text (`@as []`, `uint32 600`, `true`): what the keyfile
+    /// holds *and* what `gsettings get` prints, so one string is both the write
+    /// and the expected read-back. An untyped `600` is int32, which a uint32 key
+    /// silently ignores.
+    pub value: &'static str,
+    /// The type `gsettings range` reports (`as`, `u`, `b`). A row whose key is
+    /// missing or typed differently on this machine is skipped, not written.
+    pub gtype: &'static str,
+    /// True for a row that turns on the screen lock, which can lock out an
+    /// auto-login account with no password. Security Hardening decides per
+    /// machine whether such rows apply.
+    pub session_lock: bool,
+    /// What the setting is for, in words, for the run log.
+    pub why: &'static str,
+}
+
+impl DesktopSetting {
+    /// `org.gnome.desktop.session` -> `org/gnome/desktop/session`. True for every
+    /// non-relocatable schema; a relocatable one must not be added here.
+    pub fn dir(&self) -> String {
+        self.schema.replace('.', "/")
+    }
+}
+
+/// Desktop settings enforced through the dconf system database.
+///
+/// Each row is gated on its schema key existing with the expected type
+/// (`gsettings range`), so GNOME and Cinnamon rows sit side by side: Ubuntu
+/// gets the GNOME row, Linux Mint (Cinnamon, not GNOME) gets the Cinnamon row,
+/// and a machine with no GUI gets neither.
+pub const DESKTOP_SETTINGS: &[DesktopSetting] = &[
+    // STIG: UBTU-22-271030
+    DesktopSetting {
+        schema: "org.gnome.settings-daemon.plugins.media-keys",
+        key: "logout",
+        value: "@as []",
+        gtype: "as",
+        session_lock: false,
+        why: "Ctrl-Alt-Delete in a GNOME session does nothing, rather than opening the log-out and restart dialog",
+    },
+    // STIG: UBTU-22-271030
+    DesktopSetting {
+        schema: "org.cinnamon.desktop.keybindings.media-keys",
+        key: "logout",
+        value: "@as []",
+        gtype: "as",
+        session_lock: false,
+        why: "Ctrl-Alt-Delete in a Cinnamon session (Linux Mint) does nothing, rather than opening the log-out dialog",
+    },
+];
+
 /// Files whose permissions are scored, as `(path, octal mode, owner:group, why)`.
 ///
 /// These are the ones a competition image ships wrong often enough to be worth
@@ -1358,6 +1415,79 @@ mod tests {
             assert!(!name.contains('='), "{name} must not contain '='");
             assert!(!why.is_empty(), "{name} has no reason recorded");
         }
+    }
+
+    #[test]
+    fn ctrl_alt_del_logout_is_unbound_on_gnome_and_cinnamon() {
+        for schema in [
+            "org.gnome.settings-daemon.plugins.media-keys",
+            "org.cinnamon.desktop.keybindings.media-keys",
+        ] {
+            let row = DESKTOP_SETTINGS
+                .iter()
+                .find(|r| r.schema == schema && r.key == "logout")
+                .unwrap_or_else(|| panic!("no logout row for {schema}"));
+            assert_eq!(row.value, "@as []");
+            assert_eq!(row.gtype, "as");
+        }
+    }
+
+    #[test]
+    fn no_desktop_setting_is_defined_twice() {
+        let mut seen = std::collections::HashSet::new();
+        for r in DESKTOP_SETTINGS {
+            assert!(
+                seen.insert((r.schema, r.key)),
+                "{} {} twice",
+                r.schema,
+                r.key
+            );
+        }
+    }
+
+    /// An untyped number is int32, which a uint32 key silently ignores.
+    #[test]
+    fn every_desktop_value_is_written_with_its_schema_type() {
+        for r in DESKTOP_SETTINGS {
+            let ok = match r.gtype {
+                "as" => r.value.starts_with("@as ") || r.value.starts_with('['),
+                "u" => r.value.starts_with("uint32 "),
+                "b" => r.value == "true" || r.value == "false",
+                other => panic!(
+                    "gtype {other} has no rule here yet ({} {})",
+                    r.schema, r.key
+                ),
+            };
+            assert!(
+                ok,
+                "{} {} = {} does not match type {}",
+                r.schema, r.key, r.value, r.gtype
+            );
+        }
+    }
+
+    #[test]
+    fn desktop_rows_say_why_and_map_to_their_dconf_dir() {
+        for r in DESKTOP_SETTINGS {
+            assert!(!r.why.is_empty(), "{} {} has no reason", r.schema, r.key);
+            let d = r.dir();
+            assert!(!d.starts_with('/') && !d.ends_with('/'));
+        }
+        let dir_of = |schema: &str| {
+            DESKTOP_SETTINGS
+                .iter()
+                .find(|r| r.schema == schema)
+                .unwrap()
+                .dir()
+        };
+        assert_eq!(
+            dir_of("org.gnome.settings-daemon.plugins.media-keys"),
+            "org/gnome/settings-daemon/plugins/media-keys"
+        );
+        assert_eq!(
+            dir_of("org.cinnamon.desktop.keybindings.media-keys"),
+            "org/cinnamon/desktop/keybindings/media-keys"
+        );
     }
 
     /// Masking `ctrl-alt-del.target` must not become masking reboot itself or

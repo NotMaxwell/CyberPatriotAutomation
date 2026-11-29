@@ -17,13 +17,14 @@
 //! held to the same standard as one on Windows: read the state, skip if it is
 //! already right, write, then read it back as proof.
 //!
-//! [`file_ops`], [`systemd_ops`], [`user_ops`], [`apt`], [`pam_ops`] and [`sudo_ops`] are the
-//! proved-write layer - the counterparts of `registry_ops` and `service_ops` -
+//! [`file_ops`], [`systemd_ops`], [`user_ops`], [`apt`], [`pam_ops`], [`sudo_ops`] and
+//! [`dconf_ops`] are the proved-write layer - the counterparts of `registry_ops` and `service_ops` -
 //! and every task in `platform.rs` is built on them. A task is listed only once
 //! it is implemented: an entry that did nothing would be worse than its
 //! absence, because the run would report success having changed nothing.
 
 pub mod apt;
+pub mod dconf_ops;
 pub mod file_ops;
 pub mod knowledge;
 pub mod pam_ops;
