@@ -249,7 +249,13 @@ impl Task for SoftwareManagementTask {
         let mut missing: Vec<(String, String)> = Vec::new();
         for name in &required {
             if !apt::is_installed(name).await {
-                missing.push((name.clone(), "the README lists it as required".to_string()));
+                // A package behind a critical unit keeps its STIG reason.
+                let why = critical_unit_packages(readme.as_ref())
+                    .into_iter()
+                    .find(|(p, _)| p == name)
+                    .map(|(_, w)| w.to_string())
+                    .unwrap_or_else(|| "the README lists it as required".to_string());
+                missing.push((name.clone(), why));
             }
         }
         for (name, why) in BASELINE_PACKAGES {

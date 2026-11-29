@@ -102,6 +102,15 @@ pub async fn disable(unit: &str, why: &str) -> Result<(), String> {
     .await
 }
 
+/// Is a read-back `"<enablement>, <activity>"` state both enabled and running?
+/// Exact tokens: `"enabled, inactive"` ends with "active", so a suffix match
+/// called a stopped unit compliant and it was never started.
+fn enabled_and_running(state: &str) -> bool {
+    state
+        .split_once(", ")
+        .is_some_and(|(enabled, active)| enabled == "enabled" && active == "active")
+}
+
 /// Unmask, enable and start a unit, and prove it.
 pub async fn enable(unit: &str, why: &str) -> Result<(), String> {
     remediation::apply(
@@ -112,7 +121,7 @@ pub async fn enable(unit: &str, why: &str) -> Result<(), String> {
             let active = activity(unit).await.unwrap_or_else(|| "unknown".into());
             Some(format!("{enabled}, {active}"))
         },
-        |state| state.starts_with("enabled") && state.ends_with("active"),
+        enabled_and_running,
         "unmasked, enabled and started the unit",
         || async {
             let _ = systemctl(&format!("unmask {unit}")).await;
@@ -190,5 +199,14 @@ cups.service                   disabled        enabled
     fn a_summary_line_is_not_mistaken_for_a_unit() {
         assert!(parse_unit_files("3 unit files listed.\n").is_empty());
         assert!(parse_unit_files("").is_empty());
+    }
+
+    #[test]
+    fn a_stopped_or_masked_unit_is_not_enabled_and_running() {
+        assert!(enabled_and_running("enabled, active"));
+        assert!(!enabled_and_running("enabled, inactive"));
+        assert!(!enabled_and_running("masked, inactive"));
+        assert!(!enabled_and_running("disabled, active"));
+        assert!(!enabled_and_running("enabled"));
     }
 }

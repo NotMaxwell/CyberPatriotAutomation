@@ -1148,6 +1148,8 @@ pub const SERVICE_NAME_MAP: &[(&str, &str)] = &[
     // protected nfs-server.service while the PROHIBITED_SERVICES entry
     // nfs-kernel-server.service resolved to itself and was masked.
     ("nfs-kernel-server", "nfs-server.service"),
+    ("nfs-server", "nfs-server.service"),
+    ("openssh-server", "ssh.service"),
     ("nfs-kernel-server.service", "nfs-server.service"),
     ("DNS", "bind9.service"),
     ("BIND", "bind9.service"),

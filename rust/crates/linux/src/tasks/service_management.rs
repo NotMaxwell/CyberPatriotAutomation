@@ -402,4 +402,15 @@ mod tests {
         assert!(result.success);
         assert!(result.message.starts_with("DRY RUN"), "{}", result.message);
     }
+
+    #[tokio::test]
+    async fn a_dry_run_with_ssh_critical_reports_the_install_without_changing_anything() {
+        let _dry_run = pinnacle_core::run_log::dry_run_for_test();
+        let mut task = ServiceManagementTask::new();
+        task.set_readme_data(readme(&["SSH"]));
+        task.set_dry_run(true);
+        let result = pinnacle_core::ui::capture(task.execute()).await.0;
+        assert!(result.success);
+        assert!(result.message.starts_with("DRY RUN"));
+    }
 }
