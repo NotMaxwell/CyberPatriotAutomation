@@ -9,6 +9,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use eframe::egui;
+use pinnacle_core::platform::Platform;
 
 mod app;
 mod backend;
@@ -26,6 +27,8 @@ use pinnacle_windows::Windows as Host;
 compile_error!("PinnacleCyPat has no task set for this operating system.");
 
 fn main() -> eframe::Result {
+    // Before anything can create the private temp directory (README download, secedit).
+    pinnacle_core::private_temp::install(Host::PRIVATE_DIR);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("PinnacleCyPat")

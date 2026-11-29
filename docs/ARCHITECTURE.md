@@ -227,6 +227,7 @@ A platform crate's entire public surface is one implementation of
 pub trait Platform {
     const NAME: &'static str;               // "Windows" / "Linux"
     const PRIVILEGED_ROLE: &'static str;    // "Administrator" / "root"
+    const PRIVATE_DIR: DirGuard = DirGuard::STD; // provided; Windows: owner-only DACL
     fn tasks() -> &'static [TaskSpec];
     fn is_privileged() -> bool;
 }
@@ -583,10 +584,10 @@ truncated.
 **How it applies changes.** One `policy_ops` setter per numeric value (netapi32,
 with a `net accounts` fallback), each issued only when the current value falls
 short. Complexity and reversible encryption have no setter, so
-`policy_ops::set_system_access` imports a one-key secedit template into a fresh
-database in the run's private temp directory (`secedit_apply-<n>.sdb`, next to
-its `.inf`; a pre-existing `.sdb` or `.jfm` under that name aborts the write)
-(`/overwrite`) and proves it with a new `secedit /export`:
+`policy_ops::set_system_access` imports a one-key secedit template
+(`/overwrite`) into a fresh database in the run's private temp directory
+(`secedit_apply-<n>.sdb`, next to its `.inf`; a pre-existing `.sdb` or `.jfm`
+under that name aborts the write) and proves it with a new `secedit /export`:
 
 ```
 [Unicode] Unicode=yes / [System Access] ClearTextPassword = 0 / [Version] ...
@@ -1506,12 +1507,18 @@ terminates a shortcut that points at itself.
 - `.lnk` is resolved through the `WScript.Shell` COM object.
 - A remote target is downloaded into a private directory the run creates under
   the temp directory (`pinnaclecypat-<random>\readme-<n>.html`). The directory is
-  created exclusively, with an unpredictable name (0700 on Linux), and an
+  created exclusively, with an unpredictable name (0700 on Linux; on Windows an owner-only,
+  protected access list: the run's account is owner and sole grantee, and
+  nothing is inherited from the temp folder), and an
   existing file or symlink under a candidate name is skipped, never followed.
   The directory is checked again before each use (still a plain directory, the
-  same one, 0700 and the same owner on Linux). If it changed, the run warns and
+  same one, 0700 and the same owner on Linux; on Windows still owned by the
+  run's account with only that access list). If it changed, the run warns and
   makes a new one instead of writing into it. The secedit export and template
-  use the same directory.
+  use the same directory. The Windows guard is
+  `pinnacle_windows::native::private_dir`, installed at startup from
+  `Platform::PRIVATE_DIR`; a directory that fails the check right after
+  creation is removed and the download or secedit read fails closed.
   The old fixed `/tmp/pinnaclecypat_readme.html` let any local user choose the
   README a root run trusted. **The URL
   is read from the shortcut at run time and never hard-coded** — it is unique per

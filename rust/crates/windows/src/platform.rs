@@ -30,6 +30,14 @@ impl Platform for Windows {
     const PRIVILEGED_ROLE: &'static str = "Administrator";
     const ELEVATION_HINT: &'static str =
         "Close this, right-click the executable and choose 'Run as administrator'.";
+    /// Owner-only, non-inheriting access list: `%TEMP%` under SYSTEM is
+    /// `C:\Windows\Temp`, where other accounts can create entries.
+    #[cfg(windows)]
+    const PRIVATE_DIR: pinnacle_core::private_temp::DirGuard =
+        pinnacle_core::private_temp::DirGuard {
+            create: crate::native::private_dir::create,
+            verify: crate::native::private_dir::verify,
+        };
 
     fn tasks() -> &'static [TaskSpec] {
         TASKS

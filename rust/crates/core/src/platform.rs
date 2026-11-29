@@ -96,6 +96,12 @@ pub trait Platform {
     /// Linux user to right-click an executable is worse than saying nothing.
     const ELEVATION_HINT: &'static str;
 
+    /// How the run's private temp directory is made and re-checked
+    /// (`private_temp`). The default is the portable one; a platform whose
+    /// temp folder is shared through inherited permissions supplies its own.
+    /// Each binary installs it once at startup with `private_temp::install`.
+    const PRIVATE_DIR: crate::private_temp::DirGuard = crate::private_temp::DirGuard::STD;
+
     /// Every task this platform offers, in the order a full run executes them.
     ///
     /// Kept in run order rather than alphabetical so the confirmation summary
