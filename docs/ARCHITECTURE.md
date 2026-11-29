@@ -173,6 +173,7 @@ rust/
     │   │   ├── software_matching.rs
     │   │   ├── app_config.rs      README discovery, defaults, version
     │   │   ├── bounded_read.rs    capped, non-blocking reads of user-writable files
+    │   │   ├── private_temp.rs    private per-process temp directory (README download)
     │   │   ├── command.rs         process execution
     │   │   ├── ui.rs              console output
     │   │   └── models/            data models
@@ -1482,7 +1483,12 @@ terminates a shortcut that points at itself.
 - `.url` is parsed as INI (the `URL=` key), needing no shell interop, which is
   why it is unit-testable.
 - `.lnk` is resolved through the `WScript.Shell` COM object.
-- A remote target is downloaded to `%TEMP%\pinnaclecypat_readme.html`. **The URL
+- A remote target is downloaded into a private directory the run creates under
+  the temp directory (`pinnaclecypat-<random>\readme-<n>.html`). The directory is
+  created exclusively, with an unpredictable name (0700 on Linux), and an
+  existing file or symlink under a candidate name is skipped, never followed.
+  The old fixed `/tmp/pinnaclecypat_readme.html` let any local user choose the
+  README a root run trusted. **The URL
   is read from the shortcut at run time and never hard-coded** — it is unique per
   image and changes every competition.
 - Files are read leniently: UTF-16 LE/BE and UTF-8 BOMs are all handled, because
