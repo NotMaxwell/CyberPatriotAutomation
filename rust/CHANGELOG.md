@@ -42,6 +42,18 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.32.1
+
+### Fixed
+
+- **Windows: Shared Folders Audit never removes NETLOGON or SYSVOL when the
+  domain role is unknown (STIG P3).** The task uses P2's three-valued
+  `DomainRole` instead of a boolean "is a DC" check, so an unreadable
+  `ProductType` no longer reads as "not a DC". On a DC or an unknown role,
+  NETLOGON and SYSVOL are reported and recorded as Skipped, and `verify` shows
+  them as unverified. Off a DC, behaviour is unchanged. Audit Policy gets the
+  same DC banner that Security Hardening shows.
+
 ## 1.32.0
 
 ### Added
