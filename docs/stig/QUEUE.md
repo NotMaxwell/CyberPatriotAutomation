@@ -36,6 +36,12 @@ that section and the CSV rows; the queue holds only order and dependencies.
 | F2 | win | F1 | merged `ca42a81` | `SERVICE_NAME_MAP`: add IIS/web, SMB/file-sharing and WinRM spellings (WG05, WG06 and WG16 gate on them). `AUDIT_CATEGORIES`: `PNP Activity` should be `Plug and Play Events`. Patch bump. |
 | F3 | linux | A3 | merged `06b1608` | `ClientAliveCountMax 0` → `1` (`knowledge.rs:128`; 0 disables the timeout on OpenSSH ≥ 8.2). `sudo_ops::rewrite` comment lines must not contain the literal tokens `NOPASSWD` or `!authenticate` (the STIG's egrep matches comments). Patch bump. |
 
+### Core (lane core, runs alone)
+
+| id | lane | deps | status | brief |
+|----|------|------|--------|-------|
+| C1 | core | UG02e, WG02 | todo | **Safety.** `core/src/app_config.rs` `read_text_lenient` (≈:537) reads `.desktop`/`.url` shortcut files from every `/home/*/Desktop` with no type check or size cap: a user-planted FIFO hangs README discovery (CLI, GUI, web UI) and a `/dev/zero` symlink can OOM it. Stat by path first, open only small regular files (non-blocking open + fstat on the handle), cap the read; also cap the README file read (C2). Windows `.lnk`/`.url` paths go through the same helper. Found by the UG02e planner (`.assemblyline/plans/UG02e.md`). Patch bump. |
+
 ### Windows 11 (lane win, serial)
 
 | id | lane | deps | status | brief |
@@ -74,7 +80,7 @@ that section and the CSV rows; the queue holds only order and dependencies.
 | UG02b | linux | UG02a | merged `a50f638` | 611065: lock every empty-hash shadow entry (people via `lock`, others via a new `lock_password` without expiry); never lock SUDO_USER or the auto-login account; report shadow-only orphans. Root policy unchanged (the Mint answer key wins; the always-lock-root part of 411010 is SkipRisky). |
 | UG02d | linux | UG02b | merged `7e4fce3` | Account Permissions reads the README (`with_readme!`). When a README lists admins, the privilege guards and the shell exemption count only README admins; with no README or an empty admin list, behaviour is unchanged. Brief: end of `.assemblyline/plans/UG02c.md`. Runs before UG02c. |
 | UG02c | linux | UG02d | merged `d9fb0a4` | 412040 nologin for uid 1-999 (exempt halt/sync/shutdown, hidden humans, admins, SUDO_USER, auto-login, restricted shells, and README-authorised names, via UG02d); 411035 `useradd -D -f 35`; 411015 report shared uids, row → Manual; plus the UG02b r2 minors. Plan: `.assemblyline/plans/UG02c.md` (re-anchor after UG02d). |
-| UG02e | linux | UG02c | planned | **Safety.** UG02c's `read_key_file` opens `~/.ssh/authorized_keys` before checking its type, so a symlink to a device (e.g. `/dev/watchdog`, which can arm a reboot) reaches the driver's open. Check the path with `std::fs::metadata` (follows symlinks) first and never open anything that isn't a regular file (count it as keys); keep the post-open fstat for the race. Audit every other place the Linux crate reads a path taken from passwd or another machine-controlled source for the same hole. Patch bump. From `.assemblyline/reviews/UG02c-r3.md`. |
+| UG02e | linux | UG02c | coding | **Safety.** UG02c's `read_key_file` opens `~/.ssh/authorized_keys` before checking its type, so a symlink to a device (e.g. `/dev/watchdog`, which can arm a reboot) reaches the driver's open. Check the path with `std::fs::metadata` (follows symlinks) first and never open anything that isn't a regular file (count it as keys); keep the post-open fstat for the race. Audit every other place the Linux crate reads a path taken from passwd or another machine-controlled source for the same hole. Patch bump. From `.assemblyline/reviews/UG02c-r3.md`. |
 | UG03 | linux | UG02e | todo | See `docs/stig/ubuntu2204-gaps.md` § UG03.  |
 | UG04 | linux | UG03 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG04.  |
 | UG05 | linux | UG04 | todo | See `docs/stig/ubuntu2204-gaps.md` § UG05.  |
