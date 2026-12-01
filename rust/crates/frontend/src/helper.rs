@@ -299,9 +299,10 @@ mod tests {
             .await;
         gui.send(r#"{"id":8,"op":"action","action":{"type":"start_real"}}"#)
             .await;
-        let dir = env!("CARGO_MANIFEST_DIR");
-        gui.send(&format!(r#"{{"id":9,"op":"ls","path":"{dir}"}}"#))
-            .await;
+        // Through serde: pasted raw, a Windows path's backslashes are invalid
+        // JSON escapes and request 9 never arrives.
+        let ls = serde_json::json!({"id": 9, "op": "ls", "path": env!("CARGO_MANIFEST_DIR")});
+        gui.send(&ls.to_string()).await;
         gui.send(r#"{"id":10,"op":"ls","path":"relative"}"#).await;
         gui.send(r#"{"id":11,"op":"log","kind":"preview"}"#).await;
         gui.send(r#"{"id":12,"op":"fly"}"#).await;
@@ -337,7 +338,7 @@ mod tests {
                 .iter()
                 .any(|e| e["name"] == "Cargo.toml")
         );
-        assert_eq!(listing["roots"][0], "/");
+        assert_eq!(listing["roots"][0], pinnacle_core::files::roots()[0]);
         assert!(
             replies[&10]
                 .clone()
