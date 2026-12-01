@@ -403,7 +403,7 @@ pub async fn resolve_readme_candidate(path: &Path) -> Option<String> {
 
         let next = match extension.as_str() {
             "url" => {
-                let contents = read_text_lenient(&current)?;
+                let contents = read_text_lenient(&current).ok()?;
                 let target = parse_internet_shortcut(&contents)?;
                 // A competition image hosts the README remotely - the shortcut
                 // names an https:// document, not a file on disk - so following
@@ -418,7 +418,7 @@ pub async fn resolve_readme_candidate(path: &Path) -> Option<String> {
             // competition image ships: a freedesktop launcher on the Desktop
             // whose target is the README's address.
             "desktop" => {
-                let contents = read_text_lenient(&current)?;
+                let contents = read_text_lenient(&current).ok()?;
                 let target = parse_desktop_entry(&contents)?;
                 if is_remote_target(&target) {
                     return download_readme(&target).await;
@@ -447,9 +447,14 @@ pub fn is_remote_target(target: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-/// Where a downloaded README is cached.
-fn downloaded_readme_path() -> PathBuf {
-    std::env::temp_dir().join("pinnaclecypat_readme.html")
+/// Where the next downloaded README goes: a new name in this process's
+/// private temp directory.
+///
+/// It used to be the fixed `<temp>/pinnaclecypat_readme.html`. As root in a
+/// shared `/tmp`, any local user could pre-create that name or plant a
+/// symlink there and decide which README the run trusted.
+fn downloaded_readme_path() -> std::io::Result<PathBuf> {
+    crate::private_temp::process_dir()?.fresh_file("readme", "html")
 }
 
 /// Fetch a remotely hosted README and return the local path it was saved to.
@@ -464,8 +469,20 @@ fn downloaded_readme_path() -> PathBuf {
 /// dependency to a cross-compiled binary, and matches how the rest of the tool
 /// talks to the system. `Invoke-WebRequest` is present on every supported
 /// Windows; `curl.exe` (shipped since Windows 10 1803) is the fallback.
+///
+/// It saves into `private_temp::process_dir()` and never into a shared,
+/// guessable path.
 async fn download_readme(url: &str) -> Option<String> {
-    let dest = downloaded_readme_path();
+    let dest = match downloaded_readme_path() {
+        Ok(p) => p,
+        Err(e) => {
+            crate::ui::markup_line(&format!(
+                "[red]✗ Could not create a private folder for the README download: {}[/]",
+                crate::ui::escape(&e.to_string())
+            ));
+            return None;
+        }
+    };
     let dest_str = dest.to_string_lossy().into_owned();
 
     crate::ui::markup_line(&format!(
@@ -474,7 +491,16 @@ async fn download_readme(url: &str) -> Option<String> {
     ));
 
     match crate::command::download_file(url, &dest).await {
-        Ok(()) => Some(dest_str),
+        Ok(()) => match std::fs::symlink_metadata(&dest) {
+            Ok(meta) if meta.file_type().is_file() => Some(dest_str),
+            _ => {
+                crate::ui::markup_line(&format!(
+                    "[red]✗ The downloaded README at {} is not a plain file; not using it[/]",
+                    crate::ui::escape(&dest_str)
+                ));
+                None
+            }
+        },
         Err(reason) => {
             crate::ui::markup_line(&format!(
                 "[red]✗ Could not download the README: {}[/]",
@@ -500,8 +526,9 @@ fn describe_unresolvable(path: &Path) -> String {
         return "exists but could not be resolved to a readable file".to_string();
     }
 
-    let Some(contents) = read_text_lenient(path) else {
-        return "shortcut could not be read".to_string();
+    let contents = match read_text_lenient(path) {
+        Ok(c) => c,
+        Err(why) => return format!("shortcut could not be read: {why}"),
     };
     let parsed = if extension == "desktop" {
         parse_desktop_entry(&contents)
@@ -534,15 +561,19 @@ fn describe_unresolvable(path: &Path) -> String {
 /// ASCII. A `.url` written that way made shortcut resolution return `None`,
 /// which surfaced as "no README found" with nothing to explain it. Decode by
 /// BOM, and fall back to a lossy read rather than discarding the file.
-fn read_text_lenient(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
+///
+/// It only reads shortcuts, through `bounded_read`, because shortcuts come
+/// from user-writable desktops (a FIFO hung discovery, and `/dev/zero`
+/// exhausted memory).
+fn read_text_lenient(path: &Path) -> Result<String, crate::bounded_read::Refusal> {
+    let bytes = crate::bounded_read::read(path, crate::bounded_read::SHORTCUT_CAP)?;
 
     match bytes.as_slice() {
-        [0xFF, 0xFE, rest @ ..] => Some(decode_utf16(rest, u16::from_le_bytes)),
-        [0xFE, 0xFF, rest @ ..] => Some(decode_utf16(rest, u16::from_be_bytes)),
+        [0xFF, 0xFE, rest @ ..] => Ok(decode_utf16(rest, u16::from_le_bytes)),
+        [0xFE, 0xFF, rest @ ..] => Ok(decode_utf16(rest, u16::from_be_bytes)),
         // Strip a UTF-8 BOM so the first key is not prefixed with it.
-        [0xEF, 0xBB, 0xBF, rest @ ..] => Some(String::from_utf8_lossy(rest).into_owned()),
-        _ => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => Ok(String::from_utf8_lossy(rest).into_owned()),
+        _ => Ok(String::from_utf8_lossy(&bytes).into_owned()),
     }
 }
 
@@ -802,6 +833,9 @@ fn shortcut_name_looks_like_readme(path: &Path) -> bool {
 /// `WScript.Shell` COM object (the standard way to read shortcut targets
 /// without a native shell-link parser).
 async fn resolve_shortcut_target(lnk_path: &Path) -> Option<String> {
+    // A FIFO or device named README.lnk must not reach WScript.Shell; on Linux
+    // this also skips spawning a PowerShell that isn't there.
+    crate::bounded_read::stat_by_path(lnk_path, crate::bounded_read::SHORTCUT_CAP).ok()?;
     let script = format!(
         "(New-Object -ComObject WScript.Shell).CreateShortcut({}).TargetPath",
         crate::command::ps_quote(&lnk_path.to_string_lossy())
@@ -1292,6 +1326,93 @@ URL=https://right.example/readme.html
 
         // A stale shortcut must not masquerade as a README.
         assert_eq!(resolve_readme_candidate(&shortcut).await, None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_named_like_a_readme_shortcut_does_not_hang_discovery() {
+        let root = std::env::temp_dir().join(format!("cpa_fifo_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let fifo = root.join("README.url");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !made {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let doc = root.join("README.html");
+        std::fs::write(&doc, "<html><h1>Ubuntu</h1></html>").unwrap();
+        std::fs::write(
+            root.join("README.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Link\nURL=file://{}\n",
+                doc.to_string_lossy()
+            ),
+        )
+        .unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let r = root.clone();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let _ = tx.send(rt.block_on(find_readme_shortcut(&r)));
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("discovery hung on the FIFO");
+        // Resolving to the document shows the FIFO was skipped, not waited on.
+        assert!(got.unwrap().ends_with("README.html"));
+        assert!(describe_unresolvable(&fifo).contains("not a regular file"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_shortcut_symlinked_to_dev_zero_is_refused_and_explained() {
+        let root = std::env::temp_dir().join(format!("cpa_zero_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let link = root.join("README.url");
+        std::os::unix::fs::symlink("/dev/zero", &link).unwrap();
+
+        assert_eq!(
+            read_text_lenient(&link),
+            Err(crate::bounded_read::Refusal::NotRegular)
+        );
+        let why = describe_unresolvable(&link);
+        assert!(why.contains("shortcut could not be read"), "{why}");
+        assert!(why.contains("not a regular file"), "{why}");
+        assert_eq!(resolve_readme_candidate(&link).await, None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_oversized_shortcut_is_refused_not_truncated() {
+        let root = std::env::temp_dir().join(format!("cpa_big_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let p = root.join("README.url");
+        let mut body = String::from("[InternetShortcut]\r\nURL=file:///C:/x/readme.html\r\n");
+        body.push_str(&";".repeat(crate::bounded_read::SHORTCUT_CAP as usize));
+        std::fs::write(&p, body).unwrap();
+
+        assert!(matches!(
+            read_text_lenient(&p),
+            Err(crate::bounded_read::Refusal::TooLarge { .. })
+        ));
+        // A valid prefix must not be used.
+        assert!(describe_unresolvable(&p).contains("limit"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

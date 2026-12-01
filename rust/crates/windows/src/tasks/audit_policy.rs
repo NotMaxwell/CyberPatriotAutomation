@@ -1,5 +1,6 @@
 //! Configure Windows audit policies for security logging (CIS Benchmarks).
 
+use crate::knowledge::{RegValue, RegistrySetting};
 use crate::registry_ops;
 use async_trait::async_trait;
 use pinnacle_core::Task;
@@ -9,7 +10,7 @@ use pinnacle_core::models::{SystemInfo, TaskResult};
 use pinnacle_core::ui;
 
 /// Audit categories with their subcategories.
-const AUDIT_CATEGORIES: &[(&str, &[&str])] = &[
+pub const AUDIT_CATEGORIES: &[(&str, &[&str])] = &[
     (
         "Account Logon",
         &[
@@ -34,7 +35,9 @@ const AUDIT_CATEGORIES: &[(&str, &[&str])] = &[
         "Detailed Tracking",
         &[
             "DPAPI Activity",
-            "PNP Activity",
+            // auditpol's name for the subcategory; "PNP Activity" is the STIG's
+            // title, and the per-subcategory `auditpol /set` pass failed on it.
+            "Plug and Play Events",
             "Process Creation",
             "Process Termination",
             "RPC Events",
@@ -116,12 +119,13 @@ const AUDIT_CATEGORIES: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Registry settings for security options: (key, (path, name, value, description)).
-#[allow(clippy::type_complexity)]
-const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
+/// Registry settings for security options: (table label, setting). The label
+/// is what the table prints and what `docs/stig/win11.csv` `covered_by`
+/// cites, so keep it stable.
+const SECURITY_SETTINGS: &[(&str, RegistrySetting)] = &[
     (
         "AuditBaseObjects",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "auditbaseobjects",
             1,
@@ -130,7 +134,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "FullPrivilegeAuditing",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "fullprivilegeauditing",
             1,
@@ -139,7 +143,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "CrashOnAuditFail",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "crashonauditfail",
             0,
@@ -148,7 +152,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "RunAsPPL",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "RunAsPPL",
             1,
@@ -157,7 +161,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "LsassAuditLevel",
-        (
+        RegistrySetting::dword(
             r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\LSASS.exe",
             "AuditLevel",
             8,
@@ -166,7 +170,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "DontDisplayLastUsername",
-        (
+        RegistrySetting::dword(
             r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
             "dontdisplaylastusername",
             1,
@@ -175,7 +179,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "DisableCAD",
-        (
+        RegistrySetting::dword(
             r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
             "DisableCAD",
             0,
@@ -184,7 +188,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "RestrictAnonymous",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "restrictanonymous",
             1,
@@ -193,7 +197,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "RestrictAnonymousSAM",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "restrictanonymoussam",
             1,
@@ -202,7 +206,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "EveryoneIncludesAnonymous",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "everyoneincludesanonymous",
             0,
@@ -211,7 +215,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "LimitBlankPasswordUse",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "LimitBlankPasswordUse",
             1,
@@ -220,7 +224,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "DisableDomainCreds",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa",
             "disabledomaincreds",
             1,
@@ -229,7 +233,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "RequireSecuritySignature",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "requiresecuritysignature",
             1,
@@ -238,34 +242,43 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "EnableSecuritySignature",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "enablesecuritysignature",
             1,
             "Enable SMB signing",
         ),
     ),
+    // Windows stores both as REG_MULTI_SZ. Earlier versions wrote REG_DWORD 0,
+    // which the server service does not read as a list. The typed read-back
+    // sees that DWORD as wrong and rewrites it.
+    // On a DC, anonymous netlogon/samr/lsarpc carry trust and legacy logon
+    // traffic; emptying the list (P1c) breaks them.
     (
         "NullSessionPipes",
-        (
+        RegistrySetting::multi_sz(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "NullSessionPipes",
-            0,
-            "Clear null session pipes",
+            &[],
+            "Clear null session pipes (none reachable anonymously off a domain controller)",
+        )
+        .instead_on_domain_controller(
+            RegValue::MultiSz(&["netlogon", "samr", "lsarpc"]),
+            "Null session pipes: the domain controller set (netlogon, samr, lsarpc)",
         ),
     ),
     (
         "NullSessionShares",
-        (
+        RegistrySetting::multi_sz(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "NullSessionShares",
-            0,
-            "Clear null session shares",
+            &[],
+            "Clear null session shares (none reachable anonymously)",
         ),
     ),
     (
         "AutoDisconnect",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
             "autodisconnect",
             15,
@@ -274,7 +287,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "EnablePlainTextPassword",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters",
             "EnablePlainTextPassword",
             0,
@@ -283,7 +296,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "ClearPageFileAtShutdown",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management",
             "ClearPageFileAtShutdown",
             1,
@@ -292,7 +305,7 @@ const SECURITY_SETTINGS: &[(&str, (&str, &str, i32, &str))] = &[
     ),
     (
         "CrashDumpEnabled",
-        (
+        RegistrySetting::dword(
             r"HKLM\SYSTEM\CurrentControlSet\Control\CrashControl",
             "CrashDumpEnabled",
             0,
@@ -484,15 +497,37 @@ impl AuditPolicyTask {
             "[bold]Status[/]",
         ]);
 
-        for (key, (path, name, value, description)) in SECURITY_SETTINGS {
-            match registry_ops::set_dword(path, name, *value as u32).await {
-                Ok(()) => {
+        // Read once; see DomainRole for why Unknown is not "not a DC".
+        let role = registry_ops::domain_role().await;
+        match role {
+            registry_ops::DomainRole::DomainController => ui::markup_line(
+                "[yellow]! Domain controller: NullSessionPipes keeps netlogon, samr, lsarpc[/]",
+            ),
+            registry_ops::DomainRole::Unknown => ui::markup_line(
+                "[yellow]! Could not read ProductType: NullSessionPipes is left as it is[/]",
+            ),
+            registry_ops::DomainRole::NotDomainController => {}
+        }
+
+        // Through `apply_setting_for`, so each row is written as its own type
+        // for this host's domain role and proved by a typed read-back.
+        for (key, setting) in SECURITY_SETTINGS {
+            let (name, description) = (setting.name, setting.description);
+            match registry_ops::apply_setting_for(setting, role).await {
+                Ok(registry_ops::RowOutcome::Applied(applied)) => {
                     table.add_row([
                         key.to_string(),
-                        description.to_string(),
+                        applied.description.to_string(),
                         "[green]✓ Set[/]".to_string(),
                     ]);
                     fixes.push(format!("Set registry: {name}"));
+                }
+                Ok(registry_ops::RowOutcome::Skipped(_)) => {
+                    table.add_row([
+                        key.to_string(),
+                        description.to_string(),
+                        "[yellow]- Skipped[/]".to_string(),
+                    ]);
                 }
                 Err(error) => {
                     table.add_row([
@@ -729,5 +764,129 @@ impl Task for AuditPolicyTask {
             }
         }
         all_good
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::knowledge::{RowPlan, UNKNOWN_ROLE_WHY, registry_row_problems};
+    use crate::registry_ops::DomainRole;
+    use std::collections::HashSet;
+
+    const NULL_SESSION_KEYS: [&str; 2] = ["NullSessionPipes", "NullSessionShares"];
+
+    fn row(key: &str) -> &'static RegistrySetting {
+        &SECURITY_SETTINGS
+            .iter()
+            .find(|(k, _)| *k == key)
+            .unwrap_or_else(|| panic!("no row {key}"))
+            .1
+    }
+
+    #[test]
+    fn null_session_pipes_and_shares_are_cleared_as_empty_multi_strings() {
+        for key in NULL_SESSION_KEYS {
+            let s = row(key);
+            assert!(
+                s.path.eq_ignore_ascii_case(
+                    r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters"
+                ),
+                "{key}: {}",
+                s.path
+            );
+            assert_eq!(s.name, key);
+            assert_eq!(s.value, RegValue::MultiSz(&[]), "{key}");
+        }
+    }
+
+    #[test]
+    fn an_earlier_dword_zero_is_not_mistaken_for_a_cleared_list() {
+        for key in NULL_SESSION_KEYS {
+            assert_ne!(
+                crate::registry_ops::RegState::from(row(key).value),
+                crate::registry_ops::RegState::Dword(0),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_security_setting_can_actually_be_applied() {
+        let mut seen = HashSet::new();
+        for (key, setting) in SECURITY_SETTINGS {
+            let problems = registry_row_problems(setting);
+            assert!(problems.is_empty(), "{key}: {problems:?}");
+            assert!(seen.insert(*key), "duplicate key {key}");
+            for role in [
+                DomainRole::DomainController,
+                DomainRole::NotDomainController,
+                DomainRole::Unknown,
+            ] {
+                if let RowPlan::Apply(a) = setting.plan_for(role) {
+                    let problems = registry_row_problems(&a);
+                    assert!(problems.is_empty(), "{key} as {role:?}: {problems:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_domain_controller_keeps_netlogon_samr_and_lsarpc_reachable_anonymously() {
+        let RowPlan::Apply(a) = row("NullSessionPipes").plan_for(DomainRole::DomainController)
+        else {
+            panic!("NullSessionPipes must be written on a domain controller");
+        };
+        assert_eq!(a.value, RegValue::MultiSz(&["netlogon", "samr", "lsarpc"]));
+        assert_eq!(a.name, "NullSessionPipes");
+    }
+
+    #[test]
+    fn null_session_shares_stay_empty_on_a_domain_controller() {
+        let s = row("NullSessionShares");
+        assert_eq!(s.plan_for(DomainRole::DomainController), RowPlan::Apply(*s));
+        assert_eq!(s.value, RegValue::MultiSz(&[]));
+    }
+
+    #[test]
+    fn an_unknown_role_leaves_null_session_pipes_as_they_are() {
+        assert_eq!(
+            row("NullSessionPipes").plan_for(DomainRole::Unknown),
+            RowPlan::Skip(UNKNOWN_ROLE_WHY)
+        );
+    }
+
+    #[test]
+    fn off_a_domain_controller_every_security_setting_applies_as_written() {
+        for (key, setting) in SECURITY_SETTINGS {
+            assert_eq!(
+                setting.plan_for(DomainRole::NotDomainController),
+                RowPlan::Apply(*setting),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_null_session_pipes_differs_on_a_domain_controller() {
+        for (key, setting) in SECURITY_SETTINGS {
+            if *key != "NullSessionPipes" {
+                assert_eq!(
+                    setting.plan_for(DomainRole::DomainController),
+                    RowPlan::Apply(*setting),
+                    "{key}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_null_session_lists_are_not_dwords() {
+        assert_eq!(SECURITY_SETTINGS.len(), 20);
+        for (key, setting) in SECURITY_SETTINGS {
+            if !NULL_SESSION_KEYS.contains(key) {
+                assert!(matches!(setting.value, RegValue::Dword(_)), "{key}");
+            }
+        }
     }
 }

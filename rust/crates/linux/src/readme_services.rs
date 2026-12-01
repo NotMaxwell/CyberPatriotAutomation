@@ -12,7 +12,7 @@
 //! README called critical while hardening disabled it anyway, so the service
 //! ran and every connection to it was refused.
 
-use crate::knowledge::SERVICE_NAME_MAP;
+use crate::knowledge::{SERVICE_DEPENDENCIES, SERVICE_NAME_MAP};
 use pinnacle_core::models::ReadmeData;
 use pinnacle_core::readme_services as core;
 
@@ -26,12 +26,25 @@ pub fn is_critical(readme: Option<&ReadmeData>, unit: &str) -> bool {
     core::is_critical(SERVICE_NAME_MAP, readme, unit)
 }
 
+/// The units the README's critical services cannot run without
+/// ([`SERVICE_DEPENDENCIES`]).
+pub fn required_dependencies(readme: Option<&ReadmeData>) -> Vec<&'static str> {
+    core::required_dependencies(SERVICE_NAME_MAP, SERVICE_DEPENDENCIES, readme)
+}
+
 /// Is this unit one the run must not touch, whatever else it disables?
 ///
 /// True when the README says so, or when it is on the never-disable list -
-/// which covers the scoring engine and the units the image needs to boot.
+/// which covers the scoring engine and the units the image needs to boot - or
+/// when it is a prerequisite of a unit the README marks critical.
 pub fn is_protected(readme: Option<&ReadmeData>, unit: &str) -> bool {
     if is_critical(readme, unit) {
+        return true;
+    }
+    if required_dependencies(readme)
+        .iter()
+        .any(|d| d.eq_ignore_ascii_case(unit))
+    {
         return true;
     }
     let stem = unit.split('.').next().unwrap_or(unit);
@@ -49,6 +62,30 @@ mod tests {
             critical_services: critical.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_readme_that_needs_nfs_protects_its_alias_and_rpcbind() {
+        let readme = readme_with(&["NFS"]);
+        for unit in [
+            "nfs-server.service",
+            "nfs-kernel-server.service",
+            "rpcbind.service",
+            "rpcbind.socket",
+        ] {
+            assert!(is_protected(Some(&readme), unit), "{unit} not protected");
+        }
+        assert!(is_critical(Some(&readme), "nfs-kernel-server.service"));
+    }
+
+    #[test]
+    fn rpcbind_is_not_protected_unless_nfs_is_required() {
+        assert!(!is_protected(None, "rpcbind.service"));
+        assert!(!is_protected(
+            Some(&readme_with(&["Apache"])),
+            "rpcbind.socket"
+        ));
+        assert!(required_dependencies(None).is_empty());
     }
 
     #[test]

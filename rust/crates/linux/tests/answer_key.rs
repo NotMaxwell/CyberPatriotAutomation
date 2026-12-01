@@ -185,6 +185,10 @@ async fn item_08_ufw_is_enabled_with_ssh_still_reachable() {
         ports.contains(&"22/tcp"),
         "SSH must stay reachable through the firewall; got {ports:?}"
     );
+    // An image without ufw can't score this item at all: the task installs it
+    // first (UBTU-22-251010), and an image that has it is left alone.
+    assert_eq!(firewall::ufw_prep(false, true), firewall::UfwPrep::Install);
+    assert_eq!(firewall::ufw_prep(true, true), firewall::UfwPrep::Present);
 }
 
 /// **10) The system automatically checks for updates daily: 6 pts.**
@@ -329,6 +333,20 @@ async fn penalty_01_sshd_is_never_masked() {
     assert!(
         !prohibited.iter().any(|(name, _)| name == "openssh-server"),
         "openssh-server must not be purged"
+    );
+
+    // STIG UBTU-22-255010: a README that needs sshd gets the server installed,
+    // not merely spared - by Service Management, before Firewall and Hardening.
+    assert!(
+        software_management::critical_unit_packages(Some(&data))
+            .iter()
+            .any(|(package, _)| *package == "openssh-server"),
+        "the README calls sshd critical, so openssh-server must be installed"
+    );
+    let (required, _) = software_management::required_packages(&data);
+    assert!(
+        required.iter().any(|p| p == "openssh-server"),
+        "openssh-server must be a required package; got {required:?}"
     );
 }
 

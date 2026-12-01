@@ -37,6 +37,8 @@ windows = { version = "0.59", features = [
     # Audit policy, and the token privilege it requires (advapi32).
     "Win32_Security",
     "Win32_Security_Authentication_Identity",
+    # Owner-only access list on the private temp directory (SDDL, GetNamedSecurityInfoW).
+    "Win32_Security_Authorization",
     "Win32_System_Threading",
     # Windows Firewall configuration, which is a COM object.
     "Win32_NetworkManagement_WindowsFirewall",
@@ -55,4 +57,5 @@ windows = { version = "0.59", features = [
 ] }
 
 [dev-dependencies]
+insta.workspace = true
 tokio = { workspace = true }

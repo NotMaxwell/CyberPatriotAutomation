@@ -17,6 +17,7 @@
 //! is selected by the binary at compile time.
 
 pub mod app_config;
+pub mod bounded_read;
 pub mod command;
 pub mod directives;
 pub mod engine;
@@ -24,6 +25,7 @@ pub mod files;
 pub mod html;
 pub mod models;
 pub mod platform;
+pub mod private_temp;
 pub mod readme_parser;
 pub mod readme_services;
 pub mod remediation;

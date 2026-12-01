@@ -26,11 +26,18 @@
 use pinnacle_core::models::{ReadmeData, SystemInfo, TaskResult};
 use pinnacle_core::software_matching::resolve_package_id;
 use pinnacle_core::task::Task;
-use pinnacle_core::{impl_task_meta, ui};
+use pinnacle_core::{command, impl_task_meta, remediation, ui};
 
-use crate::apt;
-use crate::knowledge::{ALWAYS_PROHIBITED, PACKAGE_IDS};
+use crate::knowledge::{
+    ALWAYS_PROHIBITED, BASELINE_PACKAGES, CRITICAL_UNIT_PACKAGES, PACKAGE_IDS,
+    README_GATED_PACKAGES,
+};
+use crate::{apt, readme_services, systemd_ops};
 use async_trait::async_trait;
+
+// STIG: UBTU-22-431015
+/// AppArmor confines services only while it is running.
+pub const APPARMOR_UNIT: &str = "apparmor.service";
 
 pub struct SoftwareManagementTask {
     name: String,
@@ -60,7 +67,20 @@ impl Default for SoftwareManagementTask {
     }
 }
 
-/// The packages the README requires, resolved to apt names.
+/// The packages to install because the README marks the unit they provide
+/// critical, as `(package, why)`. Service Management installs them before it
+/// protects anything; `required_packages` returns them too, so they are never
+/// purged. One function behind both, so the two tasks cannot disagree.
+pub fn critical_unit_packages(readme: Option<&ReadmeData>) -> Vec<(&'static str, &'static str)> {
+    CRITICAL_UNIT_PACKAGES
+        .iter()
+        .filter(|(_, unit, _)| readme_services::is_critical(readme, unit))
+        .map(|(package, _, why)| (*package, *why))
+        .collect()
+}
+
+/// The packages the README requires, resolved to apt names. That covers both
+/// its required software and the packages behind its critical services.
 ///
 /// A name that resolves to nothing is returned as a warning rather than
 /// silently dropped: "no package matched Adobe Reader" is a fact the competitor
@@ -76,6 +96,11 @@ pub fn required_packages(readme: &ReadmeData) -> (Vec<String>, Vec<String>) {
             None => unresolved.push(requirement.name.clone()),
         }
     }
+    for (package, _) in critical_unit_packages(Some(readme)) {
+        if !resolved.iter().any(|p| p == package) {
+            resolved.push(package.to_string());
+        }
+    }
     (resolved, unresolved)
 }
 
@@ -88,8 +113,12 @@ pub fn prohibited_packages(readme: Option<&ReadmeData>) -> Vec<(String, String)>
     let push = |name: String, why: String, out: &mut Vec<(String, String)>| {
         // A README requirement beats the default prohibition. Installing and
         // purging the same package in one run would otherwise come down to
-        // which loop ran last.
-        if required.contains(&name) || out.iter().any(|(n, _)| *n == name) {
+        // which loop ran last. A baseline package is never purged either, even
+        // when the README names it.
+        if required.contains(&name)
+            || BASELINE_PACKAGES.iter().any(|(b, _)| *b == name)
+            || out.iter().any(|(n, _)| *n == name)
+        {
             return;
         }
         out.push((name, why));
@@ -97,6 +126,13 @@ pub fn prohibited_packages(readme: Option<&ReadmeData>) -> Vec<(String, String)>
 
     for (name, why) in ALWAYS_PROHIBITED {
         push(name.to_string(), (*why).to_string(), &mut out);
+    }
+
+    // A README that needs NFS keeps the server; otherwise the STIG wants it gone.
+    for (package, unit, why) in README_GATED_PACKAGES {
+        if !readme_services::is_critical(readme, unit) {
+            push(package.to_string(), (*why).to_string(), &mut out);
+        }
     }
 
     if let Some(readme) = readme {
@@ -110,6 +146,57 @@ pub fn prohibited_packages(readme: Option<&ReadmeData>) -> Vec<(String, String)>
         }
     }
     out
+}
+
+/// The `N profiles are in enforce mode.` count from `aa-status`, or `None`
+/// when the output has no such line (module not loaded, not root, not installed).
+pub fn enforced_profile_count(aa_status: &str) -> Option<u32> {
+    aa_status.lines().find_map(|l| {
+        l.trim()
+            .strip_suffix("profiles are in enforce mode.")?
+            .trim()
+            .parse()
+            .ok()
+    })
+}
+
+/// Report how many AppArmor profiles are enforcing. The count is reported,
+/// never changed: `aa-enforce` on complain-mode profiles can break a service
+/// the README requires, and choosing profiles is per-site work.
+async fn report_enforced_profiles() {
+    let target = "AppArmor profiles";
+    let intent = "at least one profile loaded in enforce mode (STIG UBTU-22-431015)";
+    // aa-status exits non-zero for "enabled but no policy", so the exit code
+    // says nothing; only the printed count does.
+    let (_code, output, _err) = command::execute_for_exit_code_with_env(
+        "aa-status",
+        None,
+        &[("LC_ALL", "C")],
+        command::COMMAND_TIMEOUT,
+    )
+    .await;
+    match enforced_profile_count(&output) {
+        Some(n) => {
+            remediation::record_finding(
+                target,
+                intent,
+                n > 0,
+                &format!("aa-status: {n} profiles are in enforce mode"),
+            );
+            if n > 0 {
+                ui::markup_line(&format!(
+                    "[green]✓ AppArmor has {n} profiles in enforce mode[/]"
+                ));
+            } else {
+                ui::markup_line(
+                    "[yellow]⚠ AppArmor has no profile in enforce mode - load profiles by hand[/]",
+                );
+            }
+        }
+        None => {
+            remediation::record_skipped(target, intent, "aa-status printed no enforce-mode count")
+        }
+    }
 }
 
 #[async_trait]
@@ -159,14 +246,26 @@ impl Task for SoftwareManagementTask {
                 present.push((name.clone(), why.clone()));
             }
         }
-        let mut missing: Vec<String> = Vec::new();
+        let mut missing: Vec<(String, String)> = Vec::new();
         for name in &required {
             if !apt::is_installed(name).await {
-                missing.push(name.clone());
+                // A package behind a critical unit keeps its STIG reason.
+                let why = critical_unit_packages(readme.as_ref())
+                    .into_iter()
+                    .find(|(p, _)| p == name)
+                    .map(|(_, w)| w.to_string())
+                    .unwrap_or_else(|| "the README lists it as required".to_string());
+                missing.push((name.clone(), why));
+            }
+        }
+        for (name, why) in BASELINE_PACKAGES {
+            if !missing.iter().any(|(n, _)| n == name) && !apt::is_installed(name).await {
+                missing.push((name.to_string(), (*why).to_string()));
             }
         }
 
-        result.items_attempted = (present.len() + missing.len()) as i32;
+        // +1 for enabling AppArmor.
+        result.items_attempted = (present.len() + missing.len() + 1) as i32;
 
         if self.dry_run {
             for (name, why) in &present {
@@ -176,9 +275,16 @@ impl Task for SoftwareManagementTask {
                     ui::escape(why)
                 ));
             }
-            for name in &missing {
-                ui::markup_line(&format!("[cyan]Would install: {}[/]", ui::escape(name)));
+            for (name, why) in &missing {
+                ui::markup_line(&format!(
+                    "[cyan]Would install: {} [dim]({})[/][/]",
+                    ui::escape(name),
+                    ui::escape(why)
+                ));
             }
+            ui::markup_line(
+                "[cyan]Would enable apparmor.service and report its enforce-mode profiles[/]",
+            );
             result.message = format!(
                 "DRY RUN: would purge {} and install {} packages.",
                 present.len(),
@@ -209,14 +315,37 @@ impl Task for SoftwareManagementTask {
             // that is perfectly available.
             apt::update_lists().await;
         }
-        for name in &missing {
-            match apt::install(name, "the README lists it as required").await {
+        for (name, why) in &missing {
+            match apt::install(name, why).await {
                 Ok(()) => {
                     result.items_succeeded += 1;
                     ui::markup_line(&format!("[green]✓ Installed: {}[/]", ui::escape(name)));
                 }
                 Err(e) => failures.push(format!("{name}: {e}")),
             }
+        }
+
+        // STIG: UBTU-22-431015
+        if systemd_ops::exists(APPARMOR_UNIT).await {
+            match systemd_ops::enable(
+                APPARMOR_UNIT,
+                "STIG UBTU-22-431015: AppArmor confines services only while it is running",
+            )
+            .await
+            {
+                Ok(()) => {
+                    result.items_succeeded += 1;
+                    ui::markup_line("[green]✓ AppArmor enabled and running[/]");
+                }
+                Err(e) => failures.push(format!("{APPARMOR_UNIT}: {e}")),
+            }
+            report_enforced_profiles().await;
+        } else {
+            remediation::record_skipped(
+                APPARMOR_UNIT,
+                "enabled and running (STIG UBTU-22-431015)",
+                "the unit does not exist - the apparmor install did not land",
+            );
         }
 
         result.success = failures.is_empty();
@@ -238,6 +367,16 @@ impl Task for SoftwareManagementTask {
                 if !apt::is_installed(&name).await {
                     return false;
                 }
+            }
+        }
+        if apt::is_available().await {
+            for (name, _why) in BASELINE_PACKAGES {
+                if !apt::is_installed(name).await {
+                    return false;
+                }
+            }
+            if !systemd_ops::is_active(APPARMOR_UNIT).await {
+                return false;
             }
         }
         true
@@ -333,6 +472,77 @@ mod tests {
         let prohibited = prohibited_packages(Some(&readme));
         let johns = prohibited.iter().filter(|(n, _)| n == "john").count();
         assert!(johns <= 1, "john appears {johns} times");
+    }
+
+    fn critical(names: &[&str]) -> ReadmeData {
+        ReadmeData {
+            critical_services: names.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn ssh_server_is_required_when_the_readme_marks_ssh_critical() {
+        let readme = critical(&["SSH"]);
+        assert!(
+            required_packages(&readme)
+                .0
+                .iter()
+                .any(|p| p == "openssh-server")
+        );
+        assert!(
+            !prohibited_packages(Some(&readme))
+                .iter()
+                .any(|(n, _)| n == "openssh-server")
+        );
+    }
+
+    #[test]
+    fn ssh_server_is_not_installed_unless_the_readme_needs_ssh() {
+        assert!(critical_unit_packages(None).is_empty());
+        assert!(critical_unit_packages(Some(&critical(&["Apache"]))).is_empty());
+        assert!(required_packages(&ReadmeData::default()).0.is_empty());
+    }
+
+    #[test]
+    fn nfs_server_is_purged_unless_the_readme_needs_nfs() {
+        let has = |p: Option<&ReadmeData>| {
+            prohibited_packages(p)
+                .iter()
+                .any(|(n, _)| n == "nfs-kernel-server")
+        };
+        assert!(has(None));
+        assert!(!has(Some(&critical(&["NFS"]))));
+        assert!(!has(Some(&critical(&["nfs-kernel-server"]))));
+    }
+
+    #[test]
+    fn baseline_packages_are_never_purged_even_when_the_readme_prohibits_them() {
+        let readme = ReadmeData {
+            prohibited_software: vec!["apparmor".to_string(), "vlock".to_string()],
+            ..Default::default()
+        };
+        let prohibited = prohibited_packages(Some(&readme));
+        assert!(
+            !prohibited
+                .iter()
+                .any(|(n, _)| n == "apparmor" || n == "vlock")
+        );
+    }
+
+    #[test]
+    fn the_enforced_profile_count_is_read_from_aa_status() {
+        let sample = "apparmor module is loaded.\n32 profiles are loaded.\n32 profiles are in enforce mode.\n0 profiles are in complain mode.\n";
+        assert_eq!(enforced_profile_count(sample), Some(32));
+        assert_eq!(
+            enforced_profile_count("0 profiles are in enforce mode."),
+            Some(0)
+        );
+        assert_eq!(
+            enforced_profile_count("apparmor module is not loaded.\n"),
+            None
+        );
+        assert_eq!(enforced_profile_count(""), None);
     }
 
     #[tokio::test]

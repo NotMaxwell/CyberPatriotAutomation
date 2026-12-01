@@ -1,6 +1,6 @@
 //! Manage Windows services based on README requirements and security best practices.
 
-use crate::knowledge::{FEATURES_TO_DISABLE, SERVICE_NAME_MAP};
+use crate::knowledge::{FEATURES_TO_DISABLE, SERVICE_DEPENDENCIES, SERVICE_NAME_MAP};
 use crate::service_ops::{self, ServiceState};
 use async_trait::async_trait;
 use pinnacle_core::Task;
@@ -11,7 +11,7 @@ use pinnacle_core::ui;
 use std::collections::HashSet;
 
 /// Services that should generally be DISABLED for security: (service, description).
-const SERVICES_TO_DISABLE: &[(&str, &str)] = &[
+pub const SERVICES_TO_DISABLE: &[(&str, &str)] = &[
     ("TermService", "Remote Desktop Services"),
     ("SessionEnv", "Remote Desktop Configuration"),
     (
@@ -76,7 +76,7 @@ const SERVICES_TO_DISABLE: &[(&str, &str)] = &[
 ];
 
 /// Services that should generally REMAIN ENABLED for system functionality.
-const CRITICAL_SERVICES: &[(&str, &str)] = &[
+pub const CRITICAL_SERVICES: &[(&str, &str)] = &[
     ("wuauserv", "Windows Update"),
     ("WinDefend", "Windows Defender Antivirus Service"),
     ("SecurityHealthService", "Windows Security Service"),
@@ -181,6 +181,12 @@ impl ServiceManagementTask {
         }
     }
 
+    /// The services this run would disable, in table order: the disable table
+    /// plus the README's prohibited services, minus every protected service.
+    pub fn services_to_disable(&self) -> Vec<String> {
+        self.build_service_lists().0.iter().cloned().collect()
+    }
+
     fn build_service_lists(&self) -> (ServiceSet, ServiceSet, ServiceSet) {
         let mut to_disable = ServiceSet::default();
         let mut to_enable = ServiceSet::default();
@@ -195,6 +201,15 @@ impl ServiceManagementTask {
                 let name = Self::map_service_name(service);
                 do_not_touch.add(&name);
                 to_enable.add(&name);
+                // A critical service's prerequisites must stay runnable too.
+                for (svc, deps) in SERVICE_DEPENDENCIES {
+                    if svc.eq_ignore_ascii_case(&name) {
+                        for dep in *deps {
+                            do_not_touch.add(dep);
+                            to_enable.add(dep);
+                        }
+                    }
+                }
             }
         }
 

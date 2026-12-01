@@ -281,19 +281,87 @@ pub fn is_active(line: &str) -> bool {
     !t.is_empty() && !t.starts_with('#') && !t.starts_with(';')
 }
 
+/// Is a write-once file (a backup) already in place? A regular file is
+/// kept. A symlink, live or dangling, is not ours: an earlier run only
+/// ever leaves a regular file, so it is removed (that removes the link,
+/// never its target) and a real copy is made. Anything else is an error.
+pub(crate) fn write_once_present(path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_file() => Ok(true),
+        Ok(m) if m.file_type().is_symlink() => {
+            std::fs::remove_file(path)
+                .map_err(|e| format!("could not remove the link at {}: {e}", path.display()))?;
+            Ok(false)
+        }
+        Ok(_) => Err(format!(
+            "{} exists and is not a regular file; refused, nothing written",
+            path.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("could not inspect {}: {e}", path.display())),
+    }
+}
+
+/// Create `path` holding `contents` at 0600, once. Written to `temp`
+/// (created exclusively, so a link planted there is refused, not
+/// followed), synced, and hard-linked into place: `link` never follows or
+/// replaces an existing name, so a half-written copy is never trusted
+/// and an existing one is never overwritten.
+pub(crate) fn write_once(path: &Path, temp: &Path, contents: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    if write_once_present(path)? {
+        return Ok(());
+    }
+    let fail = |e: std::io::Error| format!("could not write the backup {}: {e}", path.display());
+    let _ = std::fs::remove_file(temp);
+    let written = (|| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(temp)?;
+        f.write_all(contents.as_bytes())?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(temp);
+        return Err(fail(e));
+    }
+    let linked = std::fs::hard_link(temp, path);
+    let _ = std::fs::remove_file(temp);
+    match linked {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "something was planted at {} while the backup was written; refused",
+                    path.display()
+                ))
+            }
+        }
+        Err(e) => Err(fail(e)),
+    }
+}
+
 /// Keep a copy of the file as it was before the first change of this run.
 ///
 /// Written once - if a backup is already there, an earlier task in the same run
 /// made it, and overwriting it would replace the pristine copy with a
-/// half-modified one.
+/// half-modified one. Never written through an existing name: a link there is
+/// replaced by a real copy (see [`write_once`]), and the copy is 0600.
 pub(crate) async fn back_up(path: &str, original: &str) -> Result<(), String> {
-    let backup = format!("{path}.pinnacle.bak");
-    if Path::new(&backup).exists() {
-        return Ok(());
-    }
-    tokio::fs::write(&backup, original)
+    let backup = std::path::PathBuf::from(format!("{path}.pinnacle.bak"));
+    // Ends in `.bak` so apt (which ignores `*.bak` in apt.conf.d) never parses a
+    // copy a crash left behind; `.partial` would override the original there.
+    let temp = std::path::PathBuf::from(format!("{path}.pinnacle.partial.bak"));
+    let original = original.to_string();
+    tokio::task::spawn_blocking(move || write_once(&backup, &temp, &original))
         .await
-        .map_err(|e| format!("could not write the backup {backup}: {e}"))
+        .map_err(|e| format!("the backup task failed: {e}"))?
 }
 
 /// Replace a file's contents without ever leaving it truncated.
@@ -304,55 +372,273 @@ pub(crate) async fn back_up(path: &str, original: &str) -> Result<(), String> {
 /// `sshd_config`, which locks the machine out of the thing being hardened -
 /// exactly the failure a competitor cannot recover from mid-round.
 pub(crate) async fn write_atomically(path: &str, contents: &str) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
     let temp = format!("{path}.pinnacle.tmp");
 
     // Take the original's mode before replacing it: a fresh file would be
     // created 0644, and `/etc/shadow` at 0644 is a far worse problem than the
-    // one being fixed.
-    let mode = file_mode(path).await;
+    // one being fixed. If the original exists but can't be stat'ed, fail: the
+    // umask could make the copy wider than it.
+    let mode = match tokio::fs::metadata(path).await {
+        Ok(m) => Some(m.permissions().mode() & 0o7777),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(format!(
+                "could not read the mode of {path}: {e}; nothing written"
+            ));
+        }
+    };
 
-    tokio::fs::write(&temp, contents)
+    // `write` follows a symlink at the temp name and truncates its target, so a
+    // planted `x.pinnacle.tmp -> /etc/shadow` would be overwritten. Remove the
+    // name first (that removes a link, never its target), then create it
+    // exclusively (O_EXCL refuses a link at the final component).
+    let _ = tokio::fs::remove_file(&temp).await;
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    // Created at the final mode, never wider: the umask can only narrow it, and
+    // the fchmod below restores what it removed.
+    if let Some(m) = mode {
+        opts.mode(m);
+    }
+    let mut f = opts
+        .open(&temp)
         .await
-        .map_err(|e| format!("could not write {temp}: {e}"))?;
-
-    if let Some(mode) = mode
-        && let Err(e) = set_file_mode(&temp, mode).await
-    {
+        .map_err(|e| format!("could not create {temp}: {e}"))?;
+    let written: Result<(), String> = async {
+        use tokio::io::AsyncWriteExt;
+        if let Some(m) = mode {
+            f.set_permissions(std::fs::Permissions::from_mode(m))
+                .await
+                .map_err(|e| format!("could not preserve the mode of {path}: {e}"))?;
+        }
+        f.write_all(contents.as_bytes())
+            .await
+            .map_err(|e| format!("could not write {temp}: {e}"))?;
+        f.flush()
+            .await
+            .map_err(|e| format!("could not write {temp}: {e}"))
+    }
+    .await;
+    drop(f);
+    if let Err(e) = written {
+        // A leftover `.pinnacle.tmp` in apt.conf.d would be parsed by apt.
         let _ = tokio::fs::remove_file(&temp).await;
-        return Err(format!("could not preserve the mode of {path}: {e}"));
+        return Err(e);
     }
 
-    tokio::fs::rename(&temp, path)
-        .await
-        .map_err(|e| format!("could not replace {path}: {e}"))
+    if let Err(e) = tokio::fs::rename(&temp, path).await {
+        // A leftover temp is not harmless: in /usr/share/pam-configs a
+        // `<name>.pinnacle.tmp` with `Default: yes` is read by the next
+        // pam-auth-update as an extra profile (F4 review r1).
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(format!("could not replace {path}: {e}"));
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
-async fn file_mode(path: &str) -> Option<u32> {
+pub(crate) async fn file_mode(path: &str) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt;
     let meta = tokio::fs::metadata(path).await.ok()?;
     Some(meta.permissions().mode())
 }
 
 #[cfg(unix)]
-async fn set_file_mode(path: &str, mode: u32) -> std::io::Result<()> {
+pub(crate) async fn set_file_mode(path: &str, mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).await
 }
 
 #[cfg(not(unix))]
-async fn file_mode(_path: &str) -> Option<u32> {
+pub(crate) async fn file_mode(_path: &str) -> Option<u32> {
     None
 }
 
 #[cfg(not(unix))]
-async fn set_file_mode(_path: &str, _mode: u32) -> std::io::Result<()> {
+pub(crate) async fn set_file_mode(_path: &str, _mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_planted_temp_link_is_replaced_not_written_through() {
+        let dir = std::env::temp_dir().join(format!("pinnacle-ug03b-tmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("secret");
+        std::fs::write(&secret, "root:$6$hash").unwrap();
+        let target = dir.join("profile");
+        std::os::unix::fs::symlink(&secret, dir.join("profile.pinnacle.tmp")).unwrap();
+
+        write_atomically(target.to_str().unwrap(), "system-db:local\n")
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "root:$6$hash");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "system-db:local\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pinnacle-f4-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_dangling_backup_link_is_replaced_not_followed() {
+        let dir = scratch("dangling");
+        let x = dir.join("x");
+        let bak = dir.join("x.pinnacle.bak");
+        std::os::unix::fs::symlink(dir.join("nowhere"), &bak).unwrap();
+        back_up(x.to_str().unwrap(), "orig").await.unwrap();
+        assert!(!dir.join("nowhere").exists());
+        assert!(
+            std::fs::symlink_metadata(&bak)
+                .unwrap()
+                .file_type()
+                .is_file()
+        );
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "orig");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_backup_link_to_a_secret_is_replaced_not_written_through() {
+        let dir = scratch("secret");
+        let x = dir.join("x");
+        let secret = dir.join("secret");
+        std::fs::write(&secret, "root:$6$hash").unwrap();
+        let bak = dir.join("x.pinnacle.bak");
+        std::os::unix::fs::symlink(&secret, &bak).unwrap();
+        back_up(x.to_str().unwrap(), "orig").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "root:$6$hash");
+        assert!(
+            std::fs::symlink_metadata(&bak)
+                .unwrap()
+                .file_type()
+                .is_file()
+        );
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "orig");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_planted_backup_temp_link_is_not_written_through() {
+        let dir = scratch("tmplink");
+        let x = dir.join("x");
+        let secret = dir.join("secret");
+        std::fs::write(&secret, "root:$6$hash").unwrap();
+        let temp = dir.join("x.pinnacle.partial.bak");
+        std::os::unix::fs::symlink(&secret, &temp).unwrap();
+        back_up(x.to_str().unwrap(), "orig").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "root:$6$hash");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("x.pinnacle.bak")).unwrap(),
+            "orig"
+        );
+        assert!(std::fs::symlink_metadata(&temp).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_existing_backup_is_never_overwritten() {
+        let dir = scratch("once");
+        let x = dir.join("x");
+        back_up(x.to_str().unwrap(), "first").await.unwrap();
+        back_up(x.to_str().unwrap(), "second").await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("x.pinnacle.bak")).unwrap(),
+            "first"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_backup_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("private");
+        let x = dir.join("x");
+        back_up(x.to_str().unwrap(), "orig").await.unwrap();
+        let m = std::fs::metadata(dir.join("x.pinnacle.bak")).unwrap();
+        assert_eq!(m.permissions().mode() & 0o777, 0o600);
+        assert!(std::fs::symlink_metadata(dir.join("x.pinnacle.partial.bak")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_backup_name_that_is_a_directory_is_refused() {
+        let dir = scratch("dirbak");
+        let x = dir.join("x");
+        std::fs::create_dir(dir.join("x.pinnacle.bak")).unwrap();
+        assert!(back_up(x.to_str().unwrap(), "orig").await.is_err());
+        assert!(dir.join("x.pinnacle.bak").is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_replaced_file_keeps_a_private_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("mode600");
+        let f = dir.join("shadow");
+        std::fs::write(&f, "old").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write_atomically(f.to_str().unwrap(), "new").await.unwrap();
+        let m = std::fs::metadata(&f).unwrap();
+        assert_eq!(m.permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_replaced_file_keeps_a_mode_the_umask_would_strip() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("mode666");
+        let f = dir.join("open");
+        std::fs::write(&f, "old").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o666)).unwrap();
+        write_atomically(f.to_str().unwrap(), "new").await.unwrap();
+        let m = std::fs::metadata(&f).unwrap();
+        assert_eq!(m.permissions().mode() & 0o777, 0o666);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_rename_leaves_no_temp_file_behind() {
+        let dir = scratch("renamefail");
+        let target = dir.join("target");
+        std::fs::create_dir(&target).unwrap();
+        assert!(
+            write_atomically(target.to_str().unwrap(), "x")
+                .await
+                .is_err()
+        );
+        assert!(std::fs::symlink_metadata(dir.join("target.pinnacle.tmp")).is_err());
+        assert!(target.is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_new_file_is_created_when_the_original_is_absent() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("absent");
+        let f = dir.join("new.conf");
+        write_atomically(f.to_str().unwrap(), "hello\n")
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "hello\n");
+        let mode = std::fs::metadata(&f).unwrap().permissions().mode();
+        assert_eq!(mode & 0o022, 0);
+        assert!(std::fs::symlink_metadata(dir.join("new.conf.pinnacle.tmp")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_space_separated_setting_is_replaced_in_place() {

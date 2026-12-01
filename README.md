@@ -2,7 +2,7 @@
 
 [![Rust](https://img.shields.io/badge/Rust-2024-000000)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-510-brightgreen)]()
+[![Tests](https://img.shields.io/badge/Tests-1089-brightgreen)]()
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux-informational)]()
 
 **Author:** Maxwell McCormick · **Copyright:** © 2026 Maxwell McCormick
@@ -149,38 +149,39 @@ so `--help` and a run log read the same way on either.
 
 | Task | Flag | What it does |
 |---|---|---|
-| Password Policy | `-p` | 14-char minimum, 60-day age, 24 history, 5-attempt lockout, complexity on |
+| Password Policy | `-p` | 14-char minimum, 60-day age, 24 history, 5-attempt lockout (a threshold of 1–4 is raised to 5), complexity on, no reversible encryption |
 | Account Permissions | `-a` | Disables Guest, turns off "password never expires", reports surplus admins |
-| User Management | `-u` | Deletes unauthorised accounts, fixes admin membership, resets passwords, creates required users and groups |
+| User Management | `-u` | Deletes unauthorised accounts, fixes admin membership (never on an empty README roster), resets passwords, creates required users and groups |
 | Service Management | `-s` | Disables 60+ insecure services, protects 20 critical ones, kills SMB1 and Telnet |
 | Audit Policy | `-t` | All 9 audit categories to success+failure, 20 security registry values, PowerShell logging, event log sizing |
 | Firewall | `-f` | Enables all profiles, blocks 26 ports, disables risky rules, turns on logging |
-| Security Hardening | `-H` | 41 registry values — UAC, AutoRun, RDP, Defender, LSA, memory, browser |
-| Local Security Policy | `-g` | SMB signing, anonymous enumeration, logon banners, RDP encryption |
+| Security Hardening | `-H` | 66 registry values — UAC, AutoRun/AutoPlay, RDP, Remote Assistance, Defender, LSA, anonymous access, LM/NTLM, Kerberos, WDigest, SEHOP, Windows Installer, WinRM, memory, browser (two member-only values skipped on a domain controller; Remote Desktop denial and WinRM remote-shell refusal skipped when the README lists that service as critical); Apache `ServerSignature Off` / `ServerTokens Prod` when `httpd.conf` is found |
+| Local Security Policy | `-g` | SMB signing, anonymous enumeration and SID/name translation, logon banners, RDP encryption |
 | Prohibited Media | `-m` | Finds and permanently deletes media, games and hacking tools under `C:\Users` |
-| Software Management | `--software-management` | Removes prohibited software, installs required software, runs a Defender scan |
-| Software Updates | `--software-updates` | Updates installed applications via Chocolatey |
-| Shared Folders Audit | `--shared-folders` | Removes shares beyond `ADMIN$`, `C$`, `IPC$` |
+| Software Management | `--software-management` | Removes prohibited software (including leftover Program Files folders and shortcuts), installs required software, runs a Defender scan |
+| Software Updates | `--software-updates` | Updates installed applications via Chocolatey, including ones Chocolatey did not install; warns if an app moves from its install location |
+| Shared Folders Audit | `--shared-folders` | Removes shares beyond `ADMIN$`, `C$`, `IPC$` (plus `NETLOGON` and `SYSVOL` on a domain controller; never removes those two when the role can't be read) |
 | Hosts File Audit | `--hosts-file` | Removes unauthorised `hosts` entries |
 | DNS Settings Audit | `--dns-settings` | Reports public resolvers (report only — never changes DNS) |
 | Scheduled Tasks Audit | `--scheduled-tasks` | Disables tasks matching suspicious keywords |
 
-### Linux — fifteen tasks
+### Linux — sixteen tasks
 
 | Task | Flag | What it does |
 |---|---|---|
-| Password Policy | `-p` | `pam_pwquality` complexity (installed if missing), `PASS_MIN_LEN`; `faillock` lockout and `pwhistory` password history via `pam-auth-update`, rolled back if the order is unsafe; reports PAM lines that skip the password check |
-| Account Permissions | `-a` | Locks passwordless accounts, applies ageing, removes sudo `NOPASSWD` (keeping the rule), turns off LightDM guest sessions; reports duplicate uid 0, service accounts with shells and display-manager auto-login |
-| User Management | `-u` | Deletes unauthorised accounts (keeping home directories), fixes `sudo` membership, creates required users |
-| Service Management | `-s` | Masks 58 insecure units, protects the README's critical ones and the scoring engine |
+| Password Policy | `-p` | `pam_pwquality` complexity (installed if missing), `PASS_MIN_LEN`; `faillock` lockout and `pwhistory` password history via `pam-auth-update`, rolled back if the order is unsafe; strips `nullok`; puts `minlen` and `remember` on the PAM lines; reports PAM lines that skip the password check |
+| Account Permissions | `-a` | Locks every blank-password `/etc/shadow` account (people locked and expired; root and service accounts password-locked only), never the invoking or auto-login account, and root or sudo accounts only while a person admin with a password remains (with a README that names administrators, only those count); applies ageing, gives system accounts below uid 1000 `nologin` (not hidden people, admins, README-authorised accounts, the invoking or auto-login account, accounts with SSH `authorized_keys`, or restricted shells; `postgres` does get it), sets `INACTIVE=35` for new accounts, removes sudo `NOPASSWD` (keeping the rule), disables sudoers rules that give every account full sudo (only while a person admin keeps sudo), turns off LightDM guest sessions; reports duplicate uids, system accounts whose shell it left alone, display-manager auto-login and blank shadow entries it left alone |
+| User Management | `-u` | Deletes unauthorised accounts (keeping home directories), including people hidden below uid 1000; fixes `sudo` membership (never on an empty README roster); creates required users and groups and adds the README's group members |
+| Service Management | `-s` | Masks 60 insecure units (including the console Ctrl-Alt-Del reboot and kdump), protects the README's critical ones and the scoring engine; installs openssh-server first when the README needs SSH; a README that needs NFS also keeps rpcbind and the nfs-kernel-server alias |
 | Audit Policy | `-t` | Installs and enables `auditd` and `rsyslog`, writes 34 audit rules and tunes retention |
-| Firewall | `-f` | Enables `ufw` with default-deny inbound, opening only what the README needs |
-| Security Hardening | `-H` | 72 settings across `sysctl.d`, `sshd_config.d` and `login.defs`, 14 kernel modules blocked, login banners |
-| Prohibited Media | `-m` | Finds media under `/home` and `/root`; deletes only if the README prohibits it |
+| Firewall | `-f` | Installs `ufw` if missing, then enables it with default-deny inbound, opening every README-critical service's ports (and NFS's rpcbind) first |
+| Security Hardening | `-H` | 72 settings across `sysctl.d`, `sshd_config.d` and `login.defs`, overriding contrary values in `sysctl.conf` and `sshd_config`; 14 kernel modules blocked, login banners, Apache banner hardening; `audit=1` on the GRUB kernel command line (`update-grub` only when `grub.cfg` lacks it); the desktop Ctrl-Alt-Del logout binding cleared and the screen lock (on, immediate, 10 minutes idle) set, both locked through the dconf system database (GNOME on Ubuntu, Cinnamon on Mint; nothing without a GUI; no screen lock while an auto-login account has no usable password) |
+| Prohibited Media | `-m` | Finds media under `/home`, `/root` and other user-writable roots, deleting only if the README prohibits it; deletes hacking-tool archives and scripts; never deletes from a critical service's data directory |
 | File Permissions Audit | `--file-permissions` | Corrects 16 scored file modes; reports world-writable, unowned, setuid and `.rhosts` findings |
 | Shared Folders Audit | `--shared-folders` | Reports Samba shares and NFS exports, grading their options |
-| Software Updates | `--software-updates` | `apt upgrade`, then enables `unattended-upgrades` |
-| Software Management | `--software-management` | Purges prohibited packages, installs required ones |
+| Software Updates | `--software-updates` | `apt upgrade`, then enables `unattended-upgrades` (and Update Manager's automatic updates on Linux Mint); refuses unsigned packages (`APT::Get::AllowUnauthenticated`), and has unattended-upgrades remove old kernels and unused dependencies |
+| Backdoor Listeners | `--backdoors` | Kills listening backdoors (netcat, scripts and binaries no package owns), deletes their files where safe, disables the cron lines and units that start them |
+| Software Management | `--software-management` | Purges prohibited packages (and nfs-kernel-server unless the README needs NFS), installs required ones plus apparmor and vlock, enables AppArmor and reports its enforce-mode profiles |
 | Hosts File Audit | `--hosts-file` | Removes unauthorised `/etc/hosts` entries |
 | DNS Settings Audit | `--dns-settings` | Reports the resolvers in use, via `resolv.conf` and `resolvectl` |
 | Scheduled Tasks Audit | `--scheduled-tasks` | Reports suspicious jobs across all six cron locations |
@@ -192,7 +193,7 @@ more likely to break the image than help it. Group Policy has no Linux
 equivalent, so there is no such task there.
 
 The tables are CIS Ubuntu 22.04 derived and now match the Windows ones in size:
-72 hardening settings against Windows' 42, 58 prohibited services against 55.
+72 hardening settings against Windows' 66, 60 prohibited services against 55.
 
 **Full detail on every one — why it exists, what it changes, how, and what it
 refuses to touch — is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).**
@@ -266,7 +267,7 @@ at run time and never hard-coded.
 The run says which document it settled on:
 
 ```
-Using README: C:\Users\you\AppData\Local\Temp\pinnaclecypat_readme.html
+Using README: C:\Users\you\AppData\Local\Temp\pinnaclecypat-<random>\readme-1.html
               (resolved from C:\CyberPatriot\README.url)
 ```
 
@@ -334,6 +335,7 @@ exists on both, the spelling matches:
 | `--dns-settings` | | ✓ | ✓ |
 | `--scheduled-tasks` | | ✓ | ✓ |
 | `--file-permissions` | | — | ✓ |
+| `--backdoors` | | — | ✓ |
 | `--group-policy` | `-g` | ✓ | — no equivalent |
 | `--shared-folders` | | ✓ | ✓ |
 
@@ -389,24 +391,23 @@ from the command echo.
 
 ## Implementation
 
-One Rust program, `rust/`, built as a four-crate workspace: an OS-agnostic core,
-a crate per platform, and the binary. The README parser, the remediation ledger,
-the run log and the whole run pipeline live in the core and are identical on
-both platforms — adding Linux needed no change to any of them.
+One Rust program, `rust/`, built as a five-crate workspace: an OS-agnostic core,
+a crate per platform, the Windows GUI, and the binary. The README parser, the
+remediation ledger, the run log and the whole run pipeline live in the core and
+are identical on both platforms — adding Linux needed no change to any of them.
 
-A complete C# implementation lived alongside the Rust one until 2026-08-23 and is
-now frozen under [`archive/csharp/`](archive/csharp/) — it still builds and
-passes its 202 tests, but it is not shipped and not kept in step. Keeping two
-implementations at parity meant every change landed twice and drift was silent,
-which is also why the platform split is two crates rather than `#[cfg]` branches
-in one. [The archive README](archive/csharp/README.md) has the full reasoning.
+The tool began as a C# implementation, which ran alongside the Rust port until
+2026-08-23, was then frozen as an archive, and has since been removed from the
+repo (it remains in git history). Keeping two implementations at parity meant
+every change landed twice and drift was silent, which is also why the platform
+split is two crates rather than `#[cfg]` branches in one.
 
 ---
 
 ## Building
 
 ```bash
-./scripts/check.sh      # fmt, clippy, 510 tests, and the Windows type-check
+./scripts/check.sh      # fmt, clippy, 1089 tests, and the Windows type-check
 ./scripts/publish.sh    # -> publish-win-x64/pinnacle-cypat.exe
                         # -> publish-linux-x64/pinnacle-cypat
 ```
@@ -479,7 +480,7 @@ PinnacleCyPat/
 │       │   ├── native/            Win32 APIs (Windows only)
 │       │   ├── knowledge.rs       The tables: registry, packages, services
 │       │   └── *_ops.rs           Proved writes
-│       ├── linux/                 pinnacle-linux — the fifteen Linux tasks
+│       ├── linux/                 pinnacle-linux — the sixteen Linux tasks
 │       │   ├── file_ops.rs        Proved writes to /etc
 │       │   ├── systemd_ops.rs     Proved systemctl operations
 │       │   ├── user_ops.rs        /etc/passwd, shadow, group
@@ -491,7 +492,6 @@ PinnacleCyPat/
 │       └── cli/                   pinnacle-cypat — the binary
 │           ├── main.rs            Flag parsing, bare-launch front end
 │           └── web/               The Linux web UI: server, api, controller, index.html
-├── archive/csharp/                The retired C# port, frozen
 ├── scripts/                       check.sh / check.ps1 / publish.sh
 └── docs/
     ├── ARCHITECTURE.md            Full reference — every task and utility
@@ -524,7 +524,7 @@ The rules that matter:
 - **The README drives decisions.** Nothing is deleted or disabled on a guess.
 
 ```bash
-./scripts/check.sh            # fmt, clippy, 510 tests, Windows type-check
+./scripts/check.sh            # fmt, clippy, 1089 tests, Windows type-check
 cd rust && cargo test --workspace
 ```
 

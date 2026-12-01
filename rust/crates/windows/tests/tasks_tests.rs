@@ -4,6 +4,7 @@
 
 use pinnacle_core::Task;
 use pinnacle_core::models::ReadmeData;
+use pinnacle_windows::tasks::audit_policy::AUDIT_CATEGORIES;
 use pinnacle_windows::tasks::*;
 
 #[tokio::test]
@@ -217,4 +218,49 @@ async fn prohibited_media_task_execute_should_return_task_result() {
     let mut task = ProhibitedMediaTask::new();
     let result = task.execute().await;
     assert_eq!(result.task_name, "Prohibited Media Scanner");
+}
+
+#[test]
+fn a_readme_that_requires_file_sharing_or_iis_keeps_them_off_the_disable_list() {
+    let has = |list: &[String], name: &str| list.iter().any(|s| s.eq_ignore_ascii_case(name));
+
+    let mut task = ServiceManagementTask::new();
+    task.set_readme_data(ReadmeData::default());
+    let default = task.services_to_disable();
+    assert!(has(&default, "LanmanServer"));
+    assert!(has(&default, "W3SVC"));
+
+    let mut task = ServiceManagementTask::new();
+    task.set_readme_data(ReadmeData {
+        critical_services: vec!["File Sharing".to_string(), "IIS".to_string()],
+        ..Default::default()
+    });
+    let protected = task.services_to_disable();
+    assert!(!has(&protected, "LanmanServer"));
+    assert!(!has(&protected, "W3SVC"));
+    // IIS cannot run without WAS; stopping WAS would stop W3SVC with it.
+    assert!(!has(&protected, "WAS"));
+
+    // Even a README that also asks for WAS to be disabled loses to IIS.
+    let mut task = ServiceManagementTask::new();
+    task.set_readme_data(ReadmeData {
+        critical_services: vec!["IIS".to_string()],
+        prohibited_services: vec!["WAS".to_string()],
+        ..Default::default()
+    });
+    assert!(!has(&task.services_to_disable(), "WAS"));
+}
+
+#[test]
+fn the_plug_and_play_subcategory_uses_the_name_auditpol_accepts() {
+    let (_, tracking) = AUDIT_CATEGORIES
+        .iter()
+        .find(|(category, _)| *category == "Detailed Tracking")
+        .expect("Detailed Tracking category");
+    assert!(tracking.contains(&"Plug and Play Events"));
+    assert!(
+        AUDIT_CATEGORIES
+            .iter()
+            .all(|(_, subs)| !subs.contains(&"PNP Activity"))
+    );
 }

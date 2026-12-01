@@ -40,7 +40,15 @@ pub struct Setting {
 /// a drop-in overrides the main file, while editing the main file would be
 /// overridden by any drop-in already present. Editing the main file is the
 /// mistake that makes a hardening run look applied and change nothing.
-pub const SSHD_DROPIN: &str = "/etc/ssh/sshd_config.d/99-pinnacle.conf";
+///
+/// Named `00-` because the `Include` reads drop-ins in lexical order and the
+/// first definition wins: `99-` lost to any stock drop-in (Ubuntu cloud images
+/// ship `50-cloud-init.conf` with `PasswordAuthentication yes`).
+pub const SSHD_DROPIN: &str = "/etc/ssh/sshd_config.d/00-pinnacle.conf";
+
+/// The drop-in earlier versions wrote. It sorts last, so it loses to everything;
+/// the Security Hardening task removes it once `SSHD_DROPIN` is in place.
+pub const SSHD_LEGACY_DROPIN: &str = "/etc/ssh/sshd_config.d/99-pinnacle.conf";
 
 /// Kernel parameters, written to a `sysctl.d` drop-in.
 ///
@@ -117,12 +125,13 @@ pub const HARDENING_SETTINGS: &[Setting] = &[
         value: "300",
         why: "idle sessions are closed rather than left open at an unlocked desk",
     },
+    // STIG: UBTU-22-255030
     Setting {
         path: SSHD_DROPIN,
         style: Style::Space,
         key: "ClientAliveCountMax",
-        value: "0",
-        why: "with the interval above, closes the session at five minutes idle",
+        value: "1",
+        why: "with the interval above, drops a client that misses one probe; 0 turns the check off on OpenSSH 8.2+",
     },
     Setting {
         path: SSHD_DROPIN,
@@ -516,7 +525,7 @@ pub const HARDENING_SETTINGS: &[Setting] = &[
         path: LOGIN_DEFS,
         style: Style::Space,
         key: "PASS_MIN_DAYS",
-        value: "7",
+        value: "2",
         why: "stops a user cycling straight back to the old password",
     },
     Setting {
@@ -568,7 +577,9 @@ pub const HARDENING_SETTINGS: &[Setting] = &[
 /// Each is a unit name and the reason, which lands in the run log. Every one of
 /// these either sends credentials in clear text, accepts unauthenticated
 /// connections, or exists only to serve files off a machine that is not
-/// supposed to be a server.
+/// supposed to be a server. One entry is a target, not a service: masking
+/// `ctrl-alt-del.target` only stops the console key from rebooting, and must
+/// never grow into masking reboot itself or the GUI login.
 pub const PROHIBITED_SERVICES: &[(&str, &str)] = &[
     // --- clear-text remote access -------------------------------------------
     ("telnet.socket", "sends the password in clear text"),
@@ -746,6 +757,17 @@ pub const PROHIBITED_SERVICES: &[(&str, &str)] = &[
         "zeitgeist-fts.service",
         "activity logger frequently repurposed as a keylogger",
     ),
+    // --- boot and crash handling --------------------------------------------
+    // STIG: UBTU-22-211015
+    (
+        "ctrl-alt-del.target",
+        "Ctrl-Alt-Del on a text console reboots with no login; reboot.target itself is untouched",
+    ),
+    // STIG: UBTU-22-213015
+    (
+        "kdump-tools.service",
+        "a crash dump copies all of memory, keys and password hashes included, to /var/crash",
+    ),
 ];
 
 /// Services that must keep running whatever else is disabled.
@@ -774,6 +796,15 @@ pub const NEVER_DISABLE: &[&str] = &[
     "apparmor",
     "sudo",
 ];
+
+/// Units a README-critical unit cannot work without. When the README marks the
+/// key critical, these are protected and started with it, before anything is
+/// masked. Without this, a README that required NFS kept nfs-server running
+/// while `rpcbind.service` and `rpcbind.socket` (both in PROHIBITED_SERVICES)
+/// were masked, so NFSv3 clients could not reach the portmapper and every
+/// mount failed. Same shape as the Windows table.
+pub const SERVICE_DEPENDENCIES: &[(&str, &[&str])] =
+    &[("nfs-server.service", &["rpcbind.service", "rpcbind.socket"])];
 
 /// Where the module blacklist is written.
 ///
@@ -820,6 +851,138 @@ pub const MODULES_TO_BLOCK: &[(&str, &str)] = &[
         "bluetooth",
         "a wireless attack surface on a virtual machine",
     ),
+];
+
+/// Arguments every kernel entry must boot with, as `(name, value, why)`.
+///
+/// Security Hardening writes them into both `GRUB_CMDLINE_LINUX` (every entry,
+/// recovery included) and `GRUB_CMDLINE_LINUX_DEFAULT` in `/etc/default/grub`,
+/// keeping whatever arguments are already there, then runs `update-grub` if
+/// `grub.cfg` lacks them. Each must be one shell-safe token: the value sits
+/// inside a quoted shell string.
+pub const KERNEL_BOOT_ARGS: &[(&str, &str, &str)] = &[
+    // STIG: UBTU-22-212015
+    (
+        "audit",
+        "1",
+        "processes that start before auditd are audited too, so early boot leaves a record",
+    ),
+];
+
+/// One GSettings key enforced through the dconf system database by Security
+/// Hardening (`dconf_ops`): written to `local.d/00-pinnacle`, locked, compiled.
+pub struct DesktopSetting {
+    /// GSettings schema id. Its dconf directory is the id with dots as slashes.
+    pub schema: &'static str,
+    pub key: &'static str,
+    /// Typed GVariant text (`@as []`, `uint32 600`, `true`): what the keyfile
+    /// holds *and* what `gsettings get` prints, so one string is both the write
+    /// and the expected read-back. An untyped `600` is int32, which a uint32 key
+    /// silently ignores.
+    pub value: &'static str,
+    /// The type `gsettings range` reports (`as`, `u`, `b`). A row whose key is
+    /// missing or typed differently on this machine is skipped, not written.
+    pub gtype: &'static str,
+    /// True for a row that turns on the screen lock, which can lock out an
+    /// auto-login account with no password. Security Hardening decides per
+    /// machine whether such rows apply.
+    pub session_lock: bool,
+    /// What the setting is for, in words, for the run log.
+    pub why: &'static str,
+}
+
+impl DesktopSetting {
+    /// `org.gnome.desktop.session` -> `org/gnome/desktop/session`. True for every
+    /// non-relocatable schema; a relocatable one must not be added here.
+    pub fn dir(&self) -> String {
+        self.schema.replace('.', "/")
+    }
+}
+
+/// Desktop settings enforced through the dconf system database.
+///
+/// Each row is gated on its schema key existing with the expected type
+/// (`gsettings range`), so GNOME and Cinnamon rows sit side by side: Ubuntu
+/// gets the GNOME row, Linux Mint (Cinnamon, not GNOME) gets the Cinnamon row,
+/// and a machine with no GUI gets neither.
+///
+/// The `session_lock` rows (UBTU-22-271020, 271025) are dropped for the whole
+/// run when an auto-login account has no usable password (Security Hardening
+/// decides this, not `dconf_ops`). The values are typed because the keys are
+/// uint32.
+pub const DESKTOP_SETTINGS: &[DesktopSetting] = &[
+    // STIG: UBTU-22-271030
+    DesktopSetting {
+        schema: "org.gnome.settings-daemon.plugins.media-keys",
+        key: "logout",
+        value: "@as []",
+        gtype: "as",
+        session_lock: false,
+        why: "Ctrl-Alt-Delete in a GNOME session does nothing, rather than opening the log-out and restart dialog",
+    },
+    // STIG: UBTU-22-271030
+    DesktopSetting {
+        schema: "org.cinnamon.desktop.keybindings.media-keys",
+        key: "logout",
+        value: "@as []",
+        gtype: "as",
+        session_lock: false,
+        why: "Ctrl-Alt-Delete in a Cinnamon session (Linux Mint) does nothing, rather than opening the log-out dialog",
+    },
+    // STIG: UBTU-22-271020
+    DesktopSetting {
+        schema: "org.gnome.desktop.screensaver",
+        key: "lock-enabled",
+        value: "true",
+        gtype: "b",
+        session_lock: true,
+        why: "the GNOME screen saver locks the session, which stays locked until the user's password is entered",
+    },
+    // STIG: UBTU-22-271025
+    DesktopSetting {
+        schema: "org.gnome.desktop.screensaver",
+        key: "lock-delay",
+        value: "uint32 0",
+        gtype: "u",
+        session_lock: true,
+        why: "the GNOME session locks the moment the screen saver starts, with no grace period",
+    },
+    // STIG: UBTU-22-271025
+    DesktopSetting {
+        schema: "org.gnome.desktop.session",
+        key: "idle-delay",
+        value: "uint32 600",
+        gtype: "u",
+        session_lock: true,
+        why: "a GNOME session idle for 10 minutes starts the screen saver, and so locks",
+    },
+    // STIG: UBTU-22-271020
+    DesktopSetting {
+        schema: "org.cinnamon.desktop.screensaver",
+        key: "lock-enabled",
+        value: "true",
+        gtype: "b",
+        session_lock: true,
+        why: "the Cinnamon screen saver (Linux Mint) locks the session until the user's password is entered",
+    },
+    // STIG: UBTU-22-271025
+    DesktopSetting {
+        schema: "org.cinnamon.desktop.screensaver",
+        key: "lock-delay",
+        value: "uint32 0",
+        gtype: "u",
+        session_lock: true,
+        why: "the Cinnamon session locks the moment the screen saver starts",
+    },
+    // STIG: UBTU-22-271025
+    DesktopSetting {
+        schema: "org.cinnamon.desktop.session",
+        key: "idle-delay",
+        value: "uint32 600",
+        gtype: "u",
+        session_lock: true,
+        why: "a Cinnamon session idle for 10 minutes starts the screen saver, and so locks",
+    },
 ];
 
 /// Files whose permissions are scored, as `(path, octal mode, owner:group, why)`.
@@ -975,8 +1138,19 @@ pub const SERVICE_NAME_MAP: &[(&str, &str)] = &[
     ("Printing", "cups.service"),
     ("FTP", "vsftpd.service"),
     ("vsftpd", "vsftpd.service"),
+    // The Mint 21 Training Round 2 key calls it "VSFTP". Without this a README
+    // naming that service as critical would not protect it, and it would be
+    // masked: a -5 penalty.
+    ("VSFTP", "vsftpd.service"),
     ("Telnet", "telnet.socket"),
     ("NFS", "nfs-server.service"),
+    // Debian's package and its alias unit. Without these, a README naming NFS
+    // protected nfs-server.service while the PROHIBITED_SERVICES entry
+    // nfs-kernel-server.service resolved to itself and was masked.
+    ("nfs-kernel-server", "nfs-server.service"),
+    ("nfs-server", "nfs-server.service"),
+    ("openssh-server", "ssh.service"),
+    ("nfs-kernel-server.service", "nfs-server.service"),
     ("DNS", "bind9.service"),
     ("BIND", "bind9.service"),
     ("Postfix", "postfix.service"),
@@ -1016,8 +1190,11 @@ pub const PACKAGE_IDS: &[(&str, &str)] = &[
     ("PostgreSQL", "postgresql"),
     ("Samba", "samba"),
     ("vsftpd", "vsftpd"),
+    ("VSFTP", "vsftpd"),
     ("Python", "python3"),
     ("Python3", "python3"),
+    ("X2Go", "x2goserver"),
+    ("X2GO Server", "x2goserver"),
     // Scripting runtimes a README may require. Perl in particular: the Ubuntu
     // 22.04 Exhibition Round names it as required software and scores -5 for
     // removing it, and an unresolved name is an install this tool cannot make.
@@ -1102,9 +1279,53 @@ pub const ALWAYS_PROHIBITED: &[(&str, &str)] = &[
     ("kismet", "wireless sniffer"),
     ("nmap", "network scanner"),
     ("zenmap", "network scanner"),
+    ("aisleriot", "game (solitaire collection)"),
+    ("doona", "network protocol fuzzer"),
+    ("xprobe", "OS fingerprinting scanner"),
 ];
 
-/// Accounts that must never be removed or locked, whatever the README says.
+/// Packages the STIG wants on every image, installed by Software Management
+/// and never purged, whatever the README prohibits.
+pub const BASELINE_PACKAGES: &[(&str, &str)] = &[
+    // STIG: UBTU-22-431010
+    (
+        "apparmor",
+        "STIG UBTU-22-431010: mandatory access control confines a compromised service",
+    ),
+    // STIG: UBTU-22-412025
+    (
+        "vlock",
+        "STIG UBTU-22-412025: lets a user lock a text-console session",
+    ),
+];
+
+/// Packages that provide a unit, installed only when the README marks that
+/// unit critical: `(package, unit, why)`. Service Management installs them
+/// before it protects the unit, so Firewall and Security Hardening (which
+/// run later) see the service.
+pub const CRITICAL_UNIT_PACKAGES: &[(&str, &str, &str)] = &[
+    // STIG: UBTU-22-255010
+    (
+        "openssh-server",
+        "ssh.service",
+        "STIG UBTU-22-255010: the README requires SSH",
+    ),
+];
+
+/// Packages purged unless the README marks the unit they provide critical:
+/// `(package, unit, why)`.
+pub const README_GATED_PACKAGES: &[(&str, &str, &str)] = &[
+    // STIG: UBTU-22-215040
+    (
+        "nfs-kernel-server",
+        "nfs-server.service",
+        "STIG UBTU-22-215040: exports a filesystem to the network",
+    ),
+];
+
+/// Accounts that must never be removed or expired, whatever the README says.
+/// A password lock on a *blank* hash is allowed (UBTU-22-611065), because
+/// services never authenticate with a password.
 ///
 /// A README lists the *human* users. Acting on the difference without this
 /// exclusion would delete every system account on the image - which is how a
@@ -1238,6 +1459,25 @@ mod tests {
         }
     }
 
+    /// UBTU-22-255030 / 255035: on OpenSSH >= 8.2 a count of 0 turns
+    /// unresponsive-client termination off.
+    #[test]
+    fn ssh_drops_unresponsive_clients_within_ten_minutes() {
+        let find = |k: &str| {
+            HARDENING_SETTINGS
+                .iter()
+                .find(|s| s.path == SSHD_DROPIN && s.key == k)
+                .unwrap_or_else(|| panic!("{k} missing"))
+        };
+        assert_eq!(
+            find("ClientAliveCountMax").value,
+            "1",
+            "0 disables the check on OpenSSH >= 8.2"
+        );
+        let interval: u32 = find("ClientAliveInterval").value.parse().unwrap();
+        assert!((1..=600).contains(&interval));
+    }
+
     /// The catastrophic case. `ccsclient` is the scoring engine; a prohibited
     /// entry that also appears on the protected list would come down to which
     /// check ran first.
@@ -1262,6 +1502,168 @@ mod tests {
             );
             assert!(!why.is_empty(), "{unit} has no reason recorded");
             assert!(seen.insert(*unit), "{unit} is listed twice");
+        }
+    }
+
+    #[test]
+    fn the_kernel_audits_from_boot() {
+        assert!(
+            KERNEL_BOOT_ARGS
+                .iter()
+                .any(|(n, v, _)| *n == "audit" && *v == "1")
+        );
+    }
+
+    #[test]
+    fn kernel_boot_args_are_single_shell_safe_tokens() {
+        for (name, value, why) in KERNEL_BOOT_ARGS {
+            for text in [name, value] {
+                assert!(!text.is_empty(), "{name}={value} has an empty part");
+                assert!(
+                    !text
+                        .contains(|c: char| c.is_whitespace()
+                            || matches!(c, '"' | '\'' | '$' | '`' | '\\')),
+                    "{name}={value} would break the quoted shell string"
+                );
+            }
+            assert!(!name.contains('='), "{name} must not contain '='");
+            assert!(!why.is_empty(), "{name} has no reason recorded");
+        }
+    }
+
+    #[test]
+    fn ctrl_alt_del_logout_is_unbound_on_gnome_and_cinnamon() {
+        for schema in [
+            "org.gnome.settings-daemon.plugins.media-keys",
+            "org.cinnamon.desktop.keybindings.media-keys",
+        ] {
+            let row = DESKTOP_SETTINGS
+                .iter()
+                .find(|r| r.schema == schema && r.key == "logout")
+                .unwrap_or_else(|| panic!("no logout row for {schema}"));
+            assert_eq!(row.value, "@as []");
+            assert_eq!(row.gtype, "as");
+        }
+    }
+
+    #[test]
+    fn the_session_lock_rows_match_the_stig_on_gnome_and_cinnamon() {
+        let find = |schema: &str, key: &str| {
+            DESKTOP_SETTINGS
+                .iter()
+                .find(|r| r.schema == schema && r.key == key)
+                .unwrap_or_else(|| panic!("no {key} row for {schema}"))
+        };
+        for schema in [
+            "org.gnome.desktop.screensaver",
+            "org.cinnamon.desktop.screensaver",
+        ] {
+            let on = find(schema, "lock-enabled");
+            assert_eq!((on.value, on.gtype), ("true", "b"));
+            let delay = find(schema, "lock-delay");
+            assert_eq!((delay.value, delay.gtype), ("uint32 0", "u"));
+            assert!(on.session_lock && delay.session_lock);
+        }
+        for schema in ["org.gnome.desktop.session", "org.cinnamon.desktop.session"] {
+            let idle = find(schema, "idle-delay");
+            assert_eq!((idle.value, idle.gtype), ("uint32 600", "u"));
+            assert!(idle.session_lock);
+        }
+    }
+
+    #[test]
+    fn only_the_screen_lock_rows_are_marked_session_lock() {
+        let lock_keys = ["lock-enabled", "lock-delay", "idle-delay"];
+        for r in DESKTOP_SETTINGS {
+            assert_eq!(
+                r.session_lock,
+                lock_keys.contains(&r.key),
+                "{} {}",
+                r.schema,
+                r.key
+            );
+            if r.key == "logout" {
+                assert!(!r.session_lock);
+            }
+        }
+    }
+
+    #[test]
+    fn no_desktop_setting_is_defined_twice() {
+        let mut seen = std::collections::HashSet::new();
+        for r in DESKTOP_SETTINGS {
+            assert!(
+                seen.insert((r.schema, r.key)),
+                "{} {} twice",
+                r.schema,
+                r.key
+            );
+        }
+    }
+
+    /// An untyped number is int32, which a uint32 key silently ignores.
+    #[test]
+    fn every_desktop_value_is_written_with_its_schema_type() {
+        for r in DESKTOP_SETTINGS {
+            let ok = match r.gtype {
+                "as" => r.value.starts_with("@as ") || r.value.starts_with('['),
+                "u" => r.value.starts_with("uint32 "),
+                "b" => r.value == "true" || r.value == "false",
+                other => panic!(
+                    "gtype {other} has no rule here yet ({} {})",
+                    r.schema, r.key
+                ),
+            };
+            assert!(
+                ok,
+                "{} {} = {} does not match type {}",
+                r.schema, r.key, r.value, r.gtype
+            );
+        }
+    }
+
+    #[test]
+    fn desktop_rows_say_why_and_map_to_their_dconf_dir() {
+        for r in DESKTOP_SETTINGS {
+            assert!(!r.why.is_empty(), "{} {} has no reason", r.schema, r.key);
+            let d = r.dir();
+            assert!(!d.starts_with('/') && !d.ends_with('/'));
+        }
+        let dir_of = |schema: &str| {
+            DESKTOP_SETTINGS
+                .iter()
+                .find(|r| r.schema == schema)
+                .unwrap()
+                .dir()
+        };
+        assert_eq!(
+            dir_of("org.gnome.settings-daemon.plugins.media-keys"),
+            "org/gnome/settings-daemon/plugins/media-keys"
+        );
+        assert_eq!(
+            dir_of("org.cinnamon.desktop.keybindings.media-keys"),
+            "org/cinnamon/desktop/keybindings/media-keys"
+        );
+    }
+
+    /// Masking `ctrl-alt-del.target` must not become masking reboot itself or
+    /// the GUI login (Mint is LightDM, Ubuntu is GDM).
+    #[test]
+    fn the_units_that_reboot_or_log_in_are_never_masked() {
+        let never = [
+            "reboot.target",
+            "poweroff.target",
+            "halt.target",
+            "systemd-reboot.service",
+            "systemd-poweroff.service",
+            "systemd-logind.service",
+            "display-manager.service",
+            "lightdm.service",
+            "gdm.service",
+            "gdm3.service",
+        ];
+        for (unit, _) in PROHIBITED_SERVICES {
+            assert!(!never.contains(unit), "{unit} must never be masked");
         }
     }
 
@@ -1292,6 +1694,24 @@ mod tests {
         }
     }
 
+    /// CP18 Training Round 2 plants these, and a README names X2Go as required.
+    #[test]
+    fn the_training_round_two_packages_are_covered() {
+        for package in ["aisleriot", "doona", "xprobe"] {
+            assert!(
+                ALWAYS_PROHIBITED.iter().any(|(p, _)| *p == package),
+                "{package} is not always-prohibited"
+            );
+        }
+        for name in ["X2Go", "x2go", "X2GO SERVER", "X2Go Server"] {
+            assert_eq!(
+                pinnacle_core::software_matching::resolve_package_id(name, PACKAGE_IDS).as_deref(),
+                Some("x2goserver"),
+                "{name}"
+            );
+        }
+    }
+
     /// A prohibited package that is also a required one would be installed and
     /// removed in the same run, and the outcome would depend on task order.
     #[test]
@@ -1317,6 +1737,72 @@ mod tests {
         for (name, why) in ALWAYS_PROHIBITED {
             assert!(seen.insert(*name), "{name} is listed twice");
             assert!(!why.is_empty(), "{name} has no reason recorded");
+        }
+    }
+
+    #[test]
+    fn the_stig_package_tables_never_contradict_each_other() {
+        let always: Vec<&str> = ALWAYS_PROHIBITED.iter().map(|(n, _)| *n).collect();
+        let baseline: Vec<&str> = BASELINE_PACKAGES.iter().map(|(n, _)| *n).collect();
+        let critical: Vec<&str> = CRITICAL_UNIT_PACKAGES.iter().map(|(n, _, _)| *n).collect();
+        let gated: Vec<&str> = README_GATED_PACKAGES.iter().map(|(n, _, _)| *n).collect();
+        for (name, why) in BASELINE_PACKAGES {
+            assert!(!why.is_empty(), "{name} has no reason recorded");
+        }
+        for (name, _, why) in CRITICAL_UNIT_PACKAGES.iter().chain(README_GATED_PACKAGES) {
+            assert!(!why.is_empty(), "{name} has no reason recorded");
+        }
+        for name in baseline.iter().chain(&critical).chain(&gated) {
+            assert!(!always.contains(name), "{name} is always-prohibited too");
+        }
+        for name in &baseline {
+            assert!(!critical.contains(name) && !gated.contains(name), "{name}");
+        }
+        for name in &critical {
+            assert!(!gated.contains(name), "{name} is both installed and purged");
+        }
+        assert!(NEVER_DISABLE.contains(&"apparmor"));
+    }
+
+    #[test]
+    fn package_gates_name_units_a_readme_can_require() {
+        for (package, unit, _) in CRITICAL_UNIT_PACKAGES.iter().chain(README_GATED_PACKAGES) {
+            assert!(unit.contains('.'), "{package}: {unit} is not a unit name");
+            assert!(
+                SERVICE_NAME_MAP.iter().any(|(_, v)| v == unit),
+                "{package}: no README name maps to {unit}"
+            );
+        }
+        for (package, unit, _) in README_GATED_PACKAGES {
+            assert!(
+                PROHIBITED_SERVICES.iter().any(|(u, _)| u == unit),
+                "{package}: {unit} is not on the unit mask list, so the gates disagree"
+            );
+        }
+    }
+
+    #[test]
+    fn service_dependencies_are_well_formed() {
+        let mut keys: Vec<String> = Vec::new();
+        for (service, deps) in SERVICE_DEPENDENCIES {
+            assert!(
+                SERVICE_NAME_MAP.iter().any(|(_, v)| v == service),
+                "{service} is not a unit a README can name"
+            );
+            let key = service.to_lowercase();
+            assert!(!keys.contains(&key), "{service} appears twice");
+            keys.push(key);
+            let mut seen: Vec<String> = Vec::new();
+            for dep in *deps {
+                assert!(dep.contains('.'), "{dep} is not a unit name");
+                assert!(
+                    !dep.eq_ignore_ascii_case(service),
+                    "{service} depends on itself"
+                );
+                let d = dep.to_lowercase();
+                assert!(!seen.contains(&d), "{dep} listed twice under {service}");
+                seen.push(d);
+            }
         }
     }
 

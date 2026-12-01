@@ -12,7 +12,7 @@ is the short version — start there if you only want to run the thing.
 
 - [1. What the tool is](#1-what-the-tool-is)
 - [2. Run pipeline](#2-run-pipeline)
-- [3. The implementation, and the archived one](#3-the-implementation-and-the-archived-one)
+- [3. The implementation, and where it came from](#3-the-implementation-and-where-it-came-from)
 - [3.1 The workspace, and the platform seam](#31-the-workspace-and-the-platform-seam)
 - [3.2 Linux](#32-linux)
 - [4. Tasks](#4-tasks)
@@ -31,6 +31,8 @@ is the short version — start there if you only want to run the thing.
   - [4.13 DNS Settings Audit](#413-dns-settings-audit)
   - [4.14 Suspicious Scheduled Tasks Audit](#414-suspicious-scheduled-tasks-audit)
   - [4.15 Group Policy](#415-group-policy)
+  - [4.16 Backdoor Listeners (Linux)](#416-backdoor-listeners-linux)
+  - [4.17 Changes for the CP18 Training Round 2 keys](#417-changes-for-the-cp18-training-round-2-keys)
 - [5. Utilities](#5-utilities)
   - [5.2 ReadmeParser](#52-readmeparser)
   - [5.8 knowledge — the tables](#58-knowledge--the-tables)
@@ -117,24 +119,14 @@ instance.
 
 ---
 
-## 3. The implementation, and the archived one
+## 3. The implementation, and where it came from
 
-The tool is the Rust program under `rust/`. A complete C# implementation lived
-alongside it until 2026-08-23 and is now frozen under
-[`archive/csharp/`](../archive/csharp/), where it still builds and passes its
-202 tests but is not shipped, wired into any script, or kept in step.
-
-| | Rust (the tool) | C# (archived) |
-|---|---|---|
-| Location | `rust/` (a four-crate workspace, §3.1) | `archive/csharp/` |
-| Version | 1.20.0 | 1.8.0, frozen |
-| Framework | Rust 2024 | .NET 10 |
-| Win32 bindings | `windows` crate | CsWin32, from `NativeMethods.txt` |
-| Console UI | hand-rolled `ui` module | Spectre.Console |
-| HTML | `scraper` (html5ever) | regex |
-| Tests | 395 | 202, frozen |
-| Published size | ~2.7 MB | ~42 MB self-contained |
-| Startup | immediate, no runtime | JIT + runtime |
+The tool is the Rust program under `rust/`, a five-crate workspace (§3.1), and
+it is the only implementation. It began as a port of a C# implementation
+(.NET 10, CsWin32, Spectre.Console, regex-based HTML parsing, ~42 MB
+self-contained). The two ran side by side until 2026-08-23, when the C# one was
+frozen under `archive/csharp/`. It was later removed from the tree in commit
+`39e381d`.
 
 **Why one was retired.** Keeping two implementations at parity meant every
 behavioural change landed twice, in two languages, and drift was silent — it
@@ -143,22 +135,23 @@ before the archive: security hardening consulted the README before denying
 Remote Desktop in C# and did not in Rust, so on an image whose scenario required
 RDP the Rust port denied it while service management kept the service running,
 and every connection to it was refused. The same duplication tax applied to the
-knowledge tables, which is why they now live in one module (§5.9).
+knowledge tables, which is why they now live in one module (§5.8).
 
 The Rust port survived because it had already run ahead: an extra task
 (Software Updates), concurrent independent audits, and a scheduled-task audit
 that parses per-task records rather than matching keywords line by line. Those
 divergences are noted against each task below.
 
-The archive is kept as the reference the Rust port was written against. When
-Rust behaviour is unclear, that is what it was mirroring, and its comments
-record why several non-obvious decisions were made.
+Code comments that mention "the C# original" refer to that implementation. When
+Rust behaviour is unclear, that is what it was mirroring. Its source, and its
+comments recording why several non-obvious decisions were made, are still in
+git history: `git show 39e381d^:archive/csharp/<path>`.
 
 ---
 
 ## 3.1 The workspace, and the platform seam
 
-`rust/` is a Cargo workspace of four crates, split along the line that already
+`rust/` is a Cargo workspace of five crates, split along the line that already
 existed in the code:
 
 ```
@@ -179,6 +172,8 @@ rust/
     │   │   ├── run_log.rs         transcript, diagnostics, remediation ledger
     │   │   ├── software_matching.rs
     │   │   ├── app_config.rs      README discovery, defaults, version
+    │   │   ├── bounded_read.rs    capped, non-blocking reads of user-writable files
+    │   │   ├── private_temp.rs    private per-process temp directory (README download)
     │   │   ├── command.rs         process execution
     │   │   ├── ui.rs              console output
     │   │   └── models/            data models
@@ -189,13 +184,14 @@ rust/
     │   │   ├── readme_services.rs the Windows service-name table
     │   │   ├── native/            Win32 APIs (#[cfg(windows)] only)
     │   │   ├── {account,policy,registry,service}_ops.rs   proved writes
-    │   │   ├── knowledge.rs       registry settings, packages, service names
+    │   │   ├── knowledge.rs       registry settings, packages, service names, user rights
+    │   │   ├── user_rights.rs     who keeps a user right (pure planner, WN11-UR)
     │   │   ├── chocolatey.rs
     │   │   └── tasks/
     │   └── tests/
     ├── linux/                     pinnacle-linux
     │   └── src/
-    │       ├── platform.rs        the fifteen Linux tasks, one row each
+    │       ├── platform.rs        the sixteen Linux tasks, one row each
     │       ├── file_ops.rs        proved writes to /etc - see §3.2
     │       ├── systemd_ops.rs     proved systemctl operations
     │       ├── user_ops.rs        /etc/passwd, shadow, group; useradd, chage
@@ -232,6 +228,7 @@ A platform crate's entire public surface is one implementation of
 pub trait Platform {
     const NAME: &'static str;               // "Windows" / "Linux"
     const PRIVILEGED_ROLE: &'static str;    // "Administrator" / "root"
+    const PRIVATE_DIR: DirGuard = DirGuard::STD; // provided; Windows: owner-only DACL
     fn tasks() -> &'static [TaskSpec];
     fn is_privileged() -> bool;
 }
@@ -257,7 +254,7 @@ selected by one `cfg` at the top of `main.rs` (and of the GUI's `main.rs`).
 
 ## 3.2 Linux
 
-The Linux platform ships **fifteen tasks**, built on the same contract as the
+The Linux platform ships **sixteen tasks**, built on the same contract as the
 Windows ones: read the state, skip if it is already right, write, read it back
 as proof.
 
@@ -269,15 +266,16 @@ is no row for it — and a test asserts that.
 
 | Flag | Task | Mechanism |
 |---|---|---|
-| `--password-policy`, `-p` | Password Policy | `pwquality.conf`, `faillock.conf`; `pam_faillock` and `pam_pwhistory` as `pam-auth-update` profiles (`pam_ops`) |
-| `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` (`sudo_ops`), uid-0 and display-manager audit |
-| `--user-management`, `-u` | User Management | `useradd`, `userdel`, `gpasswd` |
+| `--password-policy`, `-p` | Password Policy | `pwquality.conf`, `faillock.conf`; `pam_faillock` and `pam_pwhistory` as `pam-auth-update` profiles (`pam_ops`); then `nullok` stripped and `minlen`/`remember` set on the `common-password` lines |
+| `--account-permissions`, `-a` | Account Permissions | `/etc/shadow`, `chage`, sudoers `NOPASSWD` and `ALL ALL=…` rules (`sudo_ops`), system-account shells (`usermod --shell`), `useradd -D -f 35`, duplicate-uid and display-manager audit; locks every blank-password shadow entry (root only when blank, never expired); reads the README's administrator list when given, only to narrow who counts as the admin who keeps sudo |
+| `--user-management`, `-u` | User Management | `useradd`, `userdel`, `groupadd`, `gpasswd`; README group requirements; people hidden below uid 1000; refuses to delete or demote when the README parsed no accounts / administrators |
 | `--service-management`, `-s` | Service Management | `systemctl` mask/enable |
 | `--audit-policy`, `-t` | Audit Policy | `auditd`, `rsyslog`, `rules.d` |
-| `--firewall`, `-f` | Firewall | `ufw` |
-| `--security-hardening`, `-H` | Security Hardening | `sysctl.d`, `sshd_config.d`, `login.defs`, `modprobe.d`, banners |
-| `--media-scan`, `-m` | Prohibited Media | filesystem scan of `/home`, `/root` |
-| `--software-updates` | Software Updates | `apt upgrade`, `unattended-upgrades` |
+| `--firewall`, `-f` | Firewall | `ufw` (installed via `apt` if missing) |
+| `--security-hardening`, `-H` | Security Hardening | `sysctl.d`, `sshd_config.d/00-pinnacle.conf`, `login.defs`, `modprobe.d`, banners; contrary lines in `sysctl.conf`, `sshd_config` and other drop-ins rewritten; Apache `security.conf`; `audit=1` in `/etc/default/grub`, then `update-grub`; dconf `local.d/00-pinnacle` plus lock and `dconf update` (desktop keys) |
+| `--media-scan`, `-m` | Prohibited Media | filesystem scan of `/home`, `/root`, `/srv`, `/opt`, `/tmp`; hacking-tool names also under `/usr/games` and `/usr/local`; critical services' data report-only |
+| `--software-updates` | Software Updates | `apt upgrade`, `unattended-upgrades`; `mintupdate-automation upgrade enable` on Linux Mint; apt.conf.d/99-pinnacle.conf (AllowUnauthenticated "false", contrary lines rewritten); 50unattended-upgrades removal keys |
+| `--backdoors` | Backdoor Listeners | `ss -Htlnup`, `/proc/<pid>`, `dpkg -S`; kill, delete, cron and unit clean-up (§4.16) |
 | `--software-management` | Software Management | `apt purge` / `apt install` |
 | `--hosts-file` | Hosts File Audit | `/etc/hosts` |
 | `--dns-settings` | DNS Settings Audit | `resolv.conf`, `resolvectl` |
@@ -300,8 +298,8 @@ in the same shape, and the parser already recognised `ubuntu`, `debian`,
 
 | Table | Linux | Windows |
 |---|--:|--:|
-| Hardening settings | 72 | 42 |
-| Prohibited services | 58 | 55 |
+| Hardening settings | 72 | 66 |
+| Prohibited services | 60 | 55 |
 | Audit rules | 34 | 9 categories |
 | Kernel modules blocked | 14 | n/a |
 | Scored file modes | 16 | n/a |
@@ -338,7 +336,8 @@ not:
   `auth sufficient pam_permit.so`). Removing the wrong `auth` line can lock
   everyone out, so the file and line are reported for a person to remove.
 - **Display-manager auto-login.** The README usually makes the primary account
-  auto-login on purpose, and Account Permissions runs without the README.
+  auto-login on purpose, and the README parser doesn't read that wording
+  (Account Permissions uses only the README's administrator list).
   LightDM guest sessions are reported too.
 
 **PAM lockout and history are fixed, through `pam-auth-update`.** They were
@@ -354,6 +353,160 @@ result structurally — a successful `pam_unix` must jump past `authfail` and
 is the stock `%sudo` line with `NOPASSWD:` added; commenting it out would take
 sudo away from every administrator. Every edit is checked with `visudo -c` and
 reverted if it fails, and a configuration that already fails is not touched.
+The comments it leaves in place of a changed line spell neither `NOPASSWD` nor
+`!authenticate`, and the backup of each original goes to
+`/var/backups/pinnacle-cypat/<original path>` (0700/0600, written once, kept across
+runs) rather than beside the file,
+because the STIG's check (`egrep -iR` over `/etc/sudoers.d`) also matches
+comments and backup files.
+
+**A rule that gives every account full sudo is commented out, but not at the
+cost of the last admin.** `ALL ALL=(ALL) ALL` and `ALL ALL=(ALL:ALL) ALL`
+(UBTU-22-654224, tags and spacing ignored) go through the same `visudo -c` and
+backup path. The removal is refused and reported when, after the edit, no person
+account with a password would keep full sudo, `$SUDO_USER` would lose it,
+`/etc/shadow` can't be read, or sudoers holds a continued line, an alias
+definition or a `!` outside `Defaults` (sudo's last-match-wins rule means the
+tool can then not tell who keeps sudo; this applies to every file at once).
+Root is locked on Ubuntu and Mint, so losing the last full-sudo rule is
+unrecoverable.
+
+**Every blank password is locked, but never the way back in.** UBTU-22-611065
+checks every `/etc/shadow` entry, so the plan (`empty_hash_plan`) covers system
+and service accounts as well as people. There are two lock flavours. People get
+`usermod --lock` plus an expiry, because `--lock` alone leaves SSH-key logins
+open. Root and service accounts get `--lock` only (`user_ops::lock_password`,
+like `passwd -l`): an expiry makes pam_unix's account stage reject them, which
+stops their cron jobs, and daemons never authenticate with a password anyway.
+The invoking `$SUDO_USER` and a display-manager auto-login account (GDM or
+LightDM) are never locked, only reported with a "set a password by hand" note.
+Root, any other uid-0 account and any account with full sudo are locked only
+while `usable_sudo_admins` confirms a person with a password keeps sudo, the
+same guard as the everyone rule; an empty set, an unreadable `/etc/shadow` or
+untrusted sudoers all mean "report, don't lock". A shadow entry with no
+`/etc/passwd` record is reported (check with `pwck`), and a name `usermod`
+can't take safely is reported too.
+Both guards count `/etc/sudoers.d/*` only when `/etc/sudoers` includes the
+directory (`sudo_ops::read_by_sudo`), since an admin found in a file sudo never
+reads would over-count. Locking a root that has a password stays SkipRisky.
+
+**The README's administrators are the only admins that count.** Account
+Permissions runs before User Management, so an admin the README doesn't name
+is about to be demoted or deleted; if the guards counted it, the run could
+lock root and the README admins' blank accounts and then leave nobody with
+sudo. When a README names administrators (`readme_accounts`, through
+`user_management::authorised_from`), `usable_sudo_admins` counts only them,
+for both the everyone rule and the blank-password gate. With no README, or a
+README whose administrator list parsed empty (a failed parse, as User
+Management treats it), both guards count the machine's admins as before. The
+README only removes evidence: it never makes this task lock, delete or
+demote anything it otherwise wouldn't.
+
+**System accounts lose their shells; people keep theirs.** UBTU-22-412040
+selects with the STIG's own awk: uid 1 to 999, shell not ending in `nologin`
+or `false` (so `/bin/bash`, `/bin/sh`, `/bin/true` and an empty field all
+count), names other than `halt`, `sync` and `shutdown`. Those get
+`/usr/sbin/nologin` through `usermod --shell`, proved by reading
+`/etc/passwd` back (`user_ops::set_shell`). Every account a human may log in
+through is reported instead: people hiding below uid 1000
+(`Account::is_hidden_human`, which User Management decides with the README),
+admins (`ADMIN_GROUPS` members and full sudo), the invoking `$SUDO_USER` and
+auto-login accounts, names `usermod` can't take safely, and restricted shells
+a service may rely on (`git-shell`, `rssh`, `scponly`, `sftp-server`).
+Accounts with a non-blank `authorized_keys` or `authorized_keys2` are
+reported too, since sshd runs even a forced command through the login
+shell (a Gitea or GitLab `git` user). The home comes from /etc/passwd and
+a service can write its own, so a key file is judged by a stat of its
+path before anything opens it. A directory, FIFO or device (or a symlink
+to one) counts as keys and is never opened, an empty file counts as no
+keys, and only a regular file of at most 64 KiB is read, through a
+non-blocking open checked again with `fstat`. Names
+the README authorises (`readme_accounts`) are exempt too, since a README may
+list an account below uid 1000 whose home is outside `/home`. The admin
+exemption is deliberately not narrowed to README admins: narrowing an
+exemption would give nologin to more accounts, so the README can only stop a
+shell change, never cause one. `postgres` gets nologin on purpose: it keeps
+`sudo -u postgres` and its systemd unit, but not `su - postgres`, which is the
+STIG's intent. UBTU-22-411035 runs `useradd -D -f 35`, the STIG's own fix,
+not the generic writer: `file_ops` would write `INACTIVE = 35`, which useradd's
+parser ignores, so the read-back parses the way useradd does (`INACTIVE=` with
+no spaces). Several definitions are never compliant: `useradd -D` rewrites only
+the first, so the extra line must be removed by hand and the run reports
+Failed until then. It only affects accounts created later. Duplicate uids
+(UBTU-22-411015) are reported, never renumbered, since that orphans every file
+the account owns.
+
+**The boot changes leave reboot and the GUI login alone.** Masking
+`ctrl-alt-del.target` shadows the alias name only, so `reboot.target` (used by
+`systemctl reboot` and the desktop menu) still loads, and under X the key never
+reaches PID 1 at all. `audit=1` goes into `/etc/default/grub` itself, because the
+STIG greps that file, keeping every existing argument. `update-grub` runs only
+when a kernel entry lacks it, the edit is rolled back if `update-grub` fails, and
+`grub.cfg`'s 0600 mode is restored afterwards. No GRUB password is ever set
+(UBTU-22-212010): with `set superusers`, Ubuntu's menu entries ask for it at
+every boot, and the image can't reboot unattended.
+
+**Packages the STIG wants, gated on the README.** When the README marks
+SSH critical, Service Management installs `openssh-server` before it
+protects anything (UBTU-22-255010), because Firewall and Security
+Hardening run next and an sshd installed by Software Management at the
+end of the run would miss the `sshd_config.d` drop-in on Mint. Without
+that README line no SSH server is installed. `nfs-kernel-server` is
+purged unless the README needs NFS (UBTU-22-215040; `apt purge`, never
+`autoremove`). A README that needs NFS also keeps the
+`nfs-kernel-server.service` alias and `rpcbind` unmasked and running
+(`SERVICE_DEPENDENCIES`, resolved by `core::readme_services::required_dependencies`
+with the Linux table passed in). Before this fix both were masked under a
+README that required NFS. `apparmor` and `vlock` are installed and never
+purged (UBTU-22-431010, 412025). `apparmor.service` is enabled, and the
+`aa-status` enforce-mode count is reported but never changed
+(UBTU-22-431015): forcing profiles to enforce mode is per-site work and can
+break a README service. Software Management needs a README, so a run
+without one installs neither package.
+
+**APT and the firewall (UG04b).** apt reads `apt.conf.d` in order and then
+`/etc/apt/apt.conf`, and the last value wins, so Software Updates writes
+`APT::Get::AllowUnauthenticated "false"` to `99-pinnacle.conf` and also
+rewrites any contrary active line in the other files apt reads (chosen the way
+apt chooses them, so our own `.pinnacle.bak`/`.tmp` files are ignored). Nested
+forms such as `APT { Get { ... } }` are reported for hand fixing, never edited
+(UBTU-22-214010). This runs before the upgrade and the unattended-upgrades
+install. The two `Remove-Unused-*` keys are set in `50unattended-upgrades` only
+when it exists after that install: creating it first would make dpkg keep our
+copy under `--force-confold` and lose the package's `Allowed-Origins`
+(UBTU-22-214015). A missing `ufw` is installed through `apt::install` before any
+rule; the install leaves it disabled (UBTU-22-251010). Firewall ports now cover
+every README-critical service plus its `SERVICE_DEPENDENCIES` (NFS gets 2049
+and rpcbind's 111); NFSv3 dynamic-port daemons are not opened. A dry run of
+Software Updates no longer runs `apt-get update`.
+
+**Desktop keys go through the dconf system database, and are locked.**
+Masking `ctrl-alt-del.target` covers only the console; under GNOME or Cinnamon
+the key opens the logout dialog (UBTU-22-271030). Four pieces are written
+together because none works alone: `/etc/dconf/profile/user` must name
+`system-db:local` (Ubuntu ships no profile, so the STIG's own fix is inert),
+`local.d/00-pinnacle` holds the value, `local.d/locks/00-pinnacle` locks it (a
+value planted in the user's own dconf database would otherwise win), and `dconf
+update` compiles them. Each row is gated on `gsettings range` reporting the
+expected type, so Ubuntu gets the GNOME row, Mint gets the Cinnamon row and a
+machine without a GUI is recorded Skipped. The screen lock (UBTU-22-271020/271025:
+`lock-enabled`, `lock-delay=uint32 0`, `idle-delay=uint32 600`, typed because the
+keys are uint32) goes the same way. Contrary lines in other `local.d`
+files are commented out in place with no backup beside them, because dconf
+compiles every file in that directory and a `.bak` would bring the value back.
+Symlinks and non-regular files there are never opened. The proof is structural
+(files, locks, a compiled database not older than its sources) and effective
+(`gsettings get`). The lock rows are left out, recorded Skipped once, when a
+GDM or LightDM auto-login account has no usable password (no password, locked or
+unreadable): a lock there would leave the desktop locked with nothing that
+unlocks it, the same accounts Account Permissions refuses to lock. Our keyfile
+and lock file must hold exactly the enforced rows, so a lock from an earlier run
+is withdrawn, and is still reported by the verify check and the state dump
+when no row applies any more. A path under `/etc/dconf` that resolves outside it through a
+symbolic link is refused (Failed, nothing written), so a planted `profile/user ->
+/etc/shadow` is never copied into a world-readable file. Only `/etc/dconf`,
+`profile` and `db` are made o+rx; compiled databases rebuilt by `dconf update`
+are made o+r. A missing dconf-cli is Failed and never installed.
 
 Media files are also reported rather than deleted unless the README's scenario
 text actually prohibits them — a round set at a media production company does
@@ -382,10 +535,16 @@ place:
   one, so a duplicate reads as non-compliant and gets cleaned up.
 
 Writes are atomic — a temporary file in the same directory, renamed over the
-original, with the original's mode preserved. The naive path leaves a
-zero-length `/etc/shadow` or `sshd_config` if it is interrupted, which locks the
-machine out of the very thing being hardened. The pre-change contents are kept
-once per file as `<path>.pinnacle.bak`.
+original, with the original's mode preserved. The temp file is created
+exclusively at that mode (never briefly wider), and a link planted at the temp
+name is removed, never written through. The naive path leaves a zero-length
+`/etc/shadow` or `sshd_config` if it is interrupted, which locks the machine out
+of the very thing being hardened. The pre-change contents are kept once per file
+as `<path>.pinnacle.bak`, at 0600, created exclusively and linked into place. A
+regular file already there is kept, a symbolic link there is replaced by a real
+copy (never followed), and any other file type stops the edit (sudoers files
+excepted; see above). Banners, audit rules, the modprobe drop-in and
+pam-configs profiles are written the same atomic way.
 
 **`systemd_ops` — what `service_ops` is on Windows.** `systemctl` is the whole
 interface; unlike `net` and `sc` its query subcommands answer in stable,
@@ -400,7 +559,8 @@ forced the Win32 path on Windows does not arise. Disabling is stop, disable
   default-deny policy and no allow rule drops the SSH connection the run is
   happening over, and no further command reaches the machine. Port 22 is opened
   whether or not the README mentions SSH, and the task refuses to enable the
-  firewall at all if no allow rule landed.
+  firewall at all if no allow rule landed. A missing ufw is installed first;
+  the install leaves it disabled, so the order is unchanged.
 - **Service protection runs before anything is masked.** The prohibited list and
   the README's critical list overlap by design — a round may require Apache or
   Samba — and resolving that after the fact means the service is masked and then
@@ -453,39 +613,48 @@ benchmarks:
 | Minimum age | 1 day | Stops a user cycling straight back to the old password |
 | History | 24 | CIS Level 1 |
 | Complexity | enabled | |
+| Reversible encryption | disabled | CAT I (WN11-AC-000045); scored by both Windows T2 keys |
 | Lockout threshold | 5 attempts | |
 | Lockout duration | 30 minutes | |
 | Observation window | 30 minutes | |
 
 **How it reads the current policy.** On Windows it calls `NetUserModalsGet`
 through the native layer — levels 0 and 3, for the password and lockout halves
-respectively. It falls back to parsing `net accounts` only when that call fails.
+respectively, through `policy_ops::read_policy`. It falls back to parsing
+`net accounts` only when that call fails.
 
 > The fallback is a fallback for a reason. `net accounts` prints a localised
 > table, so on a non-English image every line match fails, the policy stays at
 > its zero defaults, and zero reads as "already compliant" — the tool would
 > report success having changed nothing. The API returns numbers.
 
-Complexity is the exception: there is no API for it, so it is read by exporting
-security policy with `secedit /export` and looking for `PasswordComplexity = 1`.
+Complexity and reversible encryption are the exception: there is no API for
+them, so they are read from `secedit /export` (on the native path too), decoded
+from UTF-16, looking for `PasswordComplexity = 1` and `ClearTextPassword = 0`.
+The export is written to the run's private temp directory and read with a
+1 MiB cap: over it is refused (complexity then reads as unreadable), never
+truncated.
 
-**How it applies changes.** Six `net accounts` calls, one per setting, each
-issued only when the current value falls short. Complexity needs a different
-mechanism — `secedit` has no command-line setter — so it is done by export,
-text-edit, re-import:
+**How it applies changes.** One `policy_ops` setter per numeric value (netapi32,
+with a `net accounts` fallback), each issued only when the current value falls
+short. Complexity and reversible encryption have no setter, so
+`policy_ops::set_system_access` imports a one-key secedit template
+(`/overwrite`) into a fresh database in the run's private temp directory
+(`secedit_apply-<n>.sdb`, next to its `.inf`; a pre-existing `.sdb` or `.jfm`
+under that name aborts the write) and proves it with a new `secedit /export`:
 
 ```
-secedit /export /cfg %TEMP%\secpol_temp.inf
-  → replace "PasswordComplexity = 0" with "= 1"     (or insert under [System Access])
-  → replace "ClearTextPassword = 1"    with "= 0"   (reversible encryption off)
-secedit /configure /db ... /cfg ... /areas SECURITYPOLICY
+[Unicode] Unicode=yes / [System Access] ClearTextPassword = 0 / [Version] ...
+secedit /configure /db <fresh.sdb> /cfg <template.inf> /areas SECURITYPOLICY /overwrite
 ```
 
-Both temp files are deleted afterwards, on the success and failure paths.
+Each `[System Access]` key is decided on its own (`system_access_writes`):
+reversible encryption used to be cleared only when complexity was off. The
+temp files are deleted afterwards, on the success and failure paths.
 
 **Verify.** Re-reads the policy and checks minimum length, maximum age (non-zero
-*and* within target), complexity, and lockout threshold (non-zero *and* within
-target). The non-zero checks matter: 0 means "no limit" for both, which would
+*and* within target), complexity, reversible encryption, and lockout threshold
+(non-zero *and* within target). The non-zero checks matter: 0 means "no limit" for both, which would
 otherwise pass a naive `<=` comparison.
 
 ---
@@ -552,12 +721,20 @@ the README's authorised set nor a built-in system account is deleted with
 > refuses to delete anything and says why. An empty set means the README failed
 > to parse, not that every account on the machine is unauthorised — a real README
 > always names at least one administrator. Without this guard a parsing failure
-> wipes every account on a scored image.
+> wipes every account on a scored image. The guard also covers an empty
+> *administrator* set when users did parse (deleting then would remove the
+> competitor's own admin account). The refusal is recorded as Skipped in the
+> ledger and the task is marked failed so the run summary shows it.
 
 **Step 2 — Fix permissions.** Accounts the README lists as administrators are
 added to `Administrators`; accounts that are administrators but shouldn't be are
 removed. Both go through `LocalAccounts`, which uses the `*-LocalGroupMember`
 cmdlets and treats "already a member" as success.
+
+> **Same guard.** If the README produced no authorised administrators, the task
+> changes nobody's `Administrators` membership and says why; the ledger records
+> a Skipped entry and the task fails. Previously it removed every enabled
+> non-system administrator, the competitor's own account included.
 
 **Step 3 — Reset passwords.** Every authorised, enabled, non-system account gets
 a freshly generated strong password.
@@ -586,7 +763,10 @@ absent, then add each member.
 `SYSTEM`, `LocalService`, `NetworkService`, `Guest`.
 
 **Dry run** reports the counts (authorised admins, authorised users, users to
-create) and returns without touching anything.
+create) and returns without touching anything. When the README's administrator
+or user list parsed empty, the dry run also warns that the real run will delete
+nobody and change no `Administrators` membership; the warning comes from the
+same `accounts_to_delete`/`admin_changes` functions the real run uses.
 
 ---
 
@@ -631,7 +811,13 @@ protected. The parser enforces the same invariant independently (§5.2).
 
 **Display-name mapping.** A README says "Remote Desktop"; the service is
 `TermService`. `MapServiceName` covers the common ones, including `CCS Client →
-CCSClient` — the scoring engine, which must never be stopped.
+CCSClient` — the scoring engine, which must never be stopped. IIS spellings
+resolve to `W3SVC`, SMB/file-sharing spellings to `LanmanServer` and Windows
+Remote Management to `WinRM`. A generic "Web Server" is deliberately unmapped:
+Windows images also ship Apache, and a critical entry is started. A critical
+service's prerequisites (`SERVICE_DEPENDENCIES`: `W3SVC` needs `WAS`) are
+protected and started with it, because disabling `WAS` with `Stop-Service
+-Force` stops W3SVC as a dependent.
 
 **Four execution steps:**
 
@@ -703,13 +889,20 @@ nothing. On the fallback path it does issue them.
 | Logon | `dontdisplaylastusername=1`, `DisableCAD=0` |
 | Anonymous | `restrictanonymous=1`, `restrictanonymoussam=1`, `everyoneincludesanonymous=0` |
 | Credentials | `LimitBlankPasswordUse=1`, `disabledomaincreds=1` |
-| SMB | `requiresecuritysignature=1`, `enablesecuritysignature=1`, `NullSessionPipes=0`, `NullSessionShares=0` |
+| SMB | `requiresecuritysignature=1`, `enablesecuritysignature=1`, `NullSessionPipes=[]` (on a domain controller: `netlogon`, `samr`, `lsarpc`), `NullSessionShares=[]` (empty REG_MULTI_SZ) |
 | Sessions | `autodisconnect=15`, `EnablePlainTextPassword=0` |
 | Memory | `ClearPageFileAtShutdown=1`, `CrashDumpEnabled=0` |
 
 Note `DisableCAD = 0` and `crashonauditfail = 0` — for both, zero *is* the
 hardened value. `DisableCAD=0` means Ctrl+Alt+Del **is** required;
 `crashonauditfail=1` would halt the machine when the audit log fills.
+
+`NullSessionPipes` and `NullSessionShares` are lists (REG_MULTI_SZ). Earlier
+versions wrote REG_DWORD 0, which the typed read-back now sees as wrong and
+rewrites. On a domain controller (`ProductType` `LanmanNT`), `NullSessionPipes`
+is the DC set instead, because emptying it breaks anonymous
+netlogon/samr/lsarpc. When `ProductType` cannot be read, it is left as it is
+and recorded as Skipped.
 
 **4. Event logs and PowerShell logging.** Security log to 192 MB, Application and
 System to 32 MB, all `OverwriteAsNeeded`. Then script-block logging, module
@@ -791,26 +984,67 @@ connections not logged. `netsh advfirewall` is the fallback.
 
 **Why.** The long tail of individually-scored registry settings.
 
-**41 registry values**, applied under a progress bar:
+**66 registry values**, applied under a progress bar:
 
 | Area | Values |
 |---|---|
 | UAC | `EnableLUA=1`, `ConsentPromptBehaviorAdmin=5`, `PromptOnSecureDesktop=1`, `EnableInstallerDetection=1` |
 | Logon | `DisableCAD=0`, `dontdisplaylastusername=1`, `undockwithoutlogon=0`, `AutoAdminLogon=0` |
-| AutoRun | `NoAutorun=1`, `NoDriveTypeAutoRun=255` |
-| Remote Desktop | `fDenyTSConnections=1`, `fAllowToGetHelp=0`, `AllowTSConnections=0` |
+| AutoRun | `NoAutorun=1`, `NoDriveTypeAutoRun=255`, policy `NoAutoplayfornonVolume=1` (STIG) |
+| Remote Desktop | `fDenyTSConnections=1`, `fAllowToGetHelp=0`, `AllowTSConnections=0`, and the policy-key `fAllowToGetHelp=0` (Remote Assistance, STIG) |
 | Defender | `DisableAntiSpyware=0`, `ServiceKeepAlive=1`, `DisableRealtimeMonitoring=0`, `DisableIOAVProtection=0` |
 | Windows Update | `NoAutoUpdate=0`, `AUOptions=4`, `AutoInstallMinorUpdates=1` |
-| LSA | `RunAsPPL=1`, `LimitBlankPasswordUse=1`, `restrictanonymous=1`, `restrictanonymoussam=1`, `everyoneincludesanonymous=0`, `disabledomaincreds=1`, `auditbaseobjects=1`, `fullprivilegeauditing=1`, LSASS `AuditLevel=8` |
-| Memory | `ClearPageFileAtShutdown=1`, `CrashDumpEnabled=0` |
+| LSA | `RunAsPPL=1`, `LimitBlankPasswordUse=1`, `restrictanonymous=1`, `restrictanonymoussam=1`, `everyoneincludesanonymous=0`, `disabledomaincreds=1`, `auditbaseobjects=1`, `fullprivilegeauditing=1`, LSASS `AuditLevel=8`, WDigest `UseLogonCredential=0` (STIG) |
+| Anonymous / LM / NTLM (STIG) | `RestrictNullSessAccess=1`, `RestrictRemoteSAM="O:BAG:BAD:(A;;RC;;;BA)"` (REG_SZ), `NoLMHash=1`, `LmCompatibilityLevel=5`, `allownullsessionfallback=0`, `NTLMMinClientSec=0x20080000`, `NTLMMinServerSec=0x20080000`, pku2u `AllowOnlineID=0` |
+| Domain protocols (STIG) | Netlogon `RequireStrongKey=1`, `LDAPClientIntegrity=1`, Kerberos `SupportedEncryptionTypes=0x7ffffff8` (AES only) |
+| Memory | `ClearPageFileAtShutdown=1`, `CrashDumpEnabled=0`, SEHOP `DisableExceptionChainValidation=0` (STIG) |
 | Removable media | `AllocateCDRoms=1`, `AllocateFloppies=1` |
 | SMB | `EnablePlainTextPassword=0` |
 | Explorer | `Hidden=1`, `ShowSuperHidden=1` — show hidden and system files, so a later manual sweep can see them |
 | Browser | SmartScreen `EnabledV9=1`, `DisablePasswordCaching=1`, `WarnonBadCertRecving=1`, `WarnOnPostRedirect=1`, `DoNotTrack=1` |
-| WinRM | `AllowRemoteShellAccess=0` |
+| Windows Installer (STIG) | `AlwaysInstallElevated=0`, `EnableUserControl=0`, `SafeForScripting=0` |
+| WinRM | `AllowRemoteShellAccess=0` (README-gated, below); `AllowUnencryptedTraffic=0` and `AllowBasic=0` on service and client; service `DisableRunAs=1`, client `AllowDigest=0` (STIG) |
 
 Several overlap with the audit-policy task deliberately. Both are idempotent, and
 running either alone should leave the machine in the hardened state.
+
+**README-gated.** `readme_gate` skips two sets of rows, by value name.
+`REMOTE_DESKTOP_VALUES` (`fDenyTSConnections`, `AllowTSConnections`) is skipped
+when the README calls Remote Desktop critical, and `WINRM_SHELL_VALUES`
+(`AllowRemoteShellAccess`) when it calls WinRM critical, under any spelling
+`readme_services` resolves to `WinRM`. Each skipped row goes into the ledger as
+Skipped with the reason. Without a README, both apply. Denying the service while
+service management keeps it running would leave it up with every connection
+refused.
+
+**Not README-gated.** The anonymous-access, LM/NTLM, domain-protocol, Remote
+Assistance and WinRM authentication rows apply whatever the README says:
+
+- Most are already the Windows 11 defaults and only undo a weakened value.
+- `LmCompatibilityLevel=5` only adds refusing LM/NTLMv1 replies (Windows 11
+  already sends only NTLMv2), which no client since Vista, and no Samba or
+  FreeRDP at its defaults, sends.
+- The NTLM minimums add NTLMv2 session security to the 128-bit default.
+- None of them stops SMB or RDP, and CyberPatriot scores locally.
+- SMB signing is already required ungated by Audit Policy and Group Policy
+  (§4.15).
+- Remote Assistance (`fAllowToGetHelp`, both keys) is not Remote Desktop: it is
+  not in `REMOTE_DESKTOP_VALUES`, so it is turned off even when the README
+  requires RDP.
+- The WinRM rows (no Basic, no cleartext, no stored RunAs credentials, no client
+  Digest) change how WinRM authenticates, not whether it runs. Only
+  `AllowRemoteShellAccess`, which refuses remote shells outright, is
+  README-gated.
+
+**Domain controllers.** `ProductType` is read once per run as
+`DomainController`, `NotDomainController` or `Unknown`.
+
+- On a DC, `RestrictRemoteSAM` (DISA scopes it to member servers,
+  WN22-MS-000060) and Kerberos AES-only (RC4-only accounts would stop getting
+  tickets) are skipped and recorded as Skipped.
+- When `ProductType` can't be read, those rows are skipped too, not written as
+  for a workstation.
+- Off a DC, every row applies as written.
 
 **Windows features disabled:** Telnet client and server, TFTP, all three SMB1
 features, and PowerShell v2 (`MicrosoftWindowsPowerShellV2`,
@@ -1055,6 +1289,15 @@ item (`fsmgmt.msc`). Anything else is a file-sharing exposure.
 **Allowed:** `ADMIN$`, `C$`, `IPC$`. Everything else is deleted with
 `net share <name> /delete /y`.
 
+**Domain controllers.** The role comes from `registry_ops::domain_role()` (see
+§ registry_ops). On a DC, `NETLOGON` and `SYSVOL` are allowed. When
+`ProductType` can't be read they are never removed: they are reported as "left
+in place" and recorded as Skipped, and `verify` doesn't pass while any is held.
+Off a DC they are removed like any other share.
+
+> The old check treated an unreadable `ProductType` as "not a DC" and would have
+> deleted `NETLOGON` and `SYSVOL` from a domain controller.
+
 > The `/y` answers "There are open files ... force them closed? (Y/N)", which the
 > command asks when the share is in use. Without it the command waits on a
 > keypress that never arrives.
@@ -1153,6 +1396,7 @@ What it sets:
 | `dontdisplaylastusername` | 1 | Don't show the last user on the logon screen |
 | `DisableCAD` | 0 | Ctrl+Alt+Del **is** required |
 | `restrictanonymous` | 1 | Restrict anonymous enumeration |
+| `LSAAnonymousNameLookup` (secedit `[System Access]`) | 0 | Anonymous SID/Name translation off (WN11-SO-000140) |
 | `SharedAccess` start type | disabled | ICS off, via `sc config` |
 | Workstation `RequireSecuritySignature` | 1 | SMB client signing (always) |
 | Server `RequireSecuritySignature` | 1 | SMB server signing (always) |
@@ -1172,6 +1416,124 @@ Two details worth carrying over:
 > Not just that it exists. These checks previously only asserted that `reg query`
 > exited 0, which is true whenever the value is *present* — so a setting left at
 > the wrong value verified as correct.
+
+---
+
+### 4.16 Backdoor Listeners (Linux)
+
+`rust/crates/linux/src/tasks/backdoor_listeners.rs` · `--backdoors` · Linux only
+
+Finds processes listening on a network port that are backdoors, and removes
+them. Added for the CP18 Training Round 2 keys: Ubuntu 22 planted
+`nc.traditional -l -p 1337` started from `/etc/crontab` (5 pts), and Mint 21
+planted `/usr/share/zod/kneelB4zod.py` listening on 1337 (6 pts).
+
+**Detection.** `ss -Htlnup` gives each listener's pid. `/proc/<pid>/exe`,
+`cmdline`, `cwd` and `cgroup` give the program, its script and its unit. A
+listener is a backdoor when:
+
+- **(a)** the program is a raw listener: `nc`, `nc.traditional`, `nc.openbsd`,
+  `ncat`, `netcat`, `socat`;
+- **(b)** the program is an interpreter (`python*`, `perl`, `ruby`, `php*`,
+  `node`, `bash`, `sh`, `dash`) running a script file that no package owns; or
+- **(c)** the program itself is not owned by any package, outside
+  `/opt/CyberPatriot`, `/snap` and `/usr/local/lib/node_modules`.
+
+The port number is never a reason. `sshd`, the scoring engine and any unit the
+README marks critical (or that is on the never-disable list) are exempt before
+classification.
+
+**Package ownership is three-state:** owned, not owned, or unknown. `dpkg -S`
+answers "not owned" only with exit 1 and "no path found matching pattern". Every
+other failure is unknown. The scan first probes `dpkg -S /usr/bin/dpkg`. If that
+fails, the package database can't be trusted, so only rule (a) applies, nothing
+is deleted, and the run says so. A failed lookup must never read as "not owned",
+or a broken dpkg would make every service look like a backdoor.
+
+**Actions (real run only, each through `remediation::apply`):**
+
+1. Kill the process (TERM, then KILL after 3 s), proving `/proc/<pid>` is gone.
+2. Delete the script or binary only when it is *not owned* and outside the
+   system binary directories (`/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`,
+   `/usr/lib`, `/lib`, `/usr/libexec`). A package-owned `nc.traditional` is left
+   for Software Management to purge.
+3. Comment out cron lines that start it (prefix `# disabled by pinnacle: `).
+4. Stop, disable and mask its systemd unit, only if the unit file is under
+   `/etc/systemd/system/` and not owned by a package.
+
+The task reminds the competitor to answer forensics questions first. Mint's
+Forensics Question 1 asked for the backdoor's directory.
+
+**Verify** re-scans and passes only when no backdoor remains.
+
+---
+
+### 4.17 Changes for the CP18 Training Round 2 keys
+
+Version 1.24.0 closed the gaps the four CP18 Training Round 2 answer keys
+exposed (Ubuntu 22, Mint 21, Windows 11, Server 2019; the list is in
+`docs/TASK_ANALYSIS.md`). Each change is pinned by an answer-key test in
+`crates/*/tests/answer_key_*_training2.rs`.
+
+**Linux**
+
+- *Password Policy:* after the last `pam-auth-update`, `nullok` is stripped from
+  the `pam_unix` lines, and `minlen` goes on the `pam_pwquality` and `pam_unix`
+  lines and `remember` on `pam_unix`. `pam-auth-update` regenerates the files
+  without them, so the order matters. Checkers read the PAM line, not only
+  `pwquality.conf`.
+- *Account Permissions:* root is locked when its password is blank. Minimum
+  password age is 2 days (`PASS_MIN_DAYS` and `chage -m`). The key requires 1–3.
+- *User Management:* README group requirements are applied. A missing group is
+  created and the named members are added, without removing anyone else. Admin
+  groups stay with the admin logic. An account with uid 1–999, a login shell and
+  a home under `/home/` that isn't a system account is treated as a person, so an
+  unauthorised user hidden below uid 1000 is removed.
+- *Security Hardening:* `/etc/sysctl.conf` is read after `sysctl.d` (and
+  `99-sysctl.conf` sorts after `99-pinnacle.conf`), so contrary active lines there
+  and in other `sysctl.d` files are rewritten, and settings load with
+  `sysctl --system`. sshd keeps the *first* value it reads, so the drop-in is now
+  `00-pinnacle.conf` (the legacy `99-` file is removed). Contrary global lines in
+  `sshd_config` and other drop-ins are rewritten, `Match` blocks are left alone
+  and reported, and `sshd -t` failure rolls everything back. Apache gets
+  `ServerSignature Off` and `ServerTokens Prod`.
+- *Prohibited Media:* a curated list of hacking-tool names, matched on word
+  boundaries, finds archives, scripts and executables, also under `/usr/games`
+  and `/usr/local`. Package-owned files and README-required software are skipped.
+  Data directories of README-critical vsftpd, Samba, Apache and nginx are
+  report-only. Mint penalised deleting files from the public FTP directory.
+- *Software Updates:* on Linux Mint, Update Manager's automatic updates are turned
+  on with `mintupdate-automation upgrade enable`, the same command its Preferences
+  switch runs. That sets the flag file
+  `/var/lib/linuxmint/mintupdate-automatic-upgrades-enabled` and the
+  `mintupdate-automation-upgrade.timer`.
+- *Tables:* `aisleriot`, `doona` and `xprobe` are always prohibited. README
+  "X2Go" maps to `x2goserver`.
+
+**Windows**
+
+- *Password Policy:* a lockout threshold of 1–4 is non-compliant and is raised to
+  5. Both Windows keys penalise thresholds under 5.
+- *Security Hardening:* WinRM Service and Client policies refuse unencrypted
+  traffic and basic authentication (`AllowUnencryptedTraffic=0`, `AllowBasic=0`).
+  `httpd.conf` is found (`C:\Apache24`, XAMPP, Program Files, or an Apache
+  service's `ImagePath`) and given `ServerSignature Off` and `ServerTokens Prod`.
+  A backup is made first, and the service restarts only if it was running.
+- *Shared Folders Audit:* on a domain controller (`ProductType` `LanmanNt`),
+  `NETLOGON` and `SYSVOL` are allowed; when `ProductType` can't be read they're
+  left in place and reported.
+- *Software Management:* BitTorrent, uTorrent, Burp Suite, Nmap and Wireshark are
+  prohibited by default, and a README that requires one keeps it. Windows 11
+  requires Wireshark; Server 2019 scores its removal. When a prohibited program
+  has no uninstall entry, matching top-level Program Files folders and desktop or
+  Start Menu shortcuts are removed. A deny-list protects Windows, Microsoft and
+  CyberPatriot folders.
+- *Software Updates:* apps Chocolatey did not install (Chrome, Notepad++,
+  Firefox) are version-checked with `choco search` and upgraded in place. The
+  install location is read before and after, and a move is reported in red,
+  because "not installed at the default location" is a penalty.
+- *Prohibited Media:* `brutus`, `pyrdp` and `darknet` patterns. Files matching
+  README-required software are never flagged by a pattern.
 
 ---
 
@@ -1208,11 +1570,34 @@ terminates a shortcut that points at itself.
 - `.url` is parsed as INI (the `URL=` key), needing no shell interop, which is
   why it is unit-testable.
 - `.lnk` is resolved through the `WScript.Shell` COM object.
-- A remote target is downloaded to `%TEMP%\pinnaclecypat_readme.html`. **The URL
-  is read from the shortcut at run time and never hard-coded** — it is unique per
-  image and changes every competition.
+- A remote target is downloaded into a private directory the run creates under
+  the temp directory (`pinnaclecypat-<random>\readme-<n>.html`). The directory
+  is created exclusively, with an unpredictable name (0700 on Linux; on Windows
+  an owner-only, protected access list: the run's account is owner and sole
+  grantee, and nothing is inherited from the temp folder), and an existing file
+  or symlink under a candidate name is skipped, never followed. The directory is
+  checked again before each use (still a plain directory, the same one, 0700 and
+  the same owner on Linux; on Windows still owned by the run's account with only
+  that access list). If it changed, the run warns and makes a new one instead of
+  writing into it. The secedit export and template use the same directory. The
+  Windows guard is `pinnacle_windows::native::private_dir`, installed at startup
+  from `Platform::PRIVATE_DIR` (a test in each binary's `main.rs` fails if
+  `main` stops installing it before the app starts); a directory that fails the
+  check right after creation is removed and the download or secedit read fails
+  closed. The old fixed `/tmp/pinnaclecypat_readme.html` let any local user
+  choose the README a root run trusted. **The URL is read from the shortcut at
+  run time and never hard-coded** — it is unique per image and changes every
+  competition.
 - Files are read leniently: UTF-16 LE/BE and UTF-8 BOMs are all handled, because
   Windows tools routinely write UTF-16.
+- Shortcuts come from every user's desktop, which any local user can write, so
+  they are read through `bounded_read`. A stat of the path comes first, and
+  anything that isn't a regular file (a FIFO, device or directory, or a symlink
+  to one) is refused without being opened. A FIFO there once hung discovery and
+  a `/dev/zero` link could exhaust memory. Only a regular file of at most 64 KiB
+  is opened, non-blocking, and checked again on the handle. The README document
+  is capped at 16 MiB. Over the cap is refused, never truncated, because a
+  cut-off README can lose authorised users.
 
 **Wildcard expansion** enumerates the starred position only.
 
@@ -1522,6 +1907,30 @@ Both return **the reason on failure** rather than a bare boolean, because
 `RegistryOps` also exposes `ParseRegDword`, shared by the fallback and the tests
 so the two cannot drift.
 
+`RegistryOps.read_value` returns a typed `RegState` (`Absent`, `Dword`, `Sz`,
+`MultiSz`, `Other`). `Absent` is an answer; `None` means the value could not be
+read. The native path can tell the two apart, but reg.exe's exit code cannot, so
+the fallback reports a failed query as `None`. The REG_SZ/REG_MULTI_SZ codec and
+the `reg query` parser are pure functions tested on Linux, and the native path
+calls them, so the tested code is the code that runs. A `RegState` displays
+exactly like the matching table `RegValue`, so the ledger shows them side by
+side; compliance compares the decoded values, because the display does not
+escape quotes.
+
+`set_string_because`, `set_multi_string_because` and
+`apply_setting(&RegistrySetting)` prove REG_SZ and REG_MULTI_SZ writes by
+reading them back typed. A value of the wrong type (an old REG_DWORD 0 where a
+REG_MULTI_SZ belongs) or an absent value is rewritten. DWORD rows still use
+`set_dword_because`, so their ledger text is unchanged. The reg.exe fallback
+refuses data it cannot quote (a double quote, or an empty, NUL or `\0` item in
+a multi-string) rather than writing a wrong value.
+
+`domain_role()` reads `ProductType` through `read_value`, and the pure
+`domain_role_from` decides. Unknown (unreadable, absent, wrong type,
+unrecognised) is never treated as "not a DC". `apply_setting_for(setting,
+role)` resolves a row with `RegistrySetting::plan_for` and records any skip
+with `remediation::record_skipped`.
+
 `ServiceOps` exposes a `ServiceState` enum — `Absent`, `Stopped`, `Running`,
 `Other` — where `Absent` is explicitly *not* a failure: a service that is not
 installed is already in the state the caller wanted.
@@ -1555,8 +1964,8 @@ and nothing else, so there is no banner to skip and no localised text to match.
 
 `rust/crates/windows/src/knowledge.rs`
 
-Everything the tool knows about Windows as *data* rather than logic: the 42
-hardening registry settings, the Windows features worth disabling, the display
+Everything the tool knows about Windows as *data* rather than logic: the 66
+hardening registry settings (`RegistrySetting` rows with a typed `RegValue`; a row can say what it does on a domain controller (same, skip, or another value), and a test proves every row applies unchanged off a DC), the Windows features worth disabling, the display
 names a README might use for a service, the Chocolatey package for a given
 program, the software prohibited by default, and the registry values that turn
 Remote Desktop off.
@@ -1575,10 +1984,13 @@ second copy is a second thing to keep right.
 **The tables are tested, which is the other reason to centralise them.** A table
 is the one kind of code where a typo compiles perfectly. The checks: no registry
 value set twice, every row applicable (hive-qualified path, non-empty
-description, a value that parses as a DWORD), every name in the Remote Desktop
-skip list actually present in the settings table, no display name mapping to two
+description, data that reg.exe can carry and that reads back exactly as
+written, for REG_DWORD, REG_SZ or REG_MULTI_SZ), every name in the Remote
+Desktop skip list actually present in the settings table, no display name mapping to two
 services, no package name mapping to two ids, package ids shaped like Chocolatey
-ids, and every default prohibition having a package id.
+ids, and every default prohibition having a package id. Every registry row is also
+pinned by an insta snapshot (`src/snapshots/…registry_settings.snap`), so a table
+edit is a reviewed diff.
 
 > The last one failed the moment it was written. `ALWAYS_PROHIBITED` lists
 > Python, CCleaner and Jellyfin; only Python had a package id. The update step
@@ -1711,6 +2123,7 @@ tests run on a Linux dev box.
 | `NativeInstalledSoftware` | `wmic product get name` | uninstall keys | Four hives (HKLM/HKCU × 64-bit/WOW). Returns `null` only if *nothing* could be read, so an empty machine stays distinguishable from a failure |
 | `NativeRegistry` | `reg.exe` | Registry API | **Opens the 64-bit view explicitly** |
 | `NativeServices` | `sc.exe`, `net start/stop` | SCM | Enumerates and stops dependents explicitly, so nothing prompts; 30-second stop timeout |
+| `native::user_rights` | `secedit [Privilege Rights]`, `ntrights` | advapi32 LSA | `LsaEnumerateAccountsWithUserRight` / `LsaAdd`/`LsaRemoveAccountRights`, SIDs resolved with `LookupAccountSidW`. An empty right (`STATUS_NO_MORE_ENTRIES`) reads as `(none)`, not a failure. A failed lookup is kept apart from an orphaned SID |
 
 Two of those deserve their own note:
 
@@ -1921,7 +2334,8 @@ actually went wrong.
 |---|---|
 | **Bare launch does nothing destructive** | "No task flag" used to mean "run every task", so double-clicking the executable began a full destructive run. It now opens a front end (the GUI or the web UI), or prints help. |
 | **Unknown arguments are rejected (exit 2)** | Combined with the above, a typo — or `--help`, which was not a flag — started that same run. |
-| **Empty authorised set aborts user deletion** | A README that failed to parse would otherwise delete every account on the image. |
+| **Empty authorised set aborts user deletion and admin demotion** | A README that failed to parse would otherwise delete every account, or strip every administrator, on the image. Both platforms; an empty administrator set also refuses deletion. Recorded as Skipped in the ledger and the task fails. |
+| **Unreadable ProductType is not "not a DC"** | Domain-controller-sensitive registry rows (RestrictRemoteSAM, Kerberos AES-only, NullSessionPipes) are left alone and recorded as Skipped, because the member value can break a DC and the DC value opens anonymous pipes on a workstation. The Shared Folders Audit likewise never removes `NETLOGON`/`SYSVOL` (left in place, recorded as Skipped). |
 | **Critical ∩ prohibited = ∅** | Enforced in the parser *and* when the service lists are built. Disabling a scored critical service is the costliest available mistake. |
 | **CCS Client is never stopped** | Special-cased by name in the parser and the service-name map. It is the scoring engine. |
 | **The primary `(you)` account keeps its password** | READMEs state plainly that changing it can lock you out of the machine. |
@@ -1960,7 +2374,7 @@ committing; `check.ps1` is the same on Windows.
 
 ```bash
 cd rust
-cargo test --workspace                  # 395 tests
+cargo test --workspace                  # 1089 tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 cargo build --release -p pinnacle-cypat

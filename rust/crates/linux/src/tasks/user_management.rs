@@ -18,6 +18,10 @@
 //! would be every account on the image. Reporting success having deleted the
 //! machine's users is far worse than doing nothing.
 //!
+//! A README that *parses* to no accounts, or to no administrators, is refused
+//! the same way, and the task fails so the run summary shows it. Every README
+//! names an administrator, so an empty set means the parse failed.
+//!
 //! Removed accounts keep their home directories. An unauthorised account's home
 //! is often where the answer to a forensics question is, and deleting it
 //! destroys evidence for a point the tool cannot score anyway.
@@ -25,6 +29,7 @@
 use std::collections::HashSet;
 
 use pinnacle_core::models::{ReadmeData, SystemInfo, TaskResult};
+use pinnacle_core::remediation;
 use pinnacle_core::task::Task;
 use pinnacle_core::{impl_task_meta, ui};
 
@@ -221,6 +226,58 @@ pub fn authorised_from(readme: &ReadmeData) -> Authorised {
     }
 }
 
+/// One step of applying a README group requirement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupAction {
+    /// Create the group; it is not in `/etc/group`.
+    Create(String),
+    /// Add the member to the group (additively).
+    AddMember { group: String, user: String },
+}
+
+/// What has to happen for the README's group requirements to hold.
+///
+/// Pure: `existing_groups` is the group names on the machine, and `users` the
+/// accounts that exist *or will exist by then* (created earlier in the run).
+/// Admin groups are skipped, since the admin logic owns them. Names that
+/// would not be safe command-line arguments are skipped, and members are only
+/// added when the account exists. Additive only: nothing is ever removed.
+pub fn group_actions(
+    readme: &ReadmeData,
+    existing_groups: &[String],
+    users: &HashSet<String>,
+) -> Vec<GroupAction> {
+    let mut actions = Vec::new();
+    for requirement in &readme.group_requirements {
+        let group = requirement.group_name.trim();
+        if !user_ops::is_valid_name(group)
+            || ADMIN_GROUPS.iter().any(|a| a.eq_ignore_ascii_case(group))
+        {
+            continue;
+        }
+        let members: Vec<&String> = requirement
+            .members
+            .iter()
+            .filter(|m| user_ops::is_valid_name(m) && users.contains(&m.to_lowercase()))
+            .collect();
+        let exists = existing_groups.iter().any(|g| g == group);
+        if !exists && !members.is_empty() {
+            actions.push(GroupAction::Create(group.to_string()));
+        }
+        // The group is only worth creating if someone can go in it; a requirement
+        // with no existing members creates nothing.
+        if exists || !members.is_empty() {
+            for user in members {
+                actions.push(GroupAction::AddMember {
+                    group: group.to_string(),
+                    user: user.clone(),
+                });
+            }
+        }
+    }
+    actions
+}
+
 /// Accounts on the machine that the README does not authorise.
 ///
 /// System accounts are excluded twice over - by uid and by name - because
@@ -228,7 +285,9 @@ pub fn authorised_from(readme: &ReadmeData) -> Authorised {
 pub fn unauthorised(present: &[user_ops::Account], authorised: &HashSet<String>) -> Vec<String> {
     present
         .iter()
-        .filter(|a| a.is_human())
+        // Includes accounts hiding below uid 1000 with a login shell and a home
+        // under /home (Mint 21 Training 2's `liv`); see `is_hidden_human`.
+        .filter(|a| a.is_person())
         .filter(|a| !authorised.contains(&a.name.to_lowercase()))
         .filter(|a| {
             !SYSTEM_ACCOUNTS
@@ -237,6 +296,44 @@ pub fn unauthorised(present: &[user_ops::Account], authorised: &HashSet<String>)
         })
         .map(|a| a.name.clone())
         .collect()
+}
+
+/// Accounts to delete, or `None` when the README authorised nobody or named
+/// no administrators.
+///
+/// Every README lists at least one administrator, so an empty set means the
+/// parse failed, even if users parsed. Acting on it would delete every person
+/// on the image, the competitor's own administrator account included.
+pub fn accounts_to_remove(
+    present: &[user_ops::Account],
+    authorised: &HashSet<String>,
+    admins: &HashSet<String>,
+) -> Option<Vec<String>> {
+    if authorised.is_empty() || admins.is_empty() {
+        return None;
+    }
+    Some(unauthorised(present, authorised))
+}
+
+/// Admin-group members to demote, or `None` when the README named no
+/// administrators.
+///
+/// An empty set means the parse failed; acting on it would strip every
+/// administrator on the image. `root` is never demoted.
+pub fn admins_to_demote(
+    current_admins: &[String],
+    admins: &HashSet<String>,
+) -> Option<Vec<String>> {
+    if admins.is_empty() {
+        return None;
+    }
+    Some(
+        current_admins
+            .iter()
+            .filter(|a| !admins.contains(&a.to_lowercase()) && *a != "root")
+            .cloned()
+            .collect(),
+    )
 }
 
 #[async_trait]
@@ -281,9 +378,14 @@ impl Task for UserManagementTask {
 
         let plan = authorised_from(&readme);
         let present = user_ops::accounts().await;
-        let surplus = unauthorised(&present, &plan.everyone);
+        let removal = accounts_to_remove(&present, &plan.everyone, &plan.admins);
+        let refuse_removal = removal.is_none();
+        let surplus = removal.unwrap_or_default();
         let group = admin_group().await;
         let current_admins = user_ops::administrators().await;
+        let demotion = admins_to_demote(&current_admins, &plan.admins);
+        let refuse_demotion = demotion.is_none();
+        let demote = demotion.unwrap_or_default();
 
         let missing: Vec<&String> = plan
             .to_create
@@ -298,18 +400,57 @@ impl Task for UserManagementTask {
             .filter(|name| present.iter().any(|a| a.name.eq_ignore_ascii_case(name)))
             .collect();
 
+        // Users that exist now or will once the missing ones are created.
+        let mut known_users: HashSet<String> =
+            present.iter().map(|a| a.name.to_lowercase()).collect();
+        known_users.extend(missing.iter().map(|u| u.to_lowercase()));
+        let group_text = tokio::fs::read_to_string("/etc/group")
+            .await
+            .unwrap_or_default();
+        let existing_groups: Vec<String> = user_ops::parse_group(&group_text)
+            .into_iter()
+            .map(|(g, _, _)| g)
+            .collect();
+        let group_plan = group_actions(&readme, &existing_groups, &known_users);
+
         result.items_attempted =
-            (surplus.len() + missing.len() + plan.admins.len() + weak.len()) as i32;
+            (surplus.len() + missing.len() + plan.admins.len() + weak.len() + group_plan.len())
+                as i32;
 
         if self.dry_run {
             for user in &missing {
                 ui::markup_line(&format!("[cyan]Would create: {}[/]", ui::escape(user)));
+            }
+            for action in &group_plan {
+                match action {
+                    GroupAction::Create(group) => ui::markup_line(&format!(
+                        "[cyan]Would create group: {}[/]",
+                        ui::escape(group)
+                    )),
+                    GroupAction::AddMember { group, user } => ui::markup_line(&format!(
+                        "[cyan]Would add {} to group {}[/]",
+                        ui::escape(user),
+                        ui::escape(group)
+                    )),
+                }
             }
             for user in &surplus {
                 ui::markup_line(&format!(
                     "[cyan]Would remove: {} [dim](keeping the home directory)[/][/]",
                     ui::escape(user)
                 ));
+            }
+            if refuse_removal {
+                ui::markup_line(
+                    "[yellow]⚠ Would remove nobody: the README's administrator or user list parsed \
+                     empty, which means it failed to parse.[/]",
+                );
+            }
+            if refuse_demotion {
+                ui::markup_line(
+                    "[yellow]⚠ Would remove nobody's administrative rights: the README named no \
+                     administrators, which means it failed to parse.[/]",
+                );
             }
             for user in &weak {
                 ui::markup_line(&format!(
@@ -319,10 +460,12 @@ impl Task for UserManagementTask {
                 ));
             }
             result.message = format!(
-                "DRY RUN: would create {}, remove {} and reset {} passwords.",
+                "DRY RUN: would create {}, remove {} and reset {} passwords, and apply {} \
+                 group changes.",
                 missing.len(),
                 surplus.len(),
-                weak.len()
+                weak.len(),
+                group_plan.len()
             );
             return result;
         }
@@ -347,6 +490,45 @@ impl Task for UserManagementTask {
             }
         }
 
+        // The README's own groups, after the accounts exist and before anyone
+        // is removed. Additive: a member the README did not name is never taken
+        // out of a group.
+        for action in &group_plan {
+            let outcome = match action {
+                GroupAction::Create(group) => {
+                    user_ops::create_group(group, "the README asks for this group").await
+                }
+                GroupAction::AddMember { group, user } => {
+                    // A group whose creation failed cannot take members.
+                    if user_ops::group_exists(group).await {
+                        user_ops::add_to_group(user, group, "the README names them in this group")
+                            .await
+                    } else {
+                        Err(format!("group {group} does not exist"))
+                    }
+                }
+            };
+            match outcome {
+                Ok(()) => {
+                    result.items_succeeded += 1;
+                    let line = match action {
+                        GroupAction::Create(group) => {
+                            format!("✓ Created group: {}", ui::escape(group))
+                        }
+                        GroupAction::AddMember { group, user } => {
+                            format!(
+                                "✓ Added {} to group {}",
+                                ui::escape(user),
+                                ui::escape(group)
+                            )
+                        }
+                    };
+                    ui::markup_line(&format!("[green]{line}[/]"));
+                }
+                Err(e) => failures.push(format!("{action:?}: {e}")),
+            }
+        }
+
         // Administrative rights, in both directions.
         for admin in &plan.admins {
             if !user_ops::exists(admin).await {
@@ -361,10 +543,18 @@ impl Task for UserManagementTask {
                 result.items_succeeded += 1;
             }
         }
-        for admin in &current_admins {
-            if plan.admins.contains(&admin.to_lowercase()) || admin == "root" {
-                continue;
-            }
+        if refuse_demotion {
+            ui::markup_line(
+                "[yellow]⚠ Removing nobody's administrative rights: the README named no \
+                 administrators, which means it failed to parse.[/]",
+            );
+            remediation::record_skipped(
+                &format!("group {group}"),
+                "remove members the README does not list as administrators",
+                "the README named no administrators, so it most likely failed to parse",
+            );
+        }
+        for admin in &demote {
             if let Err(e) = user_ops::remove_from_group(
                 admin,
                 group,
@@ -405,6 +595,17 @@ impl Task for UserManagementTask {
             }
         }
 
+        if refuse_removal {
+            ui::markup_line(
+                "[yellow]⚠ Removing nobody: the README's administrator or user list parsed \
+                 empty, which means it failed to parse.[/]",
+            );
+            remediation::record_skipped(
+                "user accounts",
+                "remove accounts the README does not list",
+                "the README named no authorised administrators or accounts, so it most likely failed to parse",
+            );
+        }
         for user in &surplus {
             match user_ops::delete(user, "the README does not list this account").await {
                 Ok(()) => {
@@ -420,11 +621,30 @@ impl Task for UserManagementTask {
 
         result.success = failures.is_empty();
         result.message = format!(
-            "Created {}, removed {}, reset {} passwords, corrected administrative rights.",
+            "Created {}, removed {}, reset {} passwords, applied {} group changes, corrected \
+             administrative rights.",
             missing.len(),
             surplus.len(),
-            weak.len()
+            weak.len(),
+            group_plan.len()
         );
+        if refuse_removal || refuse_demotion {
+            // A broken parse must be visible in the run summary, not a quiet skip.
+            result.success = false;
+            let mut what = Vec::new();
+            if refuse_removal {
+                what.push("remove accounts");
+            }
+            if refuse_demotion {
+                what.push("demote administrators");
+            }
+            result.message.push_str(&format!(
+                " Refused to {}: the README's administrator or user list parsed empty, so it \
+                 most likely failed to parse - check it with --parse-readme.",
+                what.join(" or ")
+            ));
+            failures.push("the README's administrator or user list parsed empty".to_string());
+        }
         if !failures.is_empty() {
             result.error_details = Some(failures.join("; "));
         }
@@ -554,6 +774,97 @@ mod tests {
         assert_eq!(unauthorised(&present, &authorised), ["mallory"]);
     }
 
+    /// Mint 21 Training 2: a person hiding at uid 999 is unauthorised unless the
+    /// README names them, and daemons are still never touched.
+    #[test]
+    fn a_hidden_human_is_unauthorised_but_daemons_are_not() {
+        let mut liv = account("liv", 999);
+        liv.home = "/home/liv".to_string();
+        let mut syslog = account("syslog", 104);
+        syslog.shell = "/usr/sbin/nologin".to_string();
+        syslog.home = "/home/syslog".to_string();
+        let mut daemon = account("daemon", 1);
+        daemon.shell = "/usr/sbin/nologin".to_string();
+        daemon.home = "/usr/sbin".to_string();
+        let present = vec![liv, syslog, daemon, account("www-data", 33)];
+        let authorised: HashSet<String> = ["alice".to_string()].into_iter().collect();
+        assert_eq!(unauthorised(&present, &authorised), ["liv"]);
+
+        let named: HashSet<String> = ["liv".to_string()].into_iter().collect();
+        assert!(unauthorised(&present, &named).is_empty());
+    }
+
+    fn requirement(group: &str, members: &[&str]) -> GroupRequirement {
+        GroupRequirement {
+            group_name: group.to_string(),
+            members: members.iter().map(|m| m.to_string()).collect(),
+        }
+    }
+
+    fn set(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    /// CP18 Mint 21 Training 2: create "spider" and add four people.
+    #[test]
+    fn a_missing_group_is_created_then_its_members_are_added() {
+        let readme = ReadmeData {
+            group_requirements: vec![requirement("spider", &["may", "peni", "ghost"])],
+            ..Default::default()
+        };
+        let actions = group_actions(
+            &readme,
+            &["sudo".to_string()],
+            &set(&["may", "peni", "stan"]),
+        );
+        assert_eq!(
+            actions,
+            [
+                GroupAction::Create("spider".to_string()),
+                GroupAction::AddMember {
+                    group: "spider".to_string(),
+                    user: "may".to_string()
+                },
+                GroupAction::AddMember {
+                    group: "spider".to_string(),
+                    user: "peni".to_string()
+                },
+            ],
+            "ghost does not exist and is not added"
+        );
+    }
+
+    /// CP19 candace -> firesidegirls (8 pts): the group exists, so only the add.
+    #[test]
+    fn an_existing_group_only_gets_its_members() {
+        let readme = ReadmeData {
+            group_requirements: vec![requirement("firesidegirls", &["candace"])],
+            ..Default::default()
+        };
+        let actions = group_actions(&readme, &["firesidegirls".to_string()], &set(&["candace"]));
+        assert_eq!(
+            actions,
+            [GroupAction::AddMember {
+                group: "firesidegirls".to_string(),
+                user: "candace".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn admin_groups_and_unsafe_names_are_left_alone() {
+        let readme = ReadmeData {
+            group_requirements: vec![
+                requirement("sudo", &["erin"]),
+                requirement("Admin", &["erin"]),
+                requirement("bad name; reboot", &["erin"]),
+                requirement("ok", &["x;y"]),
+            ],
+            ..Default::default()
+        };
+        assert!(group_actions(&readme, &[], &set(&["erin", "x;y"])).is_empty());
+    }
+
     #[test]
     fn authorisation_is_case_insensitive() {
         let present = vec![account("Alice", 1000)];
@@ -664,5 +975,61 @@ mod tests {
         assert!(plan.everyone.is_empty());
         let present = vec![account("root", 0), account("www-data", 33)];
         assert!(unauthorised(&present, &plan.everyone).is_empty());
+    }
+
+    #[test]
+    fn an_empty_authorised_set_removes_nobody() {
+        let present = vec![
+            account("alice", 1000),
+            account("bob", 1001),
+            account("root", 0),
+        ];
+        assert_eq!(
+            accounts_to_remove(&present, &HashSet::new(), &set(&["alice"])),
+            None
+        );
+    }
+
+    #[test]
+    fn an_empty_administrator_set_removes_nobody_even_when_users_parsed() {
+        let present = vec![account("alice", 1000), account("bob", 1001)];
+        assert_eq!(
+            accounts_to_remove(&present, &set(&["alice"]), &HashSet::new()),
+            None
+        );
+    }
+
+    #[test]
+    fn accounts_outside_a_non_empty_authorised_set_are_removed() {
+        let present = vec![
+            account("alice", 1000),
+            account("bob", 1001),
+            account("root", 0),
+        ];
+        assert_eq!(
+            accounts_to_remove(&present, &set(&["alice"]), &set(&["alice"])),
+            Some(vec!["bob".to_string()])
+        );
+    }
+
+    #[test]
+    fn an_empty_administrator_set_demotes_nobody() {
+        let current: Vec<String> = ["alice", "bob", "root"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(admins_to_demote(&current, &HashSet::new()), None);
+    }
+
+    #[test]
+    fn administrators_the_readme_does_not_name_are_demoted_but_root_never_is() {
+        let current: Vec<String> = ["Alice", "bob", "root"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            admins_to_demote(&current, &set(&["alice"])),
+            Some(vec!["bob".to_string()])
+        );
     }
 }

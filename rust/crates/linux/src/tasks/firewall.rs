@@ -23,22 +23,43 @@ use pinnacle_core::models::{SystemInfo, TaskResult};
 use pinnacle_core::task::Task;
 use pinnacle_core::{command, impl_task_meta, models::ReadmeData, remediation, ui};
 
+use crate::apt;
 use crate::readme_services;
 use async_trait::async_trait;
 
-/// Services the README may require, and the ufw application profile or port
-/// that opens them.
+/// Services the README may require, and the port that opens each. A unit with
+/// several ports has several rows. Every network unit in `SERVICE_NAME_MAP`
+/// must appear here, and a test checks it: a README-critical service with no
+/// row would be reachable on a firewall that drops its connections.
 const PORT_FOR_UNIT: &[(&str, &str)] = &[
     ("ssh.service", "22/tcp"),
     ("apache2.service", "80/tcp"),
+    ("apache2.service", "443/tcp"),
     ("nginx.service", "80/tcp"),
+    ("nginx.service", "443/tcp"),
     ("vsftpd.service", "21/tcp"),
+    ("smbd.service", "139/tcp"),
     ("smbd.service", "445/tcp"),
     ("postgresql.service", "5432/tcp"),
     ("mysql.service", "3306/tcp"),
     ("mariadb.service", "3306/tcp"),
     ("xrdp.service", "3389/tcp"),
+    ("vncserver.service", "5900/tcp"),
+    ("cups.service", "631/tcp"),
+    ("telnet.socket", "23/tcp"),
+    ("bind9.service", "53/tcp"),
+    ("bind9.service", "53/udp"),
+    ("postfix.service", "25/tcp"),
+    // NFSv4 needs only 2049. rpcbind (111) is what NFSv3 clients ask first;
+    // it is opened because SERVICE_DEPENDENCIES makes it a requirement of
+    // nfs-server, not because a README names it.
+    ("nfs-server.service", "2049/tcp"),
+    ("nfs-server.service", "2049/udp"),
+    ("rpcbind.service", "111/tcp"),
+    ("rpcbind.service", "111/udp"),
 ];
+
+const UFW_WHY: &str = "STIG UBTU-22-251010: an application firewall controls remote access";
 
 pub struct FirewallTask {
     name: String,
@@ -68,12 +89,17 @@ impl FirewallTask {
     /// a remotely administered image, and an open port 22 on a machine that is
     /// not using it costs nothing that the service being masked does not
     /// already fix.
+    ///
+    /// A unit the README's services depend on gets its ports too (rpcbind for
+    /// NFS): it is never README-critical by name, so `is_critical` alone would
+    /// leave it closed.
     pub fn ports_to_open(&self) -> Vec<&'static str> {
         let mut ports = vec!["22/tcp"];
+        let deps = readme_services::required_dependencies(self.readme_data.as_ref());
         for (unit, port) in PORT_FOR_UNIT {
-            if readme_services::is_critical(self.readme_data.as_ref(), unit)
-                && !ports.contains(port)
-            {
+            let wanted = readme_services::is_critical(self.readme_data.as_ref(), unit)
+                || deps.iter().any(|d| d.eq_ignore_ascii_case(unit));
+            if wanted && !ports.contains(port) {
                 ports.push(port);
             }
         }
@@ -96,6 +122,40 @@ pub fn is_active(status_output: &str) -> bool {
         .lines()
         .find_map(|l| l.trim().strip_prefix("Status:"))
         .is_some_and(|s| s.trim() == "active")
+}
+
+/// What to do about ufw itself before any rule is added.
+// STIG: UBTU-22-251010
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UfwPrep {
+    Present,
+    Install,
+    CannotInstall,
+}
+
+pub fn ufw_prep(ufw_present: bool, apt_available: bool) -> UfwPrep {
+    if ufw_present {
+        UfwPrep::Present
+    } else if apt_available {
+        UfwPrep::Install
+    } else {
+        UfwPrep::CannotInstall
+    }
+}
+
+/// ufw is absent and could not be installed: record it and stop.
+fn ufw_missing(mut result: TaskResult, evidence: &str) -> TaskResult {
+    result.message =
+        "ufw is not installed and could not be installed; the firewall was not changed."
+            .to_string();
+    remediation::record_finding(
+        "ufw",
+        "a host firewall is enabled and denying inbound traffic",
+        false,
+        evidence,
+    );
+    ui::markup_line("[yellow]⚠ ufw is not installed and could not be installed.[/]");
+    result
 }
 
 async fn ufw_status() -> Option<String> {
@@ -128,27 +188,56 @@ impl Task for FirewallTask {
             ..Default::default()
         };
 
-        let (available, _o, _e) = command::execute("ufw", Some("--version")).await;
-        if !available {
-            // Not a failure of this run: an image without ufw is a legitimate
-            // configuration, and installing a firewall unasked is a bigger
-            // change than this task is entitled to make.
-            result.message = "ufw is not installed; the firewall was not changed.".to_string();
-            remediation::record_finding(
-                "ufw",
-                "a host firewall is enabled and denying inbound traffic",
-                false,
-                "ufw is not installed on this image",
-            );
-            ui::markup_line(
-                "[yellow]⚠ ufw is not installed. Install it with `apt install ufw`, \
-                 then re-run this task.[/]",
-            );
-            return result;
+        let (present, _o, _e) = command::execute("ufw", Some("--version")).await;
+        // Probe apt only when ufw is missing.
+        let apt_ok = !present && apt::is_available().await;
+
+        // The old refusal to install a firewall unasked was reversed for
+        // UBTU-22-251010. Installing does not enable it (Debian ships
+        // ENABLED=no), so the allow rules still land before the enable below.
+        match ufw_prep(present, apt_ok) {
+            UfwPrep::Present => {}
+            UfwPrep::CannotInstall => {
+                // Not a failure of this run: a non-apt image is legitimate.
+                return ufw_missing(result, "ufw is not installed and apt is not available");
+            }
+            UfwPrep::Install if self.dry_run => {
+                ui::markup_line(
+                    "[cyan]Would install ufw (UBTU-22-251010), then configure it as below[/]",
+                );
+                result.items_attempted += 1;
+            }
+            UfwPrep::Install => {
+                result.items_attempted += 1;
+                if !apt::update_lists().await {
+                    ui::markup_line(
+                        "[yellow]⚠ could not refresh the package lists; trying the install \
+                         from the existing index[/]",
+                    );
+                }
+                let install = apt::install("ufw", UFW_WHY).await;
+                if let Err(e) = &install {
+                    ui::markup_line(&format!(
+                        "[red]✗ Could not install ufw: {}[/]",
+                        ui::escape(e)
+                    ));
+                }
+                let (now_present, _o, _e) = command::execute("ufw", Some("--version")).await;
+                if !now_present {
+                    result.success = false;
+                    result.error_details = Some(match install {
+                        Err(e) => e,
+                        Ok(()) => "ufw still absent after install".to_string(),
+                    });
+                    return ufw_missing(result, "ufw is not installed and the install failed");
+                }
+                result.items_succeeded += 1;
+                ui::markup_line("[green]✓ Installed ufw[/]");
+            }
         }
 
         let ports = self.ports_to_open();
-        result.items_attempted = ports.len() as i32 + 3;
+        result.items_attempted += ports.len() as i32 + 3;
 
         if self.dry_run {
             for port in &ports {
@@ -336,5 +425,71 @@ mod tests {
         assert!(!is_active(
             "ERROR: You need to be root to run this script\n"
         ));
+    }
+
+    #[test]
+    fn a_readme_that_needs_nfs_opens_nfs_and_rpcbind_ports() {
+        let mut task = FirewallTask::new();
+        task.set_readme_data(readme(&["NFS"]));
+        let ports = task.ports_to_open();
+        for p in ["2049/tcp", "2049/udp", "111/tcp", "111/udp", "22/tcp"] {
+            assert!(ports.contains(&p), "{p} missing from {ports:?}");
+        }
+    }
+
+    #[test]
+    fn rpcbind_ports_stay_closed_unless_nfs_is_required() {
+        let mut task = FirewallTask::new();
+        task.set_readme_data(readme(&["Apache"]));
+        let ports = task.ports_to_open();
+        for p in ["111/tcp", "111/udp", "2049/tcp"] {
+            assert!(!ports.contains(&p), "{p} opened without NFS: {ports:?}");
+        }
+        assert_eq!(FirewallTask::new().ports_to_open(), ["22/tcp"]);
+    }
+
+    #[test]
+    fn every_network_service_a_readme_can_name_has_a_firewall_port() {
+        let exempt = [
+            "cron.service",
+            "auditd.service",
+            "ufw.service",
+            "ccsclient.service",
+        ];
+        for (_, unit) in crate::knowledge::SERVICE_NAME_MAP {
+            if exempt.contains(unit) {
+                continue;
+            }
+            assert!(
+                PORT_FOR_UNIT.iter().any(|(u, _)| u == unit),
+                "{unit} has no firewall port row"
+            );
+        }
+        for (i, row) in PORT_FOR_UNIT.iter().enumerate() {
+            assert!(!PORT_FOR_UNIT[..i].contains(row), "duplicate row {row:?}");
+            assert!(
+                row.1.ends_with("/tcp") || row.1.ends_with("/udp"),
+                "{row:?} has no protocol"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_ufw_is_installed_when_apt_is_there() {
+        assert_eq!(ufw_prep(false, true), UfwPrep::Install);
+        assert_eq!(ufw_prep(false, false), UfwPrep::CannotInstall);
+        assert_eq!(ufw_prep(true, false), UfwPrep::Present);
+    }
+
+    /// Smoke test: on any host a dry run must return without reaching
+    /// `apt::install` or `ufw --force enable` (both sit after the dry-run
+    /// branch in `execute`).
+    #[tokio::test]
+    async fn a_dry_run_of_the_firewall_installs_and_enables_nothing() {
+        let _g = pinnacle_core::run_log::dry_run_for_test();
+        let mut task = FirewallTask::new();
+        task.set_dry_run(true);
+        let (result, _lines) = pinnacle_core::ui::capture(task.execute()).await;
+        assert!(result.success);
     }
 }

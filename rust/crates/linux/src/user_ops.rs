@@ -53,6 +53,29 @@ impl Account {
                 .any(|s| s.eq_ignore_ascii_case(&self.name))
     }
 
+    /// A person hiding below the human uid range.
+    ///
+    /// Mint 21 Training 2 plants `liv:x:999:999::/home/liv:/bin/bash`: uid 999 is
+    /// under [`FIRST_HUMAN_UID`], so [`Account::is_human`] says "package account",
+    /// yet the account has a real shell and a home under `/home/`, which no
+    /// package account has. All three must hold, and the name must not be a
+    /// known system account, so `daemon`, `www-data`, `nobody` and `syslog`
+    /// (nologin shells, homes in `/var` or `/nonexistent`) are never selected.
+    pub fn is_hidden_human(&self) -> bool {
+        (1..FIRST_HUMAN_UID).contains(&self.uid)
+            && self.can_log_in()
+            && self.home.starts_with("/home/")
+            && !SYSTEM_ACCOUNTS
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&self.name))
+    }
+
+    /// A person the README's authorised list has to account for: a normal human
+    /// account or one hiding below uid 1000.
+    pub fn is_person(&self) -> bool {
+        self.is_human() || self.is_hidden_human()
+    }
+
     /// Can this account log in at all?
     ///
     /// A shell of `nologin` or `false` is how a service account is kept out. An
@@ -123,6 +146,22 @@ pub async fn human_accounts() -> Vec<Account> {
         .into_iter()
         .filter(|a| a.is_human())
         .collect()
+}
+
+/// Is this a name safe to hand to `groupadd`, `gpasswd` or `useradd`?
+///
+/// The names come out of README prose. Anything outside the portable set
+/// (letters, digits, `_`, `-`, `.`, not starting with `-` or a digit-only
+/// string) is prose that was mistaken for a name, and it must never become an
+/// argument on a command line.
+pub fn is_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && !name.starts_with('-')
+        && !name.chars().all(|c| c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 /// Does this account exist?
@@ -219,6 +258,25 @@ pub fn classify_hash(hash: &str) -> String {
     }
 }
 
+/// Every `/etc/shadow` entry as `(name, state)`, state from [`classify_hash`].
+pub fn shadow_states(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|l| l.split_once(':'))
+        .map(|(n, rest)| {
+            (
+                n.to_string(),
+                classify_hash(rest.split(':').next().unwrap_or("")),
+            )
+        })
+        .collect()
+}
+
+/// `None` when `/etc/shadow` can't be read (run as root, that is a real fault).
+pub async fn read_shadow_states() -> Option<Vec<(String, String)>> {
+    let text = tokio::fs::read_to_string("/etc/shadow").await.ok()?;
+    Some(shadow_states(&text))
+}
+
 /// Lock an account, and prove it.
 pub async fn lock(name: &str, why: &str) -> Result<(), String> {
     remediation::apply(
@@ -237,6 +295,138 @@ pub async fn lock(name: &str, why: &str) -> Result<(), String> {
                 Ok(())
             } else {
                 Err(e.unwrap_or_else(|| format!("usermod --lock {name} failed")))
+            }
+        },
+    )
+    .await
+}
+
+/// Lock an account's password and prove it, without expiring the account.
+/// For root and service accounts: an expiry makes pam_unix's account stage
+/// reject them, which stops their cron jobs. `passwd -l` semantics.
+pub async fn lock_password(name: &str, why: &str) -> Result<(), String> {
+    if !is_valid_name(name) {
+        return Err(format!("{name:?} is not a valid account name"));
+    }
+    remediation::apply(
+        &format!("account {name}"),
+        &format!("password locked ({why})"),
+        || async { password_state(name).await },
+        |state| state == "locked",
+        &format!("usermod --lock {name}"),
+        || async {
+            let (ok, _o, e) = command::execute("usermod", Some(&format!("--lock {name}"))).await;
+            if ok {
+                Ok(())
+            } else {
+                Err(e.unwrap_or_else(|| format!("usermod --lock {name} failed")))
+            }
+        },
+    )
+    .await
+}
+
+/// The shell `usermod` gives an account that must not log in. Debian, Ubuntu
+/// and Mint path.
+pub const NOLOGIN: &str = "/usr/sbin/nologin";
+
+/// The account's shell from /etc/passwd; `Some("absent")` if no such account,
+/// `None` only if /etc/passwd can't be read.
+async fn shell_of(name: &str) -> Option<String> {
+    let text = tokio::fs::read_to_string("/etc/passwd").await.ok()?;
+    Some(
+        parse_passwd(&text)
+            .into_iter()
+            .find(|a| a.name == name)
+            .map_or_else(|| "absent".to_string(), |a| a.shell),
+    )
+}
+
+/// Set an account's login shell and prove it by reading /etc/passwd back.
+///
+/// Refuses a shell that doesn't exist, so a typo can't leave an account with a
+/// shell `login` can't start.
+pub async fn set_shell(name: &str, shell: &str, why: &str) -> Result<(), String> {
+    if !is_valid_name(name) {
+        return Err(format!("{name:?} is not a valid account name"));
+    }
+    if !std::path::Path::new(shell).exists() {
+        return Err(format!("{shell} does not exist"));
+    }
+    remediation::apply(
+        &format!("account {name}"),
+        &format!("shell is {shell} ({why})"),
+        || async { shell_of(name).await },
+        |state| state == shell,
+        &format!("usermod --shell {shell} {name}"),
+        || async {
+            let (ok, _o, e) =
+                command::execute("usermod", Some(&format!("--shell {shell} {name}"))).await;
+            if ok {
+                Ok(())
+            } else {
+                Err(e.unwrap_or_else(|| format!("usermod --shell {shell} {name} failed")))
+            }
+        },
+    )
+    .await
+}
+
+/// useradd's defaults file. INACTIVE here applies to accounts useradd creates.
+pub const USERADD_DEFAULTS: &str = "/etc/default/useradd";
+
+/// INACTIVE as useradd itself reads it: lines starting exactly `INACTIVE=` (no
+/// leading space, no space before '='). `"absent"` when none;
+/// `"a, b (2 definitions)"` when several, which is never compliant:
+/// `useradd -D` rewrites only the first, so the extra line must be removed by
+/// hand.
+///
+/// Not `file_ops::Style::Equals`: that accepts `INACTIVE = 35`, which useradd
+/// ignores and the STIG's `grep INACTIVE=35` doesn't match.
+pub fn inactive_value(text: &str) -> String {
+    let values: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("INACTIVE="))
+        .map(str::trim_end)
+        .collect();
+    match values.as_slice() {
+        [] => "absent".to_string(),
+        [one] => (*one).to_string(),
+        many => format!("{} ({} definitions)", many.join(", "), many.len()),
+    }
+}
+
+/// Some(state); NotFound is `Some("absent")`; `None` only for another read error.
+pub async fn inactive_default() -> Option<String> {
+    match tokio::fs::read_to_string(USERADD_DEFAULTS).await {
+        Ok(text) => Some(inactive_value(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("absent".to_string()),
+        Err(_) => None,
+    }
+}
+
+/// `useradd -D -f <days>`, proved by [`inactive_default`].
+///
+/// Through useradd rather than `file_ops::set`, which would write
+/// `INACTIVE = 35` that useradd's own parser ignores. `useradd -D` may also
+/// append the other defaults it knows with their current values; that changes
+/// no behaviour, and the original is kept by `file_ops::back_up`.
+pub async fn set_inactive_default(days: u32, why: &str) -> Result<(), String> {
+    remediation::apply(
+        &format!("{USERADD_DEFAULTS}:INACTIVE"),
+        &format!("INACTIVE={days} ({why})"),
+        || async { inactive_default().await },
+        |state| state == days.to_string(),
+        &format!("useradd -D -f {days}"),
+        || async {
+            if let Ok(original) = tokio::fs::read_to_string(USERADD_DEFAULTS).await {
+                crate::file_ops::back_up(USERADD_DEFAULTS, &original).await?;
+            }
+            let (ok, _o, e) = command::execute("useradd", Some(&format!("-D -f {days}"))).await;
+            if ok {
+                Ok(())
+            } else {
+                Err(e.unwrap_or_else(|| format!("useradd -D -f {days} failed")))
             }
         },
     )
@@ -293,6 +483,46 @@ async fn chpasswd(name: &str, password: &str) -> Result<(), String> {
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
+}
+
+/// Does this group exist in `/etc/group`?
+pub async fn group_exists(group: &str) -> bool {
+    let text = tokio::fs::read_to_string("/etc/group")
+        .await
+        .unwrap_or_default();
+    parse_group(&text).iter().any(|(g, _, _)| g == group)
+}
+
+/// Create a group, and prove it by reading `/etc/group` back.
+pub async fn create_group(name: &str, why: &str) -> Result<(), String> {
+    if !is_valid_name(name) {
+        return Err(format!("{name:?} is not a valid group name"));
+    }
+    remediation::apply(
+        &format!("group {name}"),
+        &format!("exists ({why})"),
+        || async {
+            Some(
+                if group_exists(name).await {
+                    "present"
+                } else {
+                    "absent"
+                }
+                .to_string(),
+            )
+        },
+        |state| state == "present",
+        &format!("groupadd {name}"),
+        || async {
+            let (ok, _o, e) = command::execute("groupadd", Some(name)).await;
+            if ok {
+                Ok(())
+            } else {
+                Err(e.unwrap_or_else(|| format!("groupadd {name} failed")))
+            }
+        },
+    )
+    .await
 }
 
 /// Add an account to a group, and prove it.
@@ -460,6 +690,19 @@ async fn ageing(name: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn shadow_states_classify_every_entry() {
+        let text = "root:!:19000:0:99999:7:::\nalice:$y$j9T$x:19000:0:99999:7:::\n\nghost::19000:::::\nno colon here\ndaemon:*:19000:0:99999:7:::\n";
+        let want = [
+            ("root", "locked"),
+            ("alice", "set"),
+            ("ghost", "no password"),
+            ("daemon", "locked"),
+        ]
+        .map(|(n, s)| (n.to_string(), s.to_string()));
+        assert_eq!(shadow_states(text), want);
+    }
+
     const PASSWD: &str = "\
 root:x:0:0:root:/root:/bin/bash
 daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
@@ -544,6 +787,81 @@ mallory:x:1002:1002::/home/mallory:/bin/bash
         for shell in ["/bin/bash", "/usr/bin/zsh", "/bin/sh", "/usr/bin/fish"] {
             assert!(!is_nologin_shell(shell), "{shell:?} is a real shell");
         }
+    }
+
+    /// Mint 21 Training 2 hides `liv` at uid 999 with a login shell and a home
+    /// under /home. Real package accounts must never be selected.
+    #[test]
+    fn a_login_account_below_uid_1000_with_a_home_is_a_hidden_human() {
+        let text = format!(
+            "{PASSWD}syslog:x:104:110::/home/syslog:/usr/sbin/nologin\n\
+             liv:x:999:999::/home/liv:/bin/bash\n\
+             postgres:x:120:125:PostgreSQL:/var/lib/postgresql:/bin/bash\n"
+        );
+        let accounts = parse_passwd(&text);
+        let hidden: Vec<&str> = accounts
+            .iter()
+            .filter(|a| a.is_hidden_human())
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(hidden, ["liv"]);
+        for never in ["root", "daemon", "www-data", "nobody", "syslog", "postgres"] {
+            let a = accounts.iter().find(|a| a.name == never).unwrap();
+            assert!(!a.is_hidden_human(), "{never} must not be selected");
+        }
+        let liv = accounts.iter().find(|a| a.name == "liv").unwrap();
+        assert!(liv.is_person());
+        assert!(!liv.is_human(), "is_human is unchanged for other tasks");
+    }
+
+    #[test]
+    fn names_are_validated_before_they_reach_a_command() {
+        for good in ["spider", "may", "a_b-c.d", "user1"] {
+            assert!(is_valid_name(good), "{good}");
+        }
+        for bad in ["", "-rf", "a b", "x;y", "$(id)", "12345", "a/b", "it's"] {
+            assert!(!is_valid_name(bad), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invalid_name_never_reaches_usermod() {
+        let err = lock_password("bad name", "t").await.unwrap_err();
+        assert!(err.contains("not a valid account name"), "{err}");
+    }
+
+    #[test]
+    fn inactive_is_read_the_way_useradd_reads_it() {
+        assert_eq!(inactive_value("INACTIVE=35\n"), "35");
+        assert_eq!(inactive_value("# INACTIVE=-1\n"), "absent");
+        assert_eq!(inactive_value("INACTIVE = 35\n"), "absent");
+        assert_eq!(inactive_value(" INACTIVE=35\n"), "absent");
+        assert_eq!(
+            inactive_value("INACTIVE=-1\nINACTIVE=35\n"),
+            "-1, 35 (2 definitions)"
+        );
+        assert_eq!(
+            inactive_value(
+                "# Default values for useradd(8)\n# INACTIVE=-1\nSHELL=/bin/sh\n# SKEL=/etc/skel\n"
+            ),
+            "absent"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_shell_change_refuses_a_bad_name_or_a_missing_shell() {
+        let err = set_shell("bad name", NOLOGIN, "t").await.unwrap_err();
+        assert!(err.contains("not a valid account name"), "{err}");
+        let err = set_shell("alice", "/nonexistent/shell", "t")
+            .await
+            .unwrap_err();
+        assert!(err.contains("does not exist"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn an_invalid_group_name_is_refused_before_any_command_runs() {
+        let err = create_group("bad name; rm", "test").await.unwrap_err();
+        assert!(err.contains("not a valid group name"), "{err}");
     }
 
     #[test]

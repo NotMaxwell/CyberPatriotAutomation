@@ -10,6 +10,517 @@ pinnacle-cypat.exe --version
 **Bump the version in `Cargo.toml` with every behavioural change and add an
 entry here.** Patch for fixes, minor for new behaviour or tasks.
 
+## Unreleased
+
+### Added
+
+- `scripts/stig_import.py`: a dev-only, stdlib-only importer that reads a DISA
+  STIG zip (or a bare `*_Manual-xccdf.xml`) and writes `docs/stig/<os>.csv`.
+  Re-runs keep the hand-written triage columns and mark dropped rules
+  `Removed`. Ships with `docs/stig/win11.csv` (Windows 11 V2R11) and
+  `docs/stig/ubuntu2204.csv` (Ubuntu 22.04 V2R10). No behaviour change to the
+  binary.
+- `docs/stig/win11.csv` triaged against the Windows crate (A2): every rule has
+  a status and, where Covered, a `covered_by`. `docs/stig/win11-gaps.md` groups
+  the Gap rows into chunks. CSV and docs only, no behaviour change to the
+  binary.
+- `docs/stig/ubuntu2204.csv` triaged against the Linux crate (A3): every rule
+  has a status and, where Covered, a `covered_by`. `docs/stig/ubuntu2204-gaps.md`
+  groups the Gap rows into chunks with Mint 21 (Cinnamon/LightDM) notes. CSV
+  and docs only, no behaviour change to the binary.
+- Windows registry writers for `REG_SZ` and `REG_MULTI_SZ` values (P1b2).
+  `registry_ops` writes each value through `remediation::apply` and reads it
+  back as proof, and an `apply_setting` dispatcher picks the writer from the
+  `RegValue` variant. `registry_row_problems` reports a table row that is
+  malformed before any write is attempted. Existing rows behave identically;
+  no new settings.
+- Windows LSA user-rights reader and writer (P4a): a new `native/user_rights.rs`
+  reads and writes the `SeXxxPrivilege` rights through the LSA policy API, and
+  `policy_ops` wraps each write in `remediation::apply` so it is read back as
+  proof. No caller yet and no behaviour change to the binary.
+- Windows user-rights planner (WG04b): `knowledge::USER_RIGHTS` lists the 15
+  CAT I/II rights and a pure planner in `user_rights.rs` decides what to strip.
+  A CAT I right held directly by an individual user account is stripped, while
+  rights held through a group, service accounts and service SIDs are left alone,
+  and `LookupFailed` holders are never treated as orphans. No caller yet and no
+  behaviour change to the binary.
+
+### Changed
+
+- Windows `REGISTRY_SETTINGS` rows are `RegistrySetting` structs with a
+  `RegValue` enum instead of positional tuples (P1a). A snapshot test pins the
+  table's contents before and after the conversion. No behaviour change to the
+  binary.
+
+## 1.37.0
+
+### Added
+
+- **Ubuntu 22.04 APT signing, cleanup and ufw (STIG UG04b).** Software Updates
+  writes `APT::Get::AllowUnauthenticated "false"` to `99-pinnacle.conf` and
+  rewrites any contrary active line in the other apt config files, so unsigned
+  package sources are refused (UBTU-22-214010). The two `Remove-Unused-*` keys
+  are set in `50unattended-upgrades` only when that file exists after the
+  install (UBTU-22-214015). A missing `ufw` is now installed through
+  `apt::install` before any rule is added, and it is left disabled
+  (UBTU-22-251010).
+- **Firewall ports for every README-critical service (UG04b).** Each critical
+  service and its `SERVICE_DEPENDENCIES` gets its ports opened before ufw is
+  enabled. NFS opens 2049 and rpcbind's 111; NFSv3 dynamic-port daemons are not
+  opened.
+
+### Fixed
+
+- **A dry run of Software Updates no longer runs `apt-get update` (UG04b).**
+  The refresh is a write to the package lists, so it was running under
+  `--dry-run`, which must never write.
+
+## 1.36.0
+
+### Added
+
+- **Ubuntu 22.04 packages and gated services (STIG UG04a).** openssh-server is
+  installed only when the README marks SSH critical, before Firewall and
+  Security Hardening run (UBTU-22-255010). nfs-kernel-server is purged unless
+  the README needs NFS (UBTU-22-215040; `apt purge`). vlock and apparmor are
+  installed and never purged (UBTU-22-412025, 431010). apparmor.service is
+  enabled, and the enforce-mode profile count is reported but never changed
+  (UBTU-22-431015), since forcing complain-mode profiles can break a README
+  service. A run without a README installs neither package.
+
+### Fixed
+
+- **A README that needs NFS keeps rpcbind and the nfs-kernel-server alias
+  running (UG04a).** Both were masked under such a README, which broke NFS
+  for the scoring engine's required service. They are now resolved through
+  `SERVICE_DEPENDENCIES` and `readme_services::required_dependencies`.
+- **A stopped unit is no longer treated as enabled and running (UG04a).**
+  `systemd_ops::enable` matched the read-back state with `ends_with("active")`,
+  so `enabled, inactive` passed and the unit was never started. The check now
+  requires exactly `enabled` and `active`. Decision tests cover stopped and
+  masked units.
+
+## 1.35.2
+
+### Fixed
+
+- **Linux file writers no longer follow links or leave files briefly wide open
+  (STIG safety, F4).** `file_ops::back_up` wrote through an existing `*.bak`
+  symlink, dangling or live, so a planted link could redirect the backup.
+  Backups are now created exclusively and never follow an existing path, the
+  same fix as UG03b's `write_atomically`. Backups are now 0600.
+  `write_atomically` sets the temp file's mode when it creates the file
+  (`OpenOptionsExt::mode`) instead of chmod-ing it afterwards, so it is never
+  briefly wider than the final mode. The other `file_ops` and `sudo_ops`
+  writers got the same treatment. dconf `holds` and `describe` now report a
+  stale keyfile or lock when no row applies. Decision tests use planted links
+  in a temp dir.
+
+## 1.35.1
+
+### Fixed
+
+- **Windows WinRS (`AllowRemoteShellAccess`) follows the README's WinRM
+  requirement (README gate, P4).** The `AllowRemoteShellAccess=0` row was
+  applied unconditionally, so on an image whose README requires WinRM it still
+  refused remote shells. It now applies only when `readme_services::is_critical`
+  reports WinRM as not required, the same mechanism as the Remote Desktop rows.
+  When WinRM is required the row is Skipped, with the reason in the run log.
+  Decision tests cover README-requires-WinRM, README-does-not, and no README.
+
+## 1.35.0
+
+### Added
+
+- **Ubuntu 22.04 screen lock (UBTU-22-271020, UBTU-22-271025, UG03b).** Security
+  Hardening writes `lock-enabled=true`, `lock-delay=uint32 0` and
+  `idle-delay=uint32 600` into the dconf system database and locks them, so a
+  session locks after 10 minutes of inactivity and stays locked until the user
+  re-authenticates. Each row is gated on the schema key existing: GNOME on
+  Ubuntu, the Cinnamon equivalents on Mint 21, N/A without a GUI. The rows are
+  Skipped, with the reason, while a GDM or LightDM auto-login account has no
+  usable password, since a lock there would leave nothing that unlocks the
+  desktop. A lock written by an earlier run is withdrawn once it is no longer
+  enforced. `docs/stig/ubuntu2204.csv` marks both rules Covered.
+
+### Fixed
+
+- **Temp-file symlink write-through in `write_atomically` (safety fix, UG03b).**
+  The shared Linux `file_ops::write_atomically` wrote to `<path>.pinnacle.tmp`
+  with a plain `write`, which follows a symlink at that name and truncates its
+  target. A planted `x.pinnacle.tmp -> /etc/shadow` would have been overwritten.
+  The temp name is now removed first (which removes a link, never its target)
+  and recreated with `create_new`, which refuses a link at the final component.
+  A regression test plants the link and asserts the target is untouched. Affects
+  every Linux write that goes through `write_atomically`.
+- **dconf paths are refused when they escape `/etc/dconf` (UG03b).** A path under
+  `/etc/dconf` that resolves outside it through a symlink is refused (Failed,
+  nothing written), and hardlinked files are refused, so a planted
+  `profile/user -> /etc/shadow` is never copied into a world-readable file.
+  Temp files are created exclusively.
+- **Unreadable DM config blocks the lock (UG03b).** If the GDM or LightDM config
+  cannot be read, the lock rows are not written, so an unknown auto-login state
+  never leaves the desktop locked.
+
+## 1.34.1
+
+### Fixed
+
+- **Private temp directory owner-only on Windows (safety fix, P5b).** The
+  directory that holds the secedit export and import files is created with an
+  owner-only, protected DACL: the token user is owner and sole grantee, and
+  no `C:\Windows\Temp` entries are inherited. Creation is verified, and the
+  directory is re-verified before each later use. A failed check replaces the
+  directory (or refuses the file) rather than trusting it. Unix dev/ino/uid
+  re-verify checks now have their own tests. No change on Linux.
+- **Not yet released.** The Windows VM checks in `.assemblyline/plans/P5b.md`
+  (Acceptance: Administrator and SYSTEM `--dry-run` runs, `Get-Acl` output,
+  GUI run, standard-user negative test) are pending. Do not publish a Windows
+  build from this version until they pass.
+
+## 1.34.0
+
+### Added
+
+- **Desktop Ctrl-Alt-Del logout binding cleared and locked (STIG UBTU-22-271030, UG03a).**
+  Desktop settings are enforced through the dconf system database: the
+  profile must name `system-db:local`, `local.d/00-pinnacle` holds the value,
+  `local.d/locks/00-pinnacle` locks it so a per-user value cannot win, and
+  `dconf update` compiles it. Contrary lines in other `local.d` keyfiles are
+  commented out in place, with no backup file beside them (dconf compiles every
+  file in that directory). The read-back is structural and effective
+  (`gsettings get` returns the value). With no desktop installed nothing is
+  written; without `dconf-cli` the run is Failed and nothing is written.
+
+## 1.33.3
+
+### Fixed
+
+- **Safety: secedit temp files go in the private temp directory (STIG C3, P5a).**
+  The Windows policy writer exported and imported security policy through
+  fixed, predictable paths in `%TEMP%`, so a local user could plant a file or
+  link there before the write. Those files now go into the same owner-only
+  private temp directory as the README download (`core::private_temp`), and
+  the cached private directory is re-checked before each use so a directory
+  replaced after creation is not trusted. No change to what the tasks set.
+
+## 1.33.2
+
+### Fixed
+
+- **Safety: the README download goes into a private temp directory (STIG C3).**
+  `download_readme` wrote, as root, to the fixed path
+  `/tmp/pinnaclecypat_readme.html`. A local user could pre-create that file or
+  plant a symlink with its name, and without `fs.protected_symlinks` and
+  `fs.protected_regular` the README the run trusts (authorised users, admins,
+  critical services) was theirs to choose. The download now goes into a freshly
+  created, owner-only temp directory with an unpredictable per-process name,
+  created exclusively, and an existing path is never followed. The Windows
+  `%TEMP%` path goes through the same helper (`core::private_temp`).
+
+## 1.33.1
+
+### Fixed
+
+- **Safety: bounded, non-blocking reads for README shortcuts and the README
+  (STIG C1).** README discovery read `.desktop`, `.url` and `.lnk` files from
+  every `/home/*/Desktop` with no type check or size cap. A user-planted FIFO
+  could hang discovery (CLI, GUI and web UI), and a `/dev/zero` symlink could
+  exhaust memory. Shortcut files are now stat-checked by path and opened only
+  if they are small regular files (non-blocking open, then fstat on the
+  handle), and the read is capped. The README file read is capped too. Windows
+  `.lnk` and `.url` paths go through the same helper.
+
+## 1.33.0
+
+### Added
+
+- **Windows: nine STIG policy-key registry rows (STIG WG02).** SEHOP
+  (WN11-00-000150), Remote Assistance policy key (WN11-CC-000155), AutoPlay for
+  non-volume devices (WN11-CC-000180), Windows Installer elevated-install and
+  user-control and web-install prompts (WN11-CC-000315, -000310, -000320), and
+  WDigest (WN11-CC-000038) are now applied as registry rows. The existing
+  CC-000155 row on the non-policy key is kept. WinRM settings (CC-000355,
+  -000360) are not stopped or gated. Remote Assistance is not RDP, so it is not
+  README-gated.
+
+## 1.32.2
+
+### Fixed
+
+- **Linux: the account-permissions key-file check never opens a device
+  (STIG UG02e).** A key file is judged by a `stat` of its path before anything
+  opens it. A symlink to a device such as `/dev/watchdog` (which can arm a
+  reboot on open) is counted as keys and is never opened. Directories, FIFOs
+  and oversized files are handled the same way. Only a small regular file is
+  opened, and the post-open `fstat` stays as the race guard. Which accounts get
+  nologin is unchanged.
+
+## 1.32.1
+
+### Fixed
+
+- **Windows: Shared Folders Audit never removes NETLOGON or SYSVOL when the
+  domain role is unknown (STIG P3).** The task uses P2's three-valued
+  `DomainRole` instead of a boolean "is a DC" check, so an unreadable
+  `ProductType` no longer reads as "not a DC". On a DC or an unknown role,
+  NETLOGON and SYSVOL are reported and recorded as Skipped, and `verify` shows
+  them as unverified. Off a DC, behaviour is unchanged. Audit Policy gets the
+  same DC banner that Security Hardening shows.
+
+## 1.32.0
+
+### Added
+
+- **Linux: system-account nologin and inactivity default (STIG UG02c).**
+  Accounts with uid 1-999 that have an interactive shell are set to nologin,
+  except the exempt set: halt, sync and shutdown; hidden humans (including an
+  empty shell); admins; the SUDO_USER; auto-login accounts; restricted shells;
+  README-authorised names; and accounts with SSH authorized_keys. Key files are
+  read safely (O_NONBLOCK, fstat, 64 KiB cap), and an exempt account is
+  reported instead of changed. `useradd -D -f 35` sets the default inactivity
+  period to 35 days. Shared uids are reported (STIG 411015) as a Manual row
+  rather than changed.
+
+## 1.31.0
+
+### Added
+
+- **Windows: domain-controller detection (STIG P2).** `ProductType` is read
+  once per apply loop into a three-valued role (DC / not a DC / unknown). On a
+  DC, `NullSessionPipes` keeps the DC set (`netlogon`, `samr`, `lsarpc`)
+  instead of an empty list, and the RestrictRemoteSAM row is skipped, since
+  DISA scopes it to member servers. The new WN11-SO-000190 Kerberos AES-only
+  row is skipped on a DC or when the role is unknown. Off a DC, behaviour is
+  unchanged.
+
+## 1.30.0
+
+### Changed
+
+- **Linux: Account Permissions reads the README administrator list (STIG
+  UG02d).** When the README names administrators, the usable-sudo-admin guards
+  (the everyone-rule verdict and the blank-hash root/uid-0 gate) count only
+  those administrators. An admin the README doesn't name no longer counts as
+  one who keeps sudo. With no README, or a README that names no administrator,
+  behaviour is unchanged. Nothing is deleted or demoted because of the README;
+  User Management still makes the removals.
+
+## 1.29.0
+
+### Added
+
+- **Windows: LSA, anonymous-access and NTLM registry settings (STIG WG01).**
+  Ten `REGISTRY_SETTINGS` rows, 46 to 56 in total. They cover null-session
+  restrictions (`RestrictNullSessAccess`, `RestrictRemoteSAM`), refusing LM
+  hashes and LM/NTLMv1 replies (`NoLMHash`, `LmCompatibilityLevel=5`,
+  `allownullsessionfallback=0`), NTLMv2 session security minimums, and the
+  Netlogon `RequireStrongKey` and LDAP client-signing values. Most already
+  match the Windows 11 defaults and only undo a weakened value. None is
+  README-gated, and none stops SMB or RDP. Kerberos AES-only (SO-000190) is
+  deferred to P2, which needs domain-controller detection.
+
+## 1.28.0
+
+### Added
+
+- **Linux: blank-password shadow entries are locked (UBTU-22-611065, Ubuntu
+  22.04 and Mint 21).** Every `/etc/shadow` entry with an empty hash is locked.
+  Person accounts are locked with `usermod --lock` and expired. Root and
+  service accounts are locked with `lock_password`, with no expiry. The
+  invoking `$SUDO_USER` and any display-manager auto-login account are never
+  locked. Root, any other uid-0 account and full-sudo accounts are locked only
+  while a person admin with a password keeps sudo. Otherwise they are reported,
+  not locked. `sudoers.d` counts toward admin status only when the main sudoers
+  file includes it.
+
+## 1.27.1
+
+### Fixed
+
+- Windows: `NullSessionPipes` and `NullSessionShares` are written as an empty
+  `REG_MULTI_SZ`, not `REG_DWORD 0`, which is the value Windows reads for
+  these lists (P1c). A `REG_DWORD` left by an earlier version is detected and
+  repaired. Multi-string compliance is compared structurally, item by item,
+  instead of by text, so a value that reads back with the same items is not
+  rewritten. Empty everywhere: CyberPatriot images aren't domain controllers.
+
+## 1.27.0
+
+### Added
+
+- **Linux: full-sudo rules are commented out, but not at the cost of the last
+  admin (UBTU-22-654224, Ubuntu 22.04 and Mint 21).** `ALL ALL=(ALL) ALL` and
+  `ALL ALL=(ALL:ALL) ALL` in sudoers are commented out, with tags and spacing
+  ignored, through a shared checked edit: `visudo -c`, backup to
+  `/var/backups/pinnacle-cypat`, write, `visudo -c`, restore on failure. The
+  removal is refused and reported when no person account with a password would
+  keep full sudo, when the invoking `$SUDO_USER` would lose it, when
+  `/etc/shadow` can't be read, or when sudoers contains continued lines, alias
+  definitions or a `!` outside `Defaults`. Those last cases make sudo's
+  last-match-wins rule impossible to reason about, so the refusal covers every
+  file at once.
+
+## 1.26.1
+
+### Fixed
+
+- **Native `get_string` no longer reads past its buffer (Windows).** The
+  native registry reader used to scan for a terminating NUL in the byte buffer
+  it had been handed. The registry does not promise a NUL, so that scan could
+  run past the end of the buffer. It now decodes REG_SZ/REG_MULTI_SZ bounded by
+  the size the registry returned.
+
+### Added
+
+- **Typed registry reads (Windows, P1b).** `registry_ops::read_value` returns a
+  `RegState`, so callers can tell a missing value from an unreadable one. REG_SZ
+  and REG_MULTI_SZ codecs and a `reg query` output parser are included, and the
+  native `get_raw` reads a value's type and raw bytes.
+
+## 1.26.0
+
+### Added
+
+- **ctrl-alt-del.target is masked (Ubuntu 22.04 / Mint 21 STIG, UG01).**
+  Service Management masks `ctrl-alt-del.target`, so Ctrl-Alt-Del at the login
+  screen can no longer reboot the machine.
+- **audit=1 on the kernel command line (UG01).** A conservative
+  `/etc/default/grub` editor adds `audit=1` to `GRUB_CMDLINE_LINUX`. It refuses
+  any command-line form it does not understand, and it rolls the file back if
+  `update-grub` fails.
+- **kdump-tools is masked (UG01).** The Ubuntu 22.04 STIG kdump entry is added to
+  the security hardening task.
+
+## 1.25.0
+
+### Added
+
+- **Native `[System Access]` secedit writer.** `policy_ops::set_system_access`
+  writes one `[System Access]` key through a per-run template and
+  `secedit /configure /overwrite`, then reads it back. Keys that are not
+  registry values (password policy, anonymous name lookup) go through it.
+  The temporary `.inf`/`.sdb` names are per run and created with
+  `create_new`, so a planted file makes the write fail rather than merge an
+  old template.
+- **Anonymous SID/Name translation is disabled (WN11-SO-000140).** The
+  Windows 11 group-policy task sets `LSAAnonymousNameLookup = 0` through the
+  new writer, so the value is in the dry run, the real run and the ledger.
+
+### Fixed
+
+- **Reversible password encryption is disabled on every image (WN11-AC-000045,
+  CAT I).** `ClearTextPassword = 0` was written only when complexity was off,
+  so an image with complexity on kept reversible encryption on. It is now
+  decided independently of complexity. Both answer keys (Windows 11 item_11,
+  Server 2019 item_08) score it, and their tests now pin the decision rather
+  than a constant.
+- **Complexity read and UTF-16 export decode.** `secedit` exports UTF-16LE with
+  a BOM, and the complexity value was read from it without decoding, so it
+  always read as off and the complexity step ran on every image. `decode_inf`
+  now handles UTF-16LE/BE and UTF-8, with or without a BOM, and the value is
+  read from `[System Access]`.
+
+## 1.24.3
+
+### Fixed
+
+- **Windows service-name spellings cover IIS, SMB and WinRM.** `SERVICE_NAME_MAP`
+  gains the IIS/web, SMB/file-sharing and WinRM spellings that the README
+  questions use, so the WG05, WG06 and WG16 gates see them.
+- **A critical IIS now also protects WAS.** Through `SERVICE_DEPENDENCIES`, a
+  README that marks IIS (W3SVC) critical also keeps its prerequisite, WAS, on
+  the do-not-touch list and running. Before, WAS was stopped and disabled, so
+  IIS could not start again after a reboot.
+- **Windows audit subcategory is named "Plug and Play Events".** `auditpol`
+  knows the PnP subcategory by that name, and the per-subcategory `auditpol
+  /set` pass failed on the STIG title "PNP Activity".
+- **Windows dry run warns about empty-set refusals.** When the README's
+  administrator or user list parsed empty, the dry run now says it would delete
+  or change nobody, so the refusal shows before a real run.
+- **Answer-key comments are corrected** in the Windows 11 and Server 2019
+  Training Round 2 tests. The decisions they pin are unchanged.
+
+## 1.24.2
+
+### Fixed
+
+- **Linux SSH idle check drops unresponsive clients within ten minutes.**
+  `ClientAliveCountMax` is now 1 instead of 0. On OpenSSH 8.2 and later a count
+  of 0 turns the check off, so a dead client was never dropped. Pinned by
+  `ssh_drops_unresponsive_clients_within_ten_minutes`.
+- **Linux sudoers repair no longer spells the dangerous tags in comments.** The
+  comments that replace `NOPASSWD:` and `Defaults !authenticate` now describe
+  the change in words, so a later scan for those tags does not match them.
+- **Linux sudoers backups go to `/var/backups/pinnacle-cypat`.** Each backup
+  mirrors the full source path and is kept outside `/etc/sudoers.d`, so sudo
+  never reads a backup as a config file. An existing backup is never
+  overwritten.
+
+- **User Management (Windows and Linux) refuses to demote or delete when the
+  parsed README roster is empty.** An empty admin or user set means the README
+  parse failed, not that every account is unauthorised. Windows
+  `fix_user_permissions` used to demote every enabled admin in that case. Both
+  platforms now stop before any demotion or deletion, and decision tests pin
+  the guard.
+
+## 1.24.0
+
+The gaps exposed by the four CP18 Training Round 2 answer keys (Ubuntu 22,
+Mint 21, Windows 11, Server 2019), each pinned by an answer-key test. Full
+detail in `docs/ARCHITECTURE.md` §4.16–4.17.
+
+### Added
+
+- **Linux: Backdoor Listeners task (`--backdoors`).** Finds listening backdoors
+  (raw listeners such as `nc`, scripts run by an interpreter, and binaries no
+  package owns), kills them, deletes their files where safe, comments out the
+  cron lines that start them, and masks non-package units. Package ownership is
+  three-state, so an unreadable dpkg database limits the task to raw listeners,
+  and nothing in a system binary directory is ever deleted.
+- **Linux User Management applies README group requirements.** It creates
+  missing groups and adds the named members, additively. Before this, groups
+  were parsed but never acted on, which cost the CP19 Exhibition Round 8 points.
+- **Linux User Management finds people hidden below uid 1000:** a login shell,
+  a home under `/home/`, and not a system account.
+- **Linux Prohibited Media deletes hacking-tool archives and scripts** from a
+  curated name list, including under `/usr/games` and `/usr/local`.
+- **Linux Mint:** Software Updates turns on Update Manager's automatic updates.
+- **Apache banner hardening on both platforms:** `ServerSignature Off` and
+  `ServerTokens Prod`.
+- **Windows:** WinRM Service and Client refuse unencrypted traffic and basic
+  auth. Leftover Program Files folders and shortcuts of prohibited software are
+  removed. Apps Chocolatey did not install are now updated, with a warning if
+  their install location moves. BitTorrent, uTorrent, Burp Suite, Nmap and
+  Wireshark are prohibited unless the README requires them.
+
+### Fixed
+
+- **Linux `sysctl.conf` and `sshd_config` overrode the hardening.**
+  `/etc/sysctl.conf` is read after the `sysctl.d` drop-in, and sshd keeps the
+  first value it sees. Contrary lines in the main files and other drop-ins are
+  now rewritten. The SSH drop-in is now `00-pinnacle.conf`, and settings load
+  with `sysctl --system`.
+- **Linux PAM:** `nullok` is stripped, and `minlen` and `remember` are set on
+  the PAM lines themselves, after `pam-auth-update`, which would undo them.
+- **Linux:** a blank root password is locked. The minimum password age is 2 days
+  (was 7; the key requires 1–3).
+- **Linux Prohibited Media no longer deletes from a critical service's data
+  directory** (vsftpd, Samba, Apache, nginx). Mint penalised removing files from
+  the public FTP directory.
+- **Windows lockout threshold 1–4 was treated as compliant.** It is a penalty
+  on both Windows keys; it is now raised to 5.
+- **Windows Shared Folders Audit kept `NETLOGON`/`SYSVOL` off a domain
+  controller's allowed list.** They are now allowed on a DC.
+- **README parser dropped "may" from a member list after a colon,** and read
+  "to it" as a member.
+- **A README calling the FTP service "VSFTP" did not protect it** (the Mint key's
+  own spelling), so it would have been masked: a −5 penalty.
+- **Linux Software Updates left packages out of date when their new version
+  needed a new dependency.** `apt-get upgrade` holds those back. It now runs
+  `upgrade --with-new-pkgs`, which installs the dependencies but, unlike
+  `full-upgrade`, never removes a package.
+
 ## 1.23.0
 
 Graphical front ends on both platforms, and the terminal menu removed.

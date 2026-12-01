@@ -93,7 +93,7 @@ const TASKS: &[TaskSpec] = &[
         detail: "empty passwords, uid 0, ageing",
         needs_readme: false,
         concurrency: Sequential,
-        build: plain!(AccountPermissionsTask),
+        build: with_readme!(AccountPermissionsTask),
     },
     TaskSpec {
         flag: "--user-management",
@@ -164,6 +164,17 @@ const TASKS: &[TaskSpec] = &[
         needs_readme: false,
         concurrency: Sequential,
         build: with_readme!(SoftwareUpdateTask),
+    },
+    TaskSpec {
+        flag: "--backdoors",
+        short: "",
+        help: "Kill and remove unpackaged network listeners (nc, rogue scripts)",
+        label: "Backdoor Listeners",
+        detail: "kills listeners, deletes their scripts, disables cron",
+        needs_readme: false,
+        // Sequential: it kills processes and edits cron files other tasks read.
+        concurrency: Sequential,
+        build: with_readme!(BackdoorListenersTask),
     },
     TaskSpec {
         flag: "--software-management",
