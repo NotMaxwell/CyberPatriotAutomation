@@ -210,6 +210,12 @@ pub struct RunView {
     pub progress: (usize, usize),
     pub rows: Vec<RowView>,
     pub output: Vec<LineView>,
+    /// The run's line number of `output[0]`: `output` is only the last
+    /// [`OUTPUT_LINES`], so past that many a line's index in it shifts with
+    /// every new line. The desktop app ids each line by `output_start + i` to
+    /// fade in only the new ones. The web page does not read it.
+    #[serde(default)]
+    pub output_start: usize,
     pub summary: Option<SummaryView>,
 }
 
@@ -410,6 +416,7 @@ fn run_view(run: &RunRecord, now: Instant) -> RunView {
                 },
             })
             .collect(),
+        output_start: skip,
         summary: run.summary.as_ref().map(summary_view),
     }
 }
@@ -627,6 +634,7 @@ pub(crate) mod tests {
                 "finished",
                 "kind",
                 "output",
+                "output_start",
                 "progress",
                 "rows",
                 "summary"
@@ -634,6 +642,10 @@ pub(crate) mod tests {
         );
         let output = run["output"].as_array().unwrap();
         assert_eq!(output.len(), OUTPUT_LINES, "only the tail is sent");
+        assert_eq!(
+            run["output_start"], 5,
+            "the tail starts at the run's line 5"
+        );
         assert_eq!(
             output.last().unwrap()["text"],
             format!("line {}", OUTPUT_LINES + 4)

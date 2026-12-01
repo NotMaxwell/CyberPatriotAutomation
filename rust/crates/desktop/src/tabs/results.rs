@@ -1083,6 +1083,7 @@ mod tests {
             progress: (0, 0),
             rows: Vec::new(),
             output: Vec::new(),
+            output_start: 0,
             summary: Some(summary),
         }
     }

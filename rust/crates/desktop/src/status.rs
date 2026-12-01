@@ -226,6 +226,7 @@ pub(crate) mod tests {
                 },
             ],
             output: Vec::new(),
+            output_start: 0,
             summary: finished.then(|| SummaryView {
                 cancelled: false,
                 log_path: "/tmp/log".into(),
@@ -242,9 +243,14 @@ pub(crate) mod tests {
         s.privileged = false;
         let p = privilege_pill(&s);
         assert_eq!(p.tone, Tone::Warning);
-        assert!(p.text.starts_with("Not root"), "{}", p.text);
+        // The role is the host's: root on Linux, Administrator on Windows.
+        let role = s.privileged_role.clone();
+        assert!(p.text.starts_with(&format!("Not {role}")), "{}", p.text);
         s.privileged = true;
-        assert_eq!(privilege_pill(&s), pill("Running as root", Tone::Success));
+        assert_eq!(
+            privilege_pill(&s),
+            pill(format!("Running as {role}"), Tone::Success)
+        );
     }
 
     #[test]
