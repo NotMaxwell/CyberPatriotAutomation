@@ -16,7 +16,6 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
-use std::time::Duration;
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -28,9 +27,23 @@ use pinnacle_frontend::api::{FixView, RunView, SummaryView};
 use pinnacle_frontend::{KindName, Snapshot, TabName, WebAction};
 
 use super::{act, observe_session, page};
+use crate::motion::{self, Feedback};
 use crate::session::Session;
 use crate::status;
 use crate::theme::{self, Tone, c};
+
+/// Ledger rows past this position appear at once: the first screenful
+/// enters, a list someone is already reading does not.
+const ENTER_ROWS: usize = motion::STAGGER_CAP;
+
+/// The run a view is showing, for ids that should replay when the person
+/// switches between the dry run's results and the real run's.
+fn kind_key(kind: KindName) -> u8 {
+    match kind {
+        KindName::Preview => 0,
+        KindName::Real => 1,
+    }
+}
 
 /// Ledger rows drawn before "Show more": every row is an element, and nobody
 /// reads past the first screens of a list sorted worst-first.
@@ -454,7 +467,8 @@ pub struct ResultsTab {
     /// The run the expanded set was last built for.
     built_for: Option<KindName>,
     log: LogView,
-    copied: bool,
+    copied: Feedback,
+    log_copied: Feedback,
     _session_changed: Subscription,
     _search_changed: Subscription,
 }
@@ -489,7 +503,8 @@ impl ResultsTab {
             shown: PAGE,
             built_for: None,
             log: LogView::Closed,
-            copied: false,
+            copied: Feedback::default(),
+            log_copied: Feedback::default(),
             _search_changed,
         }
     }
@@ -524,18 +539,8 @@ impl ResultsTab {
 
     fn copy_summary(&mut self, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.copied = true;
+        self.copied.trigger(cx);
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(1500))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.copied = false;
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Point the per-run state at `kind` (once per change of run) and the
@@ -634,38 +639,47 @@ impl Render for ResultsTab {
                 } else {
                     theme::secondary_button(id, status::kind_title(k))
                 };
-                button.disabled(!finished(k)).on_click(move |_, _, cx| {
-                    act(&session, WebAction::SetResultsKind { kind: k }, cx)
-                })
+                motion::pressable(
+                    motion::keyed("results-kind-lift", id),
+                    button.disabled(!finished(k)).on_click(move |_, _, cx| {
+                        act(&session, WebAction::SetResultsKind { kind: k }, cx)
+                    }),
+                    finished(k) && k != kind,
+                )
             }));
 
+        // Keyed by the run shown, so switching between the dry run and the
+        // real run counts the other run's numbers up.
+        let count = |name: &'static str, n: usize| {
+            motion::count_up(motion::keyed(name, kind_key(kind)), n as f64, 0)
+        };
         let tiles = div()
             .flex()
             .flex_wrap()
             .gap(px(10.))
             .child(theme::stat_tile(
                 "Fixed",
-                counts.fixed.to_string(),
+                count("results-fixed", counts.fixed),
                 nonzero(counts.fixed, Tone::Success),
             ))
             .child(theme::stat_tile(
                 "Already OK",
-                counts.already_ok.to_string(),
+                count("results-already-ok", counts.already_ok),
                 Tone::Accent,
             ))
             .child(theme::stat_tile(
                 Outcome::Skipped.label(kind),
-                counts.skipped.to_string(),
+                count("results-skipped", counts.skipped),
                 Tone::Neutral,
             ))
             .child(theme::stat_tile(
                 "Failed",
-                counts.failed.to_string(),
+                count("results-failed", counts.failed),
                 nonzero(counts.failed, Tone::Danger),
             ))
             .child(theme::stat_tile(
                 "Unverified",
-                counts.unverified.to_string(),
+                count("results-unverified", counts.unverified),
                 nonzero(counts.unverified, Tone::Warning),
             ))
             .child(theme::stat_tile(
@@ -743,28 +757,32 @@ impl Render for ResultsTab {
 
         let summary_for_copy = summary_text(kind, run, summary);
         let log_path = summary.log_path.clone();
-        let copy_label = if self.copied {
-            "Copied"
-        } else {
-            "Copy summary"
-        };
+        let copy_label = self.copied.label("Copy summary", "Copied");
         let actions = div()
             .flex()
             .items_center()
             .gap(px(8.))
             .children((!log_path.is_empty()).then(|| {
-                theme::secondary_button("results-open-log", "Open run log")
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_log(kind, cx)))
+                motion::pressable(
+                    "results-open-log-lift",
+                    theme::secondary_button("results-open-log", "Open run log")
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_log(kind, cx))),
+                    true,
+                )
             }))
-            .child(
+            .child(motion::pressable(
+                "results-copy-lift",
                 theme::secondary_button("results-copy", copy_label).on_click(cx.listener(
                     move |this, _, _, cx| this.copy_summary(summary_for_copy.clone(), cx),
                 )),
-            )
-            .child(
+                true,
+            ))
+            .child(motion::pressable(
+                "results-new-dry-run-lift",
                 theme::primary_button("results-new-dry-run", "New dry run")
                     .on_click(move |_, _, cx| go_to_run(&session, cx)),
-            )
+                true,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -788,16 +806,20 @@ impl Render for ResultsTab {
                         ),
                     ))
                     .child(toggle)
-                    .child(
+                    .child(motion::enter(
                         theme::callout(tone)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(text),
-                    )
-                    .child(tiles)
+                        motion::keyed("results-banner", kind_key(kind)),
+                        0,
+                    ))
+                    .child(motion::enter(tiles, "results-tiles", 1))
                     .child(actions)
-                    .children(comparison_card)
-                    .child(tasks_card)
-                    .child(ledger),
+                    .children(
+                        comparison_card.map(|card| motion::enter(card, "results-comparison", 2)),
+                    )
+                    .child(motion::enter(tasks_card, "results-tasks", 3))
+                    .child(motion::enter(ledger, "results-ledger", 4)),
             )
             .children(self.log_overlay(cx))
             .into_any_element()
@@ -812,7 +834,7 @@ impl ResultsTab {
                 "Results",
                 Some("Nothing has run yet.".into()),
             ))
-            .child(
+            .child(motion::fade_in(
                 theme::card()
                     .items_center()
                     .py(px(36.))
@@ -826,11 +848,14 @@ impl ResultsTab {
                     .child(theme::muted(
                         "A dry run reads this machine and reports every change it would make. It changes nothing.",
                     ))
-                    .child(
+                    .child(motion::pressable(
+                        "results-go-run-lift",
                         theme::primary_button("results-go-run", "Go to Run")
                             .on_click(move |_, _, cx| go_to_run(&session, cx)),
-                    ),
-            )
+                        true,
+                    )),
+                "results-empty",
+            ))
     }
 
     fn ledger_card(
@@ -868,15 +893,12 @@ impl ResultsTab {
             }),
         );
 
-        let list = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .children(rows.iter().take(self.shown).map(|&i| {
+        let list = div().flex().flex_col().gap(px(6.)).children(
+            rows.iter().take(self.shown).enumerate().map(|(pos, &i)| {
                 let f = &fixes[i];
                 let outcome = outcome_of(f);
                 let open = self.expanded.contains(&i);
-                div()
+                let row = div()
                     .id(("results-fix", i))
                     .cursor_pointer()
                     .flex()
@@ -921,28 +943,48 @@ impl ResultsTab {
                                     .child(f.task.clone()),
                             ),
                     )
+                    // The details fade in where they open; the list's height
+                    // is never animated (it can be hundreds of rows).
                     .when(open, |d| {
-                        d.child(field("Wanted", f.intent.clone()))
-                            .child(field(
-                                "Before",
-                                f.before
-                                    .clone()
-                                    .unwrap_or_else(|| "(could not be read)".to_string()),
-                            ))
-                            .child(field("Did", f.action.clone()))
-                            .child(field("Evidence", f.evidence.clone()))
-                    })
-            }));
+                        d.child(motion::fade_in(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child(field("Wanted", f.intent.clone()))
+                                .child(field(
+                                    "Before",
+                                    f.before
+                                        .clone()
+                                        .unwrap_or_else(|| "(could not be read)".to_string()),
+                                ))
+                                .child(field("Did", f.action.clone()))
+                                .child(field("Evidence", f.evidence.clone())),
+                            ("results-fix-open", i),
+                        ))
+                    });
+                // Keyed by the record and the run, so a row a filter keeps
+                // does not enter again, and switching runs enters afresh.
+                if pos < ENTER_ROWS {
+                    motion::enter(row, motion::keyed("ledger", (i, kind_key(kind))), pos)
+                        .into_any_element()
+                } else {
+                    row.into_any_element()
+                }
+            }),
+        );
 
         head.child(Input::new(&self.search))
             .child(chips)
             .child(if rows.is_empty() {
-                theme::muted("Nothing matches.").into_any_element()
+                motion::fade_in(theme::muted("Nothing matches."), "results-no-match")
+                    .into_any_element()
             } else {
                 list.into_any_element()
             })
             .children((more > 0).then(|| {
-                div().child(
+                div().child(motion::pressable(
+                    "results-show-more-lift",
                     theme::secondary_button(
                         "results-show-more",
                         format!("Show more ({more} left)"),
@@ -951,11 +993,12 @@ impl ResultsTab {
                         this.shown += PAGE;
                         cx.notify();
                     })),
-                )
+                    true,
+                ))
             }))
     }
 
-    fn log_overlay(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn log_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (title, body, text) = match &self.log {
             LogView::Closed => return None,
             LogView::Loading(kind) => (
@@ -1000,45 +1043,45 @@ impl ResultsTab {
                 )
             }
         };
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(c(theme::SCRIM))
+        let copy_label = self.log_copied.label("Copy", "Copied");
+        Some(crate::app::modal(
+            "results-log-scrim",
+            theme::dialog(900.)
+                .h(relative(0.88))
                 .child(
-                    theme::dialog(900.)
-                        .h(relative(0.88))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(div().flex_1().child(theme::section_title(title)))
-                                .children(text.map(|text| {
-                                    theme::secondary_button("results-log-copy", "Copy").on_click(
-                                        move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                text.clone(),
-                                            ))
-                                        },
-                                    )
-                                }))
-                                .child(
-                                    theme::primary_button("results-log-close", "Close").on_click(
-                                        cx.listener(|this, _, _, cx| {
-                                            this.log = LogView::Closed;
-                                            cx.notify();
-                                        }),
-                                    ),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().flex_1().child(theme::section_title(title)))
+                        .children(text.map(|text| {
+                            motion::pressable(
+                                "results-log-copy-lift",
+                                theme::secondary_button("results-log-copy", copy_label).on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            text.clone(),
+                                        ));
+                                        this.log_copied.trigger(cx);
+                                        cx.notify();
+                                    }),
                                 ),
-                        )
-                        .child(body),
-                ),
-        )
+                                true,
+                            )
+                        }))
+                        .child(motion::pressable(
+                            "results-log-close-lift",
+                            theme::primary_button("results-log-close", "Close").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.log = LogView::Closed;
+                                    cx.notify();
+                                }),
+                            ),
+                            true,
+                        )),
+                )
+                .child(body),
+        ))
     }
 }
 

@@ -704,6 +704,13 @@ fn banner(
 /// dialogs gate real changes and should arrive deliberately. The scrim
 /// occludes from the first frame, so the page is never clickable mid-fade.
 fn scrim(id: &'static str, overlay: AnyView) -> AnyElement {
+    modal(id, div().child(overlay))
+}
+
+/// [`scrim`] around a card a tab draws over itself (the Results tab's run
+/// log), so it arrives the way the shell's overlays do. The card itself
+/// rises, with no wrapper, so a height relative to the window still works.
+pub(crate) fn modal<E: IntoElement + Styled + 'static>(id: &'static str, card: E) -> AnyElement {
     let scrim = theme::ca(theme::SCRIM);
     div()
         .id(id)
@@ -714,7 +721,7 @@ fn scrim(id: &'static str, overlay: AnyView) -> AnyElement {
         .items_center()
         .justify_center()
         .child(motion::rise(
-            div().child(overlay),
+            card,
             (id, 1usize),
             Duration::ZERO,
             motion::SLOW,

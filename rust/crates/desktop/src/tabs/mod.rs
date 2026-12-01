@@ -55,6 +55,8 @@
 //! the old tab fades out beneath it); overlays get a scrim fade and a
 //! slow rise from `app.rs`'s `scrim`, so an overlay never animates its own
 //! card; error banners, toasts, top-bar pills and sidebar badges are handled.
+//! A modal a tab draws over itself (the Results tab's run log) goes through
+//! `crate::app::modal(id, card)` for the same entrance.
 //!
 //! **Reduced motion** is decided once (`motion::install`): with
 //! `PINNACLE_GUI_REDUCED_MOTION=1`, or any screenshot hook, every helper
