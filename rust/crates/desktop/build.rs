@@ -21,7 +21,8 @@ fn main() {
             // dependency, which gpui's TaskDialogIndirect prompts need.
             .heap_type(HeapType::SegmentHeap);
         embed_manifest(manifest).expect("unable to embed manifest");
-        shadow_gpui_manifest();
+        let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+        shadow_gpui_manifest(msvc);
     }
 }
 
@@ -31,22 +32,37 @@ fn main() {
 /// Windows build (there is no opt-out in gpui-kit 0.11.0 short of the
 /// gpui-fast engine), and gpui-pre's build script then links an `asInvoker`
 /// manifest through `-lgpui`. With ours that made two manifests with the same
-/// id and language - GNU ld warns ".rsrc merge failure: multiple non-default
-/// manifests" and keeps both, gpui's first - so Windows was free to ignore
-/// requireAdministrator and start the app unelevated.
+/// id and language. GNU ld warns ".rsrc merge failure: multiple non-default
+/// manifests" and keeps both, gpui's first, so Windows was free to ignore
+/// requireAdministrator and start the app unelevated. MSVC's link.exe refuses
+/// outright: CVT1100 "duplicate resource. type:MANIFEST, name:1".
 ///
 /// The linker takes the first `gpui` library it finds on its search path, and
-/// this crate's search path comes before its dependencies', so an empty
-/// archive by that name here is the one linked. gpui's library holds nothing
-/// but the resource, so nothing else is lost. Checked on the 1.23.0 cross
-/// build: the exe carries exactly one RT_MANIFEST, requireAdministrator.
-/// Only the GNU target (the Linux cross build) is covered: MSVC's link.exe
-/// would look for `gpui.lib`.
-fn shadow_gpui_manifest() {
+/// this crate's search path comes before its dependencies', so an empty one by
+/// that name here is the one linked. gpui's library holds nothing but the
+/// resource, so nothing else is lost.
+///
+/// - GNU (the Linux cross build): `libgpui.a`, an archive with no members.
+///   Checked on the 1.23.0 cross build: the exe carries exactly one
+///   RT_MANIFEST, requireAdministrator.
+/// - MSVC (a native Windows build): embed-resource's `gpui.lib` is really a
+///   compiled `.res` file, which link.exe recognises by content. The shadow is
+///   a `.res` holding only the 32-byte null entry every `.res` starts with:
+///   valid, and no resources. An empty archive does not work here: link.exe
+///   also finds `libgpui.a` and fails on it with LNK1107.
+fn shadow_gpui_manifest(msvc: bool) {
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let dir = out.join("shadow");
     std::fs::create_dir_all(&dir).expect("create shadow dir");
-    // An archive with no members: just the magic.
-    std::fs::write(dir.join("libgpui.a"), b"!<arch>\n").expect("write empty libgpui.a");
+    if msvc {
+        // DataSize 0, HeaderSize 32, type and name both ordinal 0, the rest zero.
+        let mut null_entry = [0u8; 32];
+        null_entry[4] = 0x20;
+        null_entry[8..10].copy_from_slice(&[0xFF, 0xFF]);
+        null_entry[12..14].copy_from_slice(&[0xFF, 0xFF]);
+        std::fs::write(dir.join("gpui.lib"), null_entry).expect("write empty gpui.lib");
+    } else {
+        std::fs::write(dir.join("libgpui.a"), b"!<arch>\n").expect("write empty libgpui.a");
+    }
     println!("cargo:rustc-link-search=native={}", dir.display());
 }
