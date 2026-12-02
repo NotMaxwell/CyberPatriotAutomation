@@ -47,8 +47,8 @@
 //! # Motion
 //!
 //! Every animation goes through `crate::motion`; never call `with_animation`
-//! with your own timings. The brief is `.scratch/motion-brief.md`: motion
-//! explains a state change or confirms an action, and nothing else moves.
+//! with your own timings. The rule: motion explains a state change or
+//! confirms an action, and nothing else moves. The table below is the spec.
 //!
 //! **What the shell already does — do not repeat it in a tab:** the tab's
 //! whole content fades in and rises 6 px when the tab is switched to (and

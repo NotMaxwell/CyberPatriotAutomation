@@ -1,3 +1,6 @@
+// Modified for PinnacleCyPat (2026): shader_resources compiles embedded HLSL
+// at run time instead of loading fxc-built bytecode. Search for
+// "PinnacleCyPat patch". See ../VENDORED.md.
 use std::{
     ops::Range,
     slice,

@@ -36,7 +36,8 @@ among its outstanding requests) and an `op`.
 | `{"id":3,"op":"log","kind":"preview"}` | the run log's text, a string |
 | `{"id":4,"op":"quit"}` | `null` |
 
-- `action` takes exactly the web UI's Action JSON (`.scratch/web-api.md`):
+- `action` takes exactly the web UI's Action JSON (`WebAction` in `rust/crates/frontend/src/api.rs`; every accepted shape is
+  listed in its tests' `CONTRACT_ACTIONS`):
   `{"type":"use_readme","path":"..."}`, `{"type":"select_all","on":true}`,
   `{"type":"start_preview"}` and the rest. A real run is refused unless the
   session's gate allows it and the confirmation is ticked, as in every front end.
@@ -108,3 +109,13 @@ than falling back to `sudo`.
 
 Installing the polkit policy that gives the prompt a proper message is in
 [`packaging/linux/README.md`](../packaging/linux/README.md).
+
+## Known gap: the invoking user
+
+Under `sudo` the tool learns who ran it from `SUDO_USER`. That exempts that
+account from account-permission changes, puts that user's Desktop first in the
+README search, and sets where the file browser opens. `pkexec` sets `PKEXEC_UID`
+instead, and nothing reads it yet. Until that is fixed (queue chunk G04), a real
+run through the helper does not protect the operator's own account, and the fix
+must land before any Linux desktop build ships. The helper ships in the CLI but
+no released front end starts it.

@@ -121,7 +121,7 @@ instance.
 
 ## 3. The implementation, and where it came from
 
-The tool is the Rust program under `rust/`, a five-crate workspace (§3.1), and
+The tool is the Rust program under `rust/`, a seven-crate workspace (§3.1), and
 it is the only implementation. It began as a port of a C# implementation
 (.NET 10, CsWin32, Spectre.Console, regex-based HTML parsing, ~42 MB
 self-contained). The two ran side by side until 2026-08-23, when the C# one was
@@ -151,12 +151,13 @@ git history: `git show 39e381d^:archive/csharp/<path>`.
 
 ## 3.1 The workspace, and the platform seam
 
-`rust/` is a Cargo workspace of five crates, split along the line that already
+`rust/` is a Cargo workspace of seven crates, split along the line that already
 existed in the code:
 
 ```
 rust/
 ├── Cargo.toml                     workspace root; the release profile lives here
+├── vendor/gpui-pre-windows/       patched upstream crate ([patch.crates-io]); see VENDORED.md
 └── crates/
     ├── core/                      pinnacle-core - no operating system named
     │   ├── src/
@@ -201,10 +202,14 @@ rust/
     │       └── tasks/
     ├── gui/                       pinnacle-cypat-gui - the Windows desktop GUI
     │   └── src/                   app.rs, screens/, theme.rs, backend.rs
+    ├── frontend/                  pinnacle-frontend - the session shared by the web UI, --helper and desktop
+    │   └── src/                   controller.rs, api.rs, protocol.rs, helper.rs, client.rs
+    ├── desktop/                   pinnacle-cypat-desktop - the GPUI desktop app (in development, §8.5)
+    │   └── src/                   app.rs, backend.rs, session.rs, hooks.rs, motion.rs, tabs/, overlays/
     └── cli/                       pinnacle-cypat - the binary
         └── src/
             ├── main.rs            argument parsing; bare launch opens a front end
-            └── web/               the Linux web UI: server, api, controller, index.html
+            └── web/               the Linux web UI: HTTP server, index.html
 ```
 
 **Why a workspace rather than `#[cfg]` inside one crate.** Two implementations
@@ -248,7 +253,7 @@ unrepresentable, and two tests pin it (`every_platform_task_is_accepted_by_the_v
 
 `main.rs` and the web UI name no operating system, and the GUI, which only builds
 for Windows, reads the same table. They read `Host::tasks()`, where `Host` is
-selected by one `cfg` at the top of `main.rs` (and of the GUI's `main.rs`).
+selected by one `cfg` at the top of `main.rs` (and of the GUI's and the desktop app's `main.rs`).
 
 ---
 
@@ -2177,7 +2182,8 @@ there is a desktop session (`DISPLAY`, `WAYLAND_DISPLAY`, or a `sudo` from a use
 whose `/run/user/<uid>/bus` exists — `sudo` strips `DISPLAY`, so that is the usual
 case); otherwise help. See `open_front_end` and `has_desktop_session` in `main.rs`.
 An earlier terminal menu (`--tui`) was removed once both front ends covered what it
-did.
+did. A fourth front end, the GPUI desktop app (§8.5), is in development and not yet
+shipped.
 
 ### 8.1 The shared engine and session
 
@@ -2187,6 +2193,9 @@ did.
   web UI ────┘            │
                           └─▶ run log (every line recorded as it is emitted)
 ```
+
+The desktop app (§8.5) reaches the engine through `pinnacle_frontend::Controller`,
+the same object the web UI uses, so it is a fourth front end on the same path.
 
 - `pinnacle_core::engine` is the run pipeline of §2 behind an event stream. A
   `RunPlan` names the README, the tasks, dry run or real, and optionally an edited
@@ -2297,6 +2306,43 @@ the task runs, finds no instructions, and reports success having done nothing.
 `--scheduled-tasks` have their own flags so every task can be chosen individually;
 they previously ran only under `--all`.
 
+### 8.5 The GPUI desktop app (in development)
+
+`rust/crates/desktop` — `pinnacle-cypat-desktop`, binary `pinnacle-desktop`. A thin
+GPUI client of the frontend controller, meant to replace the egui GUI (§8.3) at
+parity. It is not shipped yet; `publish.sh` does not build it (chunk G02 adds it).
+
+- **Where the controller runs.** `backend.rs` `choose`: in process on Windows and
+  on Linux as root, otherwise in `pkexec pinnacle-cypat --helper`. The helper is
+  looked for beside the exe, then at `/usr/local/bin/pinnacle-cypat`, then on `PATH`.
+- **Why Linux needs `--helper`.** Root cannot open a window on Ubuntu's Wayland
+  session, so the window runs as the person and the privileged half is a separate
+  process speaking [helper-protocol.md](helper-protocol.md) over stdio. The polkit
+  action in `packaging/linux/` is pinned to `/usr/local/bin/pinnacle-cypat` with
+  argv1 `--helper` and has no `allow_gui` (see `packaging/linux/README.md`).
+- **The manifest.** requireAdministrator, as the egui GUI. gpui's own `asInvoker`
+  manifest is shadowed (GNU: an empty `libgpui.a`; MSVC: a null-entry `.res` as
+  `gpui.lib`, because otherwise link.exe fails with CVT1100 duplicate resource).
+  See `crates/desktop/build.rs` `shadow_gpui_manifest`.
+- **The vendored renderer patch.** `gpui-pre-windows` is vendored and patched so
+  shaders are compiled from embedded HLSL at start-up. The reason is in the
+  comment in `rust/Cargo.toml` at `[patch.crates-io]`; provenance and how to check
+  it are in `rust/vendor/gpui-pre-windows/VENDORED.md`.
+- **Hooks.** The same `PINNACLE_GUI_*` set as §8.3 (`src/hooks.rs`), driven by
+  `shoot.sh` (Xvfb; run as root to get the in-process backend) and `shoot.ps1`
+  (Windows, RunAsInvoker, so no UAC prompt and a preview-only session). No hook
+  can start a real run; the test
+  `the_full_hook_chain_stops_at_the_confirmation_and_never_starts_a_real_run`
+  pins it.
+- **Motion.** Every animation goes through `motion.rs`; the spec is the table in
+  `tabs/mod.rs`. Reduced motion is forced under any hook. Run lines are keyed by
+  `RunView.output_start + i` (`frontend/src/api.rs`), so only new lines fade in.
+- **Known gap.** Under `pkexec` the invoking user comes from `PKEXEC_UID`, which
+  nothing reads yet, so a real run through the helper does not protect the
+  operator's account; see the "Known gap" section of
+  [helper-protocol.md](helper-protocol.md). It must be fixed (queue chunk G04)
+  before any Linux desktop build ships.
+
 ---
 
 ## 9. Reporting and the run log
@@ -2345,6 +2391,7 @@ actually went wrong.
 | **Verification re-reads the machine** | A `reg add` that exits 0 having written to the wrong hive reports success. |
 | **Every generated password is logged** | They are the only way back into the accounts. |
 | **DNS is reported, never changed** | Replacing a resolver can disconnect the machine from the scoring engine. |
+| **The root helper has no listening surface** | `--helper` talks only over the pipe its parent holds: no port and no token. Its stdout is moved to a close-on-exec fd so child processes cannot inject protocol lines, and it never exits mid-task (the run is cancelled after the current task and its log is written). |
 
 **The recommended sequence** — and the order the GUI and web UI present:
 

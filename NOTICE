@@ -63,6 +63,10 @@ Rust (rust/):
     indicatif, owo-colors — each MIT OR Apache-2.0 unless the crate states
     otherwise
   - insta (Apache-2.0) — snapshot testing, development only
+  - gpui-kit, gpui-component, gpui-pre and related gpui crates (Apache-2.0) —
+    the desktop app's UI toolkit, derived from Zed's GPUI
+  - gpui-pre-windows (Apache-2.0, Copyright Zed Industries, Inc.) — vendored
+    and modified in rust/vendor/gpui-pre-windows; see VENDORED.md there
 
   Run `cargo tree` for the full resolved dependency graph and each crate's own
   licence.

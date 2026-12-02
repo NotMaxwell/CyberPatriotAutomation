@@ -7,7 +7,7 @@
 //! The snapshot is built afresh from [`AppState`] every time rather than kept
 //! in step with it, so a front end can never show a state the session is not
 //! in. The key names are the contract the web page is written against
-//! (`.scratch/web-api.md`), and the root helper sends the same snapshot
+//! (`index.html` in `crates/cli/src/web/`), and the root helper sends the same snapshot
 //! (`docs/helper-protocol.md`); the tests at the bottom pin them.
 //!
 //! Every type here also deserialises, because a native GUI talking to the
