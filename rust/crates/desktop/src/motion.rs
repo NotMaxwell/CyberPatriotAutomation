@@ -19,10 +19,6 @@
 //! at 15 frames a second; each one on screen redraws the whole window that
 //! often, so a view shows at most one besides the top bar's run pill.
 
-// The tabs adopt these helpers one file at a time; until each has, some are
-// used only by the tests. Remove this once every helper has a caller.
-#![allow(dead_code, reason = "helpers for the tabs; see tabs/mod.rs")]
-
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;

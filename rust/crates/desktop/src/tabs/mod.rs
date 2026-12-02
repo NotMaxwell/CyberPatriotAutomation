@@ -111,6 +111,8 @@
 //!   height).
 //! - README parsing / discovery: `shimmer` blocks shaped like the cards to
 //!   come; the real cards then `enter`.
+//! - Locations picker: candidate cards `hover_lift`, the first eight `enter`.
+//!   File browser: the selected row's accent bar `toward`, keyed by path.
 //! - Copy buttons: `Feedback` label swap to "Copied"; Save: "Saved", and the
 //!   "Edited by hand" callout `fade_in` keyed on it appearing.
 //! - Rows: hover background stays GPUI's instant `.hover(..)` (lists are
