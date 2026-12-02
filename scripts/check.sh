@@ -23,7 +23,7 @@ cargo test --workspace
 
 echo "==> clippy (windows target, type-checks the #[cfg(windows)] paths)"
 if rustup target list --installed | grep -q x86_64-pc-windows-gnu; then
-    cargo clippy -p pinnacle-core -p pinnacle-windows -p pinnacle-cypat \
+    cargo clippy -p pinnacle-core -p pinnacle-windows -p pinnacle-frontend -p pinnacle-cypat \
         --all-targets --target x86_64-pc-windows-gnu -- -D warnings
 else
     echo "    skipped: rustup target add x86_64-pc-windows-gnu"

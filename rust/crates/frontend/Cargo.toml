@@ -1,0 +1,36 @@
+# =============================================================================
+# pinnacle-frontend - the session behind the graphical front ends
+# Copyright 2026 Maxwell McCormick
+# SPDX-License-Identifier: Apache-2.0
+# =============================================================================
+[package]
+name = "pinnacle-frontend"
+description = "The controller, its JSON, and the root-helper protocol and client shared by PinnacleCyPat's graphical front ends."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pinnacle_frontend"
+path = "src/lib.rs"
+
+[dependencies]
+# `serde` for the snapshot's README model, candidates and file listing.
+pinnacle-core = { workspace = true, features = ["serde"] }
+# `io-std` for the helper's stdin (and stdout on Windows, where the helper's
+# fd juggling does not apply).
+tokio = { workspace = true, features = ["sync", "io-std"] }
+serde.workspace = true
+serde_json.workspace = true
+
+# Only for dup/dup2 in the helper, which moves stdout out of reach of stray
+# prints. Already in the build through tokio.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+async-trait.workspace = true
+tokio = { workspace = true }

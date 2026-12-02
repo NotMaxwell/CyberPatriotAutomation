@@ -48,7 +48,7 @@ cargo fmt --check
 
 ## Architecture
 
-Cargo workspace, five crates:
+Cargo workspace, seven crates:
 
 - **`core` (`pinnacle-core`)** must never name an operating system. It holds the
   README parser (`readme_parser.rs`, `html.rs`), README discovery
@@ -66,10 +66,17 @@ Cargo workspace, five crates:
   `cfg` and otherwise names no OS. `src/web/` is the Linux web UI (`--web`): an
   HTTP server on loopback with a per-run token, Host/Origin checks, SSE updates
   and a single `index.html`.
+- **`frontend` (`pinnacle-frontend`)** is the controller and JSON shared by
+  `--web`, `--helper` and the desktop app. It owns `AppState` for a session,
+  and the run rules stay in `core::session`.
+- **`desktop` (`pinnacle-cypat-desktop`)** is the GPUI app meant to replace
+  `gui` at parity. It runs the controller in process on Windows, and on Linux
+  in `pkexec pinnacle-cypat --helper` (`docs/helper-protocol.md`). It is not in
+  releases yet.
 - **`gui` (`pinnacle-cypat-gui`)** is the Windows desktop app (eframe/egui). It
   also builds and runs its tests on Linux for development.
 
-**One engine, three thin front ends.** `engine::run` takes a `RunPlan` (README
+**One engine, four thin front ends.** `engine::run` takes a `RunPlan` (README
 choice, task flags, dry run, cancel flag) and emits `RunEvent`s. The CLI, GUI
 and web UI only build plans and display events. The GUI and web UI share
 `session.rs` (`AppState`, `Action`, `real_run_gate`). The real run stays locked

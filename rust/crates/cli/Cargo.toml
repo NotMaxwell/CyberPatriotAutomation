@@ -20,6 +20,8 @@ path = "src/main.rs"
 [dependencies]
 # `serde` for the web UI's JSON: the README model and the file listing.
 pinnacle-core = { workspace = true, features = ["serde"] }
+# The controller and its JSON, shared by --web and --helper.
+pinnacle-frontend.workspace = true
 # `net` and `signal` for the web UI's loopback server and its Ctrl+C.
 tokio = { workspace = true, features = ["net", "signal"] }
 indicatif.workspace = true

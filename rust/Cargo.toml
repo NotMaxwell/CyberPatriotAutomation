@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # =============================================================================
 #
-# Five crates, split along the line that already existed in the code:
+# The crates, split along the line that already existed in the code:
 #
 #   pinnacle-core       the OS-agnostic half - README parsing, the remediation
 #                       ledger, the run log, the models, the console, and the
@@ -14,16 +14,29 @@
 #   pinnacle-windows    Win32 bindings, the *_ops wrappers, the hardening tables
 #                       and the Windows tasks.
 #   pinnacle-linux      the same shape for Linux: /etc, systemd, PAM, apt.
+#   pinnacle-frontend   the session behind the graphical front ends: the
+#                       controller, its JSON, and the root-helper protocol and
+#                       client that a native Linux GUI talks to.
 #   pinnacle-cypat      the binary and the Linux web UI. Selects a platform
 #                       crate by cfg and knows nothing else about either.
 #   pinnacle-cypat-gui  the Windows desktop GUI (eframe/egui). Also builds on
 #                       Linux, for development only.
+#   pinnacle-cypat-desktop the GPUI desktop app that replaces it once at parity.
 #
 # The split is what makes a second operating system additive rather than a set
 # of `#[cfg]` branches threaded through every task. Two implementations kept in
 # one file drift silently; two crates cannot.
 [workspace]
-members = ["crates/core", "crates/windows", "crates/linux", "crates/cli", "crates/gui"]
+exclude = ["vendor"]
+members = [
+    "crates/core",
+    "crates/windows",
+    "crates/linux",
+    "crates/frontend",
+    "crates/cli",
+    "crates/gui",
+    "crates/desktop",
+]
 resolver = "3"
 
 [workspace.package]
@@ -43,6 +56,7 @@ publish = false
 pinnacle-core = { path = "crates/core" }
 pinnacle-windows = { path = "crates/windows" }
 pinnacle-linux = { path = "crates/linux" }
+pinnacle-frontend = { path = "crates/frontend" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "fs"] }
 async-trait = "0.1"
@@ -81,3 +95,13 @@ opt-level = "z"
 panic = "abort"
 # Drop symbols; the binary ships to a competition image, not to a debugger.
 strip = true
+
+# gpui-pre-windows 0.3.14, vendored and patched: upstream's release build embeds
+# shader bytecode that only a Windows host with fxc.exe can produce, and its debug
+# build reads the HLSL from the build machine's path at run time (and turns on the
+# D3D debug layer, which fails without Windows' optional Graphics Tools). The
+# patch compiles HLSL embedded in the exe with D3DCompile at start-up, so a
+# release cross-build from Linux runs on any Windows 8.1+ machine. See
+# vendor/gpui-pre-windows/src/directx_renderer.rs (shader_resources).
+[patch.crates-io]
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }

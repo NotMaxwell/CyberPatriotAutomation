@@ -30,13 +30,14 @@ The full reference — every task, why it exists, what it changes and how — is
 
 ## Architecture
 
-`rust/` is a Cargo workspace of five crates. The split is along the line that
+`rust/` is a Cargo workspace of seven crates. The split is along the line that
 already existed in the code, and it is what makes a second operating system
 additive rather than a set of `#[cfg]` branches threaded through every task.
 
 ```
 rust/
 ├── Cargo.toml                     workspace root; the release profile lives here
+├── vendor/gpui-pre-windows        patched upstream crate ([patch.crates-io]); see VENDORED.md
 └── crates/
     ├── core/          pinnacle-core     — no operating system named
     │   ├── platform.rs                  the seam: TaskSpec, Concurrency, Platform
@@ -66,9 +67,14 @@ rust/
     │   └── tasks/
     ├── gui/           pinnacle-cypat-gui — Windows desktop GUI (eframe/egui)
     │   └── app.rs · screens/ · theme.rs · state.rs · backend.rs
+    ├── frontend/      pinnacle-frontend — the session behind the graphical front ends
+    │   ├── controller.rs · api.rs       owns AppState; Action and Snapshot JSON
+    │   └── protocol.rs · helper.rs · client.rs   --helper over stdio, and the GUI's client
+    ├── desktop/       pinnacle-cypat-desktop — GPUI desktop app (replaces gui/ at parity)
+    │   └── app.rs · backend.rs · session.rs · hooks.rs · motion.rs · tabs/ · overlays/
     └── cli/           pinnacle-cypat    — the binary
         ├── main.rs                      argument parsing; bare launch opens a front end
-        └── web/                         Linux web UI: server, api, controller, index.html
+        └── web/                         Linux web UI: HTTP server, index.html
 ```
 
 **Which crate does a change belong in?** If it names Windows or Linux, it is not
@@ -111,12 +117,19 @@ Group Policy has none on Linux. Do not add a stub that reports success.
 
 ## Front ends
 
-There are three, all thin: the CLI, the Windows GUI (`crates/gui`) and the Linux
-web UI (`crates/cli/src/web/`, `--web`). None runs tasks itself. Each builds a
+There are four, all thin: the CLI, the Windows GUI (`crates/gui`), the Linux
+web UI (`crates/cli/src/web/`, `--web`) and the GPUI desktop app
+(`crates/desktop`), which is in development and not yet shipped. The desktop app
+is a client of `pinnacle_frontend::Client`; it holds no run rules and reads the
+gate from the snapshot. None runs tasks itself. Each builds a
 `RunPlan` and displays the `RunEvent`s from `pinnacle_core::engine`; the GUI and web
 UI share `pinnacle_core::session` (`AppState`, `Action`, `real_run_gate`) and
-`pinnacle_core::files`. Keep run logic in the engine and rules about *when* a run is
-allowed in `session`; a rule implemented in only one front end is a rule the other
+`pinnacle_core::files`. The web UI's controller and JSON live in
+`crates/frontend`, which also serves them over stdio as `--helper` for a native
+Linux GUI that runs as the person and starts the helper through `pkexec`
+(`docs/helper-protocol.md`); the server in `web/` is only HTTP and its checks. No screenshot hook in either
+GUI can start a real run; each pins that with a test. Keep run logic in the
+engine and rules about *when* a run is allowed in `session`; a rule implemented in only one front end is a rule the other
 one lacks. The real run must stay locked until a finished, uncancelled dry run of
 the same selection and README. The GUI crate also builds on Linux (glow renderer,
 development only) so its tests run there and its screens can be screenshotted under

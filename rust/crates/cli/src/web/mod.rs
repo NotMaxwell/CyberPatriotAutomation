@@ -9,9 +9,10 @@
 //! as the logged-in user, talking to this process running as root, has neither
 //! problem. The screens and the rules are the desktop GUI's, through
 //! `pinnacle_core::session`; only the drawing is different.
+//!
+//! This module is only the transport: HTTP and its security checks. The
+//! controller and the JSON are `pinnacle_frontend`'s, shared with `--helper`.
 
-mod api;
-mod controller;
 mod server;
 
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 use pinnacle_core::platform::Platform;
 use tokio::net::TcpListener;
 
-use controller::Controller;
+use pinnacle_frontend::{Controller, WebAction};
 use server::Guard;
 
 /// How long the server waits for the page to come back once its last event
@@ -48,7 +49,7 @@ pub async fn serve<P: Platform + 'static>(port: Option<u16>) -> std::io::Result<
 
     let ctl = Controller::<P>::new();
     // Start where the desktop GUI starts: looking for the README.
-    let _ = ctl.perform(api::WebAction::Discover);
+    let _ = ctl.act(WebAction::Discover);
     let ticker = tokio::spawn(ctl.clone().tick());
 
     let mut idle_check = tokio::time::interval(Duration::from_secs(1));
@@ -142,93 +143,4 @@ fn browser_command(url: &str) -> std::process::Command {
     }
     c.args(["xdg-open", url]);
     c
-}
-
-#[cfg(test)]
-pub(crate) mod test_support {
-    use pinnacle_core::models::{ReadmeData, SystemInfo, TaskResult};
-    use pinnacle_core::platform::{Concurrency, Platform, TaskSpec};
-    use pinnacle_core::session::AppState;
-    use pinnacle_core::task::Task;
-
-    struct Nothing;
-
-    #[async_trait::async_trait]
-    impl Task for Nothing {
-        fn name(&self) -> &str {
-            "nothing"
-        }
-        fn description(&self) -> &str {
-            ""
-        }
-        fn dry_run(&self) -> bool {
-            true
-        }
-        fn set_dry_run(&mut self, _: bool) {}
-        async fn read_system_state(&mut self) -> SystemInfo {
-            SystemInfo::default()
-        }
-        async fn execute(&mut self) -> TaskResult {
-            TaskResult::default()
-        }
-        async fn verify(&mut self) -> bool {
-            true
-        }
-    }
-
-    fn build(_: Option<&ReadmeData>) -> Box<dyn Task> {
-        Box::new(Nothing)
-    }
-
-    pub static TASKS: [TaskSpec; 3] = [
-        TaskSpec {
-            flag: "--password-policy",
-            short: "-p",
-            help: "",
-            label: "Password Policy",
-            detail: "",
-            needs_readme: false,
-            concurrency: Concurrency::Sequential,
-            build,
-        },
-        TaskSpec {
-            flag: "--user-management",
-            short: "-u",
-            help: "",
-            label: "User Management",
-            detail: "",
-            needs_readme: true,
-            concurrency: Concurrency::Sequential,
-            build,
-        },
-        TaskSpec {
-            flag: "--dns-settings",
-            short: "",
-            help: "",
-            label: "DNS Settings Audit",
-            detail: "",
-            needs_readme: false,
-            concurrency: Concurrency::Concurrent,
-            build,
-        },
-    ];
-
-    /// A platform whose tasks change nothing, so no test can touch the machine.
-    pub struct TestPlatform;
-
-    impl Platform for TestPlatform {
-        const NAME: &'static str = "Test";
-        const PRIVILEGED_ROLE: &'static str = "root";
-        const ELEVATION_HINT: &'static str = "use sudo";
-        fn tasks() -> &'static [TaskSpec] {
-            &TASKS
-        }
-        fn is_privileged() -> bool {
-            false
-        }
-    }
-
-    pub fn state(privileged: bool) -> AppState {
-        AppState::new(&TASKS, privileged, "root", "use sudo")
-    }
 }

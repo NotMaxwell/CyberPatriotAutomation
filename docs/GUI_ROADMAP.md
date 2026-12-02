@@ -9,11 +9,12 @@ README-locations picker on launch, a workflow gated by the dry run, **every**
 README field editable (the plan had only the lists), and a file browser in both
 front ends. The checkboxes below record what the plan asked for; the code is the
 record of what was built. See [the README](../README.md#the-gui) for the result.
+M8, a GPUI desktop app to replace the egui GUI, is in progress.
 
 | Platform | Front end | Why |
 |---|---|---|
 | Windows | Native window (Rust, `eframe`/egui) | Preferred. Windows images have a desktop, the binary already runs elevated, and no extra runtime is needed. |
-| Linux | Local web UI served by the binary, opened in the image's browser | A native window is a poor fit on Linux, for two reasons: (1) the shipped binary is static musl (`scripts/publish.sh`), and a GUI toolkit loads X11/Wayland/GL libraries at runtime, which a static musl binary cannot do; (2) the tool must run as root, and on Ubuntu 22.04's default Wayland session a window opened from `sudo` is refused by the display server. A web UI avoids both: the root binary serves HTTP on loopback and the browser runs as the normal user. |
+| Linux | Local web UI served by the binary, opened in the image's browser | A native window is a poor fit on Linux, for two reasons: (1) the shipped binary is static musl (`scripts/publish.sh`), and a GUI toolkit loads X11/Wayland/GL libraries at runtime, which a static musl binary cannot do; (2) the tool must run as root, and on Ubuntu 22.04's default Wayland session a window opened from `sudo` is refused by the display server. A web UI avoids both: the root binary serves HTTP on loopback and the browser runs as the normal user. The native-window objection still holds for the shipped root binary; M8 works around it with a GUI that runs as the user plus a `pkexec` root helper, and the web UI stays the Linux front end until M8 ships there. |
 
 Both front ends sit on one shared run engine (M2), so the task pipeline and the
 run log stay identical whichever one a run uses.
@@ -112,6 +113,28 @@ The lead did this: launchers (`RUN.bat`, `RUN.ps1` launch the GUI; `RUN.sh` defa
 - [x] `publish.sh` builds `pinnacle-cypat-gui.exe` next to the CLI exe.
 - [x] Version bump (minor) and a CHANGELOG entry (1.23.0).
 - [ ] Full runs on Windows 10, Server, and Ubuntu 22.04 images. Keep the run logs in `ReferenceMaterial/`. The only run logs there are still Windows v1.8.0; see item 3 below for Linux.
+
+## M8 — GPUI desktop app (in progress)
+
+A GPUI app (`rust/crates/desktop`) to replace the egui GUI. The native-window
+objection for Linux still holds for the shipped root binary; M8 works around it
+with a GUI that runs as the user plus a `pkexec` root helper, and the web UI stays
+the Linux front end until M8 ships there. See `docs/ARCHITECTURE.md` §8.5.
+
+- [x] `crates/frontend` and `pinnacle-cypat --helper` (`docs/helper-protocol.md`).
+- [x] Desktop shell; README, Run and Results tabs.
+- [x] Locations picker and file browser; apply dialog.
+- [x] Vendored renderer patch (`rust/vendor/gpui-pre-windows`) and native MSVC link.
+- [x] Screenshot hooks and scripts (`shoot.sh`, `shoot.ps1`).
+- [x] Run and Results tab motion.
+- [ ] G02: build health, a self-contained exe that starts on Server 2019, and the exe in `publish.sh`.
+- [ ] G03: README tab and overlay motion.
+- [ ] The `PKEXEC_UID` invoking-user gap (queue chunk G04), required before a Linux desktop build ships.
+- [ ] A full dry and real run on a Windows VM, with the ledger matching the egui GUI's.
+- [ ] Replace `crates/gui` once the desktop app is at parity.
+
+**Done when:** the desktop app ships in `publish.sh`, a real run on a Windows image
+produces the same ledger as the egui GUI, and `crates/gui` is removed.
 
 ---
 

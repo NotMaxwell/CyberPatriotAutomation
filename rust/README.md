@@ -352,7 +352,7 @@ behavioural change and record it in [CHANGELOG.md](CHANGELOG.md).
 
 ## Layout
 
-A Cargo workspace of five crates. `pinnacle-core` holds everything that does not
+A Cargo workspace of seven crates. `pinnacle-core` holds everything that does not
 name an operating system; each platform crate implements
 `pinnacle_core::platform::Platform` and is selected by one `cfg` in the binary.
 
@@ -362,7 +362,9 @@ name an operating system; each platform crate implements
 | `crates/windows` | `native/` (Win32), `{account,policy,registry,service}_ops.rs`, `knowledge.rs`, `chocolatey.rs`, `tasks/` — fifteen tasks |
 | `crates/linux` | `file_ops.rs`, `systemd_ops.rs`, `user_ops.rs`, `apt.rs`, `knowledge.rs`, `tasks/` — sixteen tasks |
 | `crates/gui` | `app.rs`, `screens/`, `theme.rs` — the Windows desktop GUI (`pinnacle-cypat-gui`) |
-| `crates/cli` | `main.rs` (flags, bare-launch front end), `web/` (the Linux web UI) |
+| `crates/frontend` | `controller.rs` and `api.rs` (the session and JSON shared by the web UI, `--helper` and the desktop app), `protocol.rs`, `helper.rs`, `client.rs` (the `--helper` protocol, helper and client) |
+| `crates/desktop` | the GPUI desktop app (`pinnacle-cypat-desktop`, binary `pinnacle-desktop`) — not yet shipped |
+| `crates/cli` | `main.rs` (flags, bare-launch front end), `web/` (the Linux web UI's HTTP server) |
 
 Where the C# port's files ended up:
 

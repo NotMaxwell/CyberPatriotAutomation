@@ -91,6 +91,9 @@ GPU driver.
 starts it elevated without asking. Either way the pill at the top right says
 whether the GUI is elevated, and the real run stays locked if it is not.
 
+A GPUI replacement for this GUI (`rust/crates/desktop`) is in development.
+Releases still ship this egui GUI. See [docs/GUI_ROADMAP.md](docs/GUI_ROADMAP.md).
+
 ---
 
 ## The web UI
@@ -305,6 +308,7 @@ These are the same on both platforms:
 | `--help` | `-h` | Show the flag table and exit |
 | `--web` | | Open the web UI in a browser, served from `127.0.0.1` (Linux) |
 | `--port <n>` | | With `--web`, listen on port `<n>` instead of a random one |
+| `--helper` | | Serve the native GUI over stdin/stdout; started as root by `pkexec` ([protocol](docs/helper-protocol.md)) |
 | `--version` | `-V` | Print version and build date, then exit |
 | `--readme <path>` | `-r` | Read the competition README at `<path>` |
 | `--auto-readme` | `-R` | Find the README automatically |
@@ -390,8 +394,9 @@ from the command echo.
 
 ## Implementation
 
-One Rust program, `rust/`, built as a five-crate workspace: an OS-agnostic core,
-a crate per platform, the Windows GUI, and the binary. The README parser, the
+One Rust program, `rust/`, built as a seven-crate workspace: an OS-agnostic core,
+a crate per platform, the Windows GUI, the shared front-end session crate, the
+GPUI desktop app (in development), and the binary. The README parser, the
 remediation ledger, the run log and the whole run pipeline live in the core and
 are identical on both platforms — adding Linux needed no change to any of them.
 
@@ -453,7 +458,7 @@ Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#11-build-test-publish).
 
 ## Project layout
 
-`rust/` is a Cargo workspace of five crates, split so that adding an operating
+`rust/` is a Cargo workspace of seven crates, split so that adding an operating
 system is additive rather than a set of `#[cfg]` branches through every task.
 
 ```
@@ -462,7 +467,9 @@ PinnacleCyPat/
 ├── RUN.sh                         Linux launcher → the web UI
 ├── LICENSE                        Apache License 2.0
 ├── NOTICE                         Attribution, trademark, third-party components
+├── packaging/linux/               Polkit policy for the --helper mode
 ├── rust/
+│   ├── vendor/gpui-pre-windows/   Patched upstream crate; see VENDORED.md there
 │   └── crates/
 │       ├── core/                  pinnacle-core — nothing here names an OS
 │       │   ├── platform.rs        The seam: TaskSpec, Concurrency, Platform
@@ -488,14 +495,21 @@ PinnacleCyPat/
 │       │   ├── app.rs             Layout, actions, dialogs, screenshot hooks
 │       │   ├── screens/           README, Run, Results, file browser
 │       │   └── theme.rs           Light theme
+│       ├── frontend/              pinnacle-frontend — session shared by the web UI, --helper and desktop
+│       │   ├── controller.rs      Owns AppState; runs the engine
+│       │   ├── api.rs             Action and Snapshot JSON
+│       │   └── helper.rs · protocol.rs · client.rs   The --helper stdio protocol and its client
+│       ├── desktop/               pinnacle-cypat-desktop — GPUI desktop app, in development, not in releases
 │       └── cli/                   pinnacle-cypat — the binary
 │           ├── main.rs            Flag parsing, bare-launch front end
-│           └── web/               The Linux web UI: server, api, controller, index.html
+│           └── web/               The Linux web UI: HTTP server, index.html
 ├── scripts/                       check.sh / check.ps1 / publish.sh
 └── docs/
     ├── ARCHITECTURE.md            Full reference — every task and utility
     ├── CONTRIBUTING.md            Coding standards
     ├── CLAUDE.md                  AI assistant instructions
+    ├── helper-protocol.md         The --helper stdio protocol
+    ├── GUI_ROADMAP.md             GUI milestones, including the GPUI desktop app
     └── TASK_ANALYSIS.md           Task roadmap
 ```
 
