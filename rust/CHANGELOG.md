@@ -51,6 +51,9 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   `RegValue` enum instead of positional tuples (P1a). A snapshot test pins the
   table's contents before and after the conversion. No behaviour change to the
   binary.
+- Desktop GUI (G03): the README tab and the overlays now animate their motion
+  through the shared motion helpers, and every motion helper has a caller. Tooling
+  and desktop only, no behaviour change to the hardening binary.
 
 ## 1.38.1
 
