@@ -17,7 +17,29 @@ agents and hooks).
 
 ## Handoff
 - Handoff dir: `/home/pinnacle/Dev/Work/CyberPatriotAutomation/.assemblyline`
-- Queue file: `docs/stig/QUEUE.md`
+- Queue files: `docs/stig/QUEUE.md` (STIG programme) and `docs/gui/QUEUE.md`
+  (the desktop GUI, Windows build health, and other non-STIG work). The
+  manager names which one a chunk is in.
+
+## Windows host
+The project is also worked on from a Windows 11 machine (MSVC toolchain, Git
+Bash, no WSL, shell not elevated). When `git rev-parse --show-toplevel` is
+under `C:/`, these replace the Linux values above:
+- Main checkout: `C:/Users/Willi/Dev/School/CyberPatriot/CyberPatriotAutomation`
+- Handoff dir: `C:/Users/Willi/Dev/School/CyberPatriot/CyberPatriotAutomation/.assemblyline`
+- `pinnacle-linux` does not compile on a Windows host, so `--workspace` alone
+  fails. GUI crates embed a `requireAdministrator` manifest in every binary,
+  test harness included, so their tests need `__COMPAT_LAYER=RunAsInvoker`
+  (which also keeps them unelevated). Until a build-health chunk fixes both:
+  - Fast gate: from `rust/`, `cargo clippy --workspace --exclude pinnacle-linux --all-targets -- -D warnings && __COMPAT_LAYER=RunAsInvoker cargo test --workspace --exclude pinnacle-linux`.
+  - Full gate: `cargo fmt --check` plus the fast gate. `scripts/check.sh`
+    does not pass here.
+  - A chunk that touches `crates/linux` cannot be gated on this host. The
+    reviewer reports that as a gap for the user to gate on Linux; it is not
+    an APPROVE.
+- Never run a non-dry-run task here. To look at the desktop app, use
+  `rust/crates/desktop/shoot.ps1` (unelevated, hook-driven), and delete the
+  run log a dry-run hook leaves on the Desktop.
 
 ## Gate
 Every checkout uses its **own** target dir (the default `rust/target`). Never set
@@ -73,8 +95,11 @@ exists (found in UG01 review r2). Run gates with `env -u CARGO_TARGET_DIR`.
 - `tooling`: `scripts/`, `docs/stig/README.md`
 - `win`: `rust/crates/windows/**`, `docs/stig/win11.csv`
 - `linux`: `rust/crates/linux/**`, `docs/stig/ubuntu2204.csv`
-- `core`: `rust/crates/core/**`, `rust/crates/cli/**`, `rust/crates/gui/**`
+- `core`: `rust/crates/core/**`, `rust/crates/cli/**`, `rust/crates/gui/**`,
+  workspace `Cargo.toml`/`Cargo.lock`, `scripts/check.sh`, `scripts/publish.sh`
   (conflicts with every lane; run it alone)
+- `desktop`: `rust/crates/desktop/**`, `rust/crates/frontend/**` (the GPUI
+  app and its session layer; once they are on `main`)
 
 ## Safety rules the reviewer treats as blockers
 - Every bullet in `CLAUDE.md` § "Rules that are easy to break". In
