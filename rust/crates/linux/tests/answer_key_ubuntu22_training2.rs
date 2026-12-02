@@ -23,6 +23,8 @@
 //! 22.04 text the key describes and checking that the result is what the scorer
 //! reads.
 
+#![cfg(unix)]
+
 use pinnacle_core::models::{AuthorizedUser, GroupRequirement, ReadmeData, SoftwareRequirement};
 use pinnacle_linux::file_ops::{self, Style};
 use pinnacle_linux::knowledge::{

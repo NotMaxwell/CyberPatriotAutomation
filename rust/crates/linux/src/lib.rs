@@ -23,6 +23,13 @@
 //! it is implemented: an entry that did nothing would be worse than its
 //! absence, because the run would report success having changed nothing.
 
+// Every module here reads or writes unix file modes, uids and symlinks
+// (`std::os::unix`), so off unix the crate is empty rather than half-built.
+// The front ends depend on it only under `cfg(target_os = "linux")`; this
+// gate exists so `cargo clippy/test --workspace` also builds on a Windows
+// host, where it failed on the first unguarded `std::os::unix` import (G02).
+#![cfg(unix)]
+
 pub mod apt;
 pub mod dconf_ops;
 pub mod file_ops;

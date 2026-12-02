@@ -27,6 +27,8 @@
 //! Like `answer_key.rs`, these test the tool's *decisions*, never `execute()`,
 //! and never touch the host.
 
+#![cfg(unix)]
+
 use pinnacle_core::models::{AuthorizedUser, GroupRequirement, ReadmeData, SoftwareRequirement};
 use pinnacle_linux::file_ops;
 use pinnacle_linux::knowledge::{
