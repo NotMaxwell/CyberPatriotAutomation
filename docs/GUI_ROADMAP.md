@@ -128,7 +128,7 @@ the Linux front end until M8 ships there. See `docs/ARCHITECTURE.md` §8.5.
 - [x] Screenshot hooks and scripts (`shoot.sh`, `shoot.ps1`).
 - [x] Run and Results tab motion.
 - [ ] G02: build health, a self-contained exe that starts on Server 2019, and the exe in `publish.sh`.
-- [ ] G03: README tab and overlay motion.
+- [x] G03: README tab and overlay motion.
 - [ ] The `PKEXEC_UID` invoking-user gap (queue chunk G04), required before a Linux desktop build ships.
 - [ ] A full dry and real run on a Windows VM, with the ledger matching the egui GUI's.
 - [ ] Replace `crates/gui` once the desktop app is at parity.

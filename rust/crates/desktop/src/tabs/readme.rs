@@ -14,8 +14,9 @@
 //! typing only writes the one field it belongs to.
 //!
 //! The decisions (what an edit does to the data, what a save sends, whether
-//! Continue is allowed, how directives are ordered) are plain functions
-//! above the drawing code so they are tested without a window.
+//! Continue is allowed, how directives are ordered, what to draw while a
+//! README loads and when "Saved" shows) are plain functions above the drawing
+//! code so they are tested without a window.
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::Sizable as _;
@@ -28,6 +29,7 @@ use pinnacle_frontend::api::DirectiveView;
 use pinnacle_frontend::{Snapshot, TabName, WebAction};
 
 use super::{PAGE_PADDING, act, observe_session};
+use crate::motion::{self, Feedback};
 use crate::session::Session;
 use crate::theme::{self, Tone};
 
@@ -288,6 +290,46 @@ pub fn continue_blocker(inspecting: bool, dirty: bool, roster_empty: bool) -> Op
     }
 }
 
+/// What the tab is waiting for, if anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loading {
+    No,
+    Discovering,
+    Inspecting,
+}
+
+/// A README being read always shows the skeleton (what is on screen is about
+/// to be replaced, so editing it would be thrown away); discovery only does
+/// when there is nothing to show, since the picker covers the tab anyway.
+pub fn loading(inspecting: bool, discovering: bool, have_readme: bool) -> Loading {
+    if inspecting {
+        Loading::Inspecting
+    } else if discovering && !have_readme {
+        Loading::Discovering
+    } else {
+        Loading::No
+    }
+}
+
+/// The line under the page title: the skeleton replaces the only status text,
+/// so the words say what is happening. `reading` is `snapshot.readme_path`.
+pub fn subtitle(source: Option<&str>, loading: Loading, reading: &str) -> String {
+    match loading {
+        Loading::Inspecting if !reading.trim().is_empty() => format!("Reading {reading}"),
+        Loading::Inspecting => "Reading the README...".to_string(),
+        Loading::Discovering => "Looking for the README...".to_string(),
+        Loading::No => source.map_or("No README loaded".to_string(), |s| format!("Read from {s}")),
+    }
+}
+
+/// Whether a restart of the draft is the session confirming our save: one was
+/// sent and the data came back marked edited (a revert or a new README comes
+/// back unedited). "Saved" must not show before this, since a refusal only
+/// reaches the banner. Call only when the draft restarted.
+pub fn save_landed(save_sent: bool, edited: bool) -> bool {
+    save_sent && edited
+}
+
 /// Only the password column is ever hidden, and only until the person asks
 /// to see passwords: a glance at the screen, or a screenshot in a help
 /// request, must not leak the round's accounts.
@@ -430,6 +472,10 @@ pub struct ReadmeTab {
     /// What the draft was last started from, and whether that was an edit.
     synced: Option<String>,
     dirty: bool,
+    /// "Saved" on the Save button for a moment after the session takes the edits.
+    saved: Feedback,
+    /// A save was sent and has not come back yet.
+    save_sent: bool,
     show_passwords: bool,
     inputs: Option<Inputs>,
     rebuild: bool,
@@ -449,6 +495,8 @@ impl ReadmeTab {
             draft: None,
             synced: None,
             dirty: false,
+            saved: Feedback::default(),
+            save_sent: false,
             show_passwords: false,
             inputs: None,
             rebuild: false,
@@ -459,15 +507,18 @@ impl ReadmeTab {
         }
     }
 
-    /// Start the draft over when the session's data changed under it.
-    fn sync(&mut self, effective: Option<&ReadmeData>, edited: bool) {
+    /// Start the draft over when the session's data changed under it. True
+    /// when it did.
+    fn sync(&mut self, effective: Option<&ReadmeData>, edited: bool) -> bool {
         let now = effective.map(|d| format!("{edited}|{}", signature(d)));
-        if now != self.synced {
-            self.synced = now;
-            self.draft = effective.cloned();
-            self.dirty = false;
-            self.rebuild = true;
+        if now == self.synced {
+            return false;
         }
+        self.synced = now;
+        self.draft = effective.cloned();
+        self.dirty = false;
+        self.rebuild = true;
+        true
     }
 
     fn edit(&mut self, field: Field, text: &str, cx: &mut Context<Self>) {
@@ -527,6 +578,7 @@ impl ReadmeTab {
 
     /// Throw the draft away and start from what the session has.
     fn discard(&mut self, cx: &mut Context<Self>) {
+        self.save_sent = false;
         self.synced = None;
         cx.notify();
     }
@@ -552,6 +604,7 @@ impl ReadmeTab {
                 },
                 cx,
             );
+            self.save_sent = true;
         }
     }
 
@@ -871,11 +924,63 @@ fn add_button(id: &'static str, label: &'static str) -> Button {
     theme::secondary_button(id, label).small()
 }
 
+/// Placeholders shaped like the summary, the directives and an editor card,
+/// while a README is read or looked for. One shimmer for all of it: each loop
+/// redraws the window (motion.rs). `animate` is false while the locations picker
+/// is open over the tab: its own skeleton already runs the one loop.
+fn readme_skeleton(animate: bool) -> AnyElement {
+    use motion::skeleton_block as block;
+    let summary = theme::card()
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(block(relative(0.45), 22.))
+                        .child(block(relative(0.3), 12.)),
+                )
+                .child(block(px(120.), 32.)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(10.))
+                .children((0..5).map(|_| block(px(110.), 66.))),
+        );
+    let directives = theme::card()
+        .child(block(relative(0.35), 18.))
+        .child(block(relative(0.55), 12.))
+        .children((0..3).map(|_| block(relative(1.), 52.)));
+    let editor = theme::card()
+        .child(block(relative(0.25), 18.))
+        .child(block(relative(0.5), 12.))
+        .children((0..3).map(|_| block(relative(1.), 28.)));
+    let column = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::GAP))
+        .child(summary)
+        .child(directives)
+        .child(editor);
+    if animate {
+        motion::shimmer(column, "readme-skeleton").into_any_element()
+    } else {
+        column.into_any_element()
+    }
+}
+
 impl ReadmeTab {
-    fn summary(&self, snap: &Snapshot, cx: &mut Context<Self>) -> Div {
+    fn summary(&self, snap: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let readme = snap.readme.as_ref();
         let Some(d) = readme.and_then(|r| r.effective.as_ref()) else {
-            return self.no_readme(snap, cx);
+            return motion::fade_in(self.no_readme(snap, cx), "readme-none").into_any_element();
         };
         let session = self.session.clone();
         let source = readme.and_then(|r| r.source.clone());
@@ -885,7 +990,7 @@ impl ReadmeTab {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("   |   ");
-        theme::card()
+        let card = theme::card()
             .child(
                 div()
                     .flex()
@@ -907,10 +1012,12 @@ impl ReadmeTab {
                             ))
                             .child(theme::muted(sub).text_xs()),
                     )
-                    .child(
+                    .child(motion::pressable(
+                        "readme-change-lift",
                         theme::secondary_button("readme-change", "Change README")
                             .on_click(move |_, _, cx| act(&session, WebAction::Discover, cx)),
-                    ),
+                        true,
+                    )),
             )
             .child(
                 div()
@@ -919,36 +1026,46 @@ impl ReadmeTab {
                     .gap(px(10.))
                     .child(theme::stat_tile(
                         "Administrators",
-                        d.administrators.len().to_string(),
+                        motion::count_up("readme-stat-admins", d.administrators.len() as f64, 0),
                         Tone::Accent,
                     ))
                     .child(theme::stat_tile(
                         "Users",
-                        d.users.len().to_string(),
+                        motion::count_up("readme-stat-users", d.users.len() as f64, 0),
                         Tone::Accent,
                     ))
                     .child(theme::stat_tile(
                         "Groups",
-                        d.group_requirements.len().to_string(),
+                        motion::count_up(
+                            "readme-stat-groups",
+                            d.group_requirements.len() as f64,
+                            0,
+                        ),
                         Tone::Neutral,
                     ))
                     .child(theme::stat_tile(
                         "Critical services",
-                        d.critical_services.len().to_string(),
+                        motion::count_up(
+                            "readme-stat-critical",
+                            d.critical_services.len() as f64,
+                            0,
+                        ),
                         Tone::Success,
                     ))
                     .child(theme::stat_tile(
                         "Prohibited software",
-                        d.prohibited_software.len().to_string(),
+                        motion::count_up(
+                            "readme-stat-prohibited",
+                            d.prohibited_software.len() as f64,
+                            0,
+                        ),
                         Tone::Warning,
                     )),
-            )
+            );
+        motion::enter(card, "readme-summary", 0).into_any_element()
     }
 
     fn no_readme(&self, snap: &Snapshot, cx: &mut Context<Self>) -> Div {
-        if snap.inspecting {
-            return theme::card().child("Reading the README...");
-        }
         let _ = cx;
         let session = self.session.clone();
         let attempts = snap
@@ -976,10 +1093,12 @@ impl ReadmeTab {
                     .gap(px(2.))
                     .children(attempts.into_iter().map(|a| theme::muted(a).text_xs()))
             }))
-            .child(left(
+            .child(left(motion::pressable(
+                "readme-choose-lift",
                 theme::primary_button("readme-choose", "Choose README")
                     .on_click(move |_, _, cx| act(&session, WebAction::Discover, cx)),
-            ))
+                true,
+            )))
     }
 
     fn directives(&self, all: &[DirectiveView]) -> Option<Div> {
@@ -1160,16 +1279,16 @@ impl ReadmeTab {
                 );
             }
         }
-        card.child(left(
-            add_button(
-                match which {
-                    People::Administrators => "add-adm",
-                    People::Users => "add-usr",
-                },
-                add_label,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.add(table, cx))),
-        ))
+        let add_id = match which {
+            People::Administrators => "add-adm",
+            People::Users => "add-usr",
+        };
+        card.child(left(motion::pressable(
+            motion::keyed("readme-add-lift", add_id),
+            add_button(add_id, add_label)
+                .on_click(cx.listener(move |this, _, _, cx| this.add(table, cx))),
+            true,
+        )))
     }
 
     fn software_card(&self, d: &ReadmeData, inputs: &Inputs, cx: &mut Context<Self>) -> Div {
@@ -1219,8 +1338,11 @@ impl ReadmeTab {
                 );
             }
         }
-        card.child(left(add_button("add-sw", "Add software").on_click(
-            cx.listener(|this, _, _, cx| this.add(Table::Software, cx)),
+        card.child(left(motion::pressable(
+            motion::keyed("readme-add-lift", "add-sw"),
+            add_button("add-sw", "Add software")
+                .on_click(cx.listener(|this, _, _, cx| this.add(Table::Software, cx))),
+            true,
         )))
     }
 
@@ -1298,10 +1420,12 @@ impl ReadmeTab {
                         )),
                 );
         }
-        card.child(left(
+        card.child(left(motion::pressable(
+            motion::keyed("readme-add-lift", tag),
             add_button(tag, add_label)
                 .on_click(cx.listener(move |this, _, _, cx| this.add(table, cx))),
-        ))
+            true,
+        )))
     }
 
     fn groups_card(&self, d: &ReadmeData, inputs: &Inputs, cx: &mut Context<Self>) -> Div {
@@ -1380,7 +1504,8 @@ impl ReadmeTab {
                         row_box()
                             .child(theme::muted("Member").text_xs())
                             .child(div().w(px(240.)).child(Input::new(&row.add_member).small()))
-                            .child(
+                            .child(motion::pressable(
+                                ("readme-member-add-lift", gi),
                                 theme::secondary_button(
                                     SharedString::from(format!("member-add-{gi}")),
                                     "Add member",
@@ -1392,30 +1517,54 @@ impl ReadmeTab {
                                         this.add_member(gi, &text, cx);
                                     },
                                 )),
-                            ),
+                                true,
+                            )),
                     ),
             );
         }
-        card.child(left(add_button("add-group", "Add group").on_click(
-            cx.listener(|this, _, _, cx| this.add(Table::Groups, cx)),
+        card.child(left(motion::pressable(
+            motion::keyed("readme-add-lift", "add-group"),
+            add_button("add-group", "Add group")
+                .on_click(cx.listener(|this, _, _, cx| this.add(Table::Groups, cx))),
+            true,
         )))
     }
 
     fn editors(&self, d: &ReadmeData, inputs: &Inputs, cx: &mut Context<Self>) -> Div {
+        let cards = [
+            self.details_card(inputs),
+            self.people_card(People::Administrators, d, inputs, cx),
+            self.people_card(People::Users, d, inputs, cx),
+            self.software_card(d, inputs, cx),
+            self.lines_card(Lines::ProhibitedSoftware, d, inputs, cx),
+            self.lines_card(Lines::CriticalServices, d, inputs, cx),
+            self.lines_card(Lines::ProhibitedServices, d, inputs, cx),
+            self.groups_card(d, inputs, cx),
+            self.lines_card(Lines::UsersToCreate, d, inputs, cx),
+            self.lines_card(Lines::Guidelines, d, inputs, cx),
+        ];
+        div().flex().flex_col().gap(px(theme::GAP)).children(
+            cards
+                .into_iter()
+                .enumerate()
+                .map(|(k, card)| motion::enter(card, ("readme-editor", k), 2 + k)),
+        )
+    }
+
+    /// The scrolling column the sections sit in.
+    fn page(&self, sections: Vec<AnyElement>) -> Stateful<Div> {
         div()
+            .id("readme-page")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(px(PAGE_PADDING.0))
+            .py(px(PAGE_PADDING.1))
             .flex()
             .flex_col()
             .gap(px(theme::GAP))
-            .child(self.details_card(inputs))
-            .child(self.people_card(People::Administrators, d, inputs, cx))
-            .child(self.people_card(People::Users, d, inputs, cx))
-            .child(self.software_card(d, inputs, cx))
-            .child(self.lines_card(Lines::ProhibitedSoftware, d, inputs, cx))
-            .child(self.lines_card(Lines::CriticalServices, d, inputs, cx))
-            .child(self.lines_card(Lines::ProhibitedServices, d, inputs, cx))
-            .child(self.groups_card(d, inputs, cx))
-            .child(self.lines_card(Lines::UsersToCreate, d, inputs, cx))
-            .child(self.lines_card(Lines::Guidelines, d, inputs, cx))
+            .children(sections)
     }
 
     fn save_bar(&self, edited: bool, blocker: Option<&'static str>, cx: &mut Context<Self>) -> Div {
@@ -1430,33 +1579,45 @@ impl ReadmeTab {
             .bg(theme::c(theme::SURFACE))
             .border_t_1()
             .border_color(theme::c(theme::BORDER))
-            .child(
-                theme::primary_button("readme-save", "Save edits")
+            .child(motion::pressable(
+                "readme-save-lift",
+                theme::primary_button("readme-save", self.saved.label("Save edits", "Saved"))
                     .disabled(!self.dirty)
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-            )
+                self.dirty,
+            ))
             .children(self.dirty.then(|| {
-                theme::secondary_button("readme-discard", "Discard changes")
-                    .on_click(cx.listener(|this, _, _, cx| this.discard(cx)))
+                motion::pressable(
+                    "readme-discard-lift",
+                    theme::secondary_button("readme-discard", "Discard changes")
+                        .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
+                    true,
+                )
             }))
-            .child(
+            .child(motion::pressable(
+                "readme-revert-lift",
                 theme::secondary_button("readme-revert", "Revert to parsed")
                     .disabled(!edited)
                     .on_click(move |_, _, cx| act(&revert, WebAction::RevertReadme, cx)),
-            )
-            .children(
-                self.dirty
-                    .then(|| theme::pill("Unsaved changes", Tone::Warning)),
-            )
+                edited,
+            ))
+            .children(self.dirty.then(|| {
+                motion::pop(
+                    theme::pill("Unsaved changes", Tone::Warning),
+                    "readme-unsaved",
+                )
+            }))
             .child(div().flex_1())
             .children(blocker.map(|b| theme::muted(b).text_xs()))
-            .child(
+            .child(motion::pressable(
+                "readme-continue-lift",
                 theme::primary_button("readme-continue", "Continue to Run")
                     .disabled(blocker.is_some())
                     .on_click(move |_, _, cx| {
                         act(&run, WebAction::SetTab { tab: TabName::Run }, cx)
                     }),
-            )
+                blocker.is_none(),
+            ))
     }
 }
 
@@ -1485,7 +1646,12 @@ impl Render for ReadmeTab {
         let readme = snap.readme.as_ref();
         let effective = readme.and_then(|r| r.effective.as_ref());
         let edited = readme.is_some_and(|r| r.edited);
-        self.sync(effective, edited);
+        if self.sync(effective, edited) {
+            if save_landed(self.save_sent, edited) {
+                self.saved.trigger(cx);
+            }
+            self.save_sent = false;
+        }
         if self.rebuild {
             self.rebuild = false;
             self.build_inputs(window, cx);
@@ -1495,6 +1661,7 @@ impl Render for ReadmeTab {
         }
 
         let source = readme.and_then(|r| r.source.clone());
+        let loading = loading(snap.inspecting, snap.discovering, effective.is_some());
         let roster_bare = effective.is_some_and(roster_empty);
         let blocker = continue_blocker(snap.inspecting, self.dirty, roster_bare);
 
@@ -1502,21 +1669,30 @@ impl Render for ReadmeTab {
         sections.push(
             theme::page_title(
                 "README",
-                Some(
-                    source
-                        .as_ref()
-                        .map_or("No README loaded".to_string(), |s| format!("Read from {s}"))
-                        .into(),
-                ),
+                Some(subtitle(source.as_deref(), loading, &snap.readme_path).into()),
             )
             .into_any_element(),
         );
-        sections.push(self.summary(&snap, cx).into_any_element());
+        if loading != Loading::No {
+            // The draft stays current underneath, so the editors come back
+            // intact if the load is abandoned.
+            sections.push(readme_skeleton(!snap.locations_open));
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(self.page(sections))
+                .into_any_element();
+        }
+        sections.push(self.summary(&snap, cx));
         if edited {
             sections.push(
-                theme::callout(Tone::Warning)
-                    .child("Edited by hand — the run log records the difference")
-                    .into_any_element(),
+                motion::fade_in(
+                    theme::callout(Tone::Warning)
+                        .child("Edited by hand — the run log records the difference"),
+                    "readme-edited",
+                )
+                .into_any_element(),
             );
         }
         if roster_bare {
@@ -1539,7 +1715,7 @@ impl Render for ReadmeTab {
             );
         }
         if let Some(directives) = readme.and_then(|r| self.directives(&r.directives)) {
-            sections.push(directives.into_any_element());
+            sections.push(motion::enter(directives, "readme-directives", 1).into_any_element());
         }
         if let (Some(d), Some(inputs)) = (self.draft.as_ref(), self.inputs.as_ref()) {
             if self.scroll_to_editors {
@@ -1549,23 +1725,11 @@ impl Render for ReadmeTab {
             sections.push(self.editors(d, inputs, cx).into_any_element());
         }
 
-        let scroll = div()
-            .id("readme-page")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .px(px(PAGE_PADDING.0))
-            .py(px(PAGE_PADDING.1))
-            .flex()
-            .flex_col()
-            .gap(px(theme::GAP))
-            .children(sections);
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(scroll)
+            .child(self.page(sections))
             .children(effective.map(|_| self.save_bar(edited, blocker, cx)))
             .into_any_element()
     }
@@ -1576,9 +1740,10 @@ mod tests {
     // Not `super::*`: that brings in gpui's `test` macro, which shadows
     // Rust's own.
     use super::{
-        DirectiveView, Field, Flag, Lines, People, PersonCol, SoftwareCol, Table, add_member,
-        add_row, continue_blocker, finalize, group_directives, masks, remove_member, remove_row,
-        roster_empty, set_flag, set_text, signature,
+        DirectiveView, Field, Flag, Lines, Loading, People, PersonCol, SoftwareCol, Table,
+        add_member, add_row, continue_blocker, finalize, group_directives, loading, masks,
+        remove_member, remove_row, roster_empty, save_landed, set_flag, set_text, signature,
+        subtitle,
     };
     use pinnacle_core::models::{
         ActionableItem, AuthorizedUser, GroupRequirement, ReadmeData, SoftwareRequirement,
@@ -1863,5 +2028,43 @@ mod tests {
             ..Default::default()
         });
         assert_ne!(signature(&a), signature(&c));
+    }
+
+    #[test]
+    fn reading_a_readme_shows_the_skeleton_even_over_one_already_loaded() {
+        assert_eq!(loading(true, false, true), Loading::Inspecting);
+        assert_eq!(loading(true, true, false), Loading::Inspecting);
+    }
+
+    #[test]
+    fn discovery_shows_the_skeleton_only_when_no_readme_is_loaded() {
+        assert_eq!(loading(false, true, false), Loading::Discovering);
+        assert_eq!(loading(false, true, true), Loading::No);
+        assert_eq!(loading(false, false, false), Loading::No);
+    }
+
+    #[test]
+    fn the_subtitle_says_what_is_being_read_and_falls_back_to_the_source() {
+        assert_eq!(
+            subtitle(None, Loading::Inspecting, "/opt/R.html"),
+            "Reading /opt/R.html"
+        );
+        assert_eq!(
+            subtitle(None, Loading::Inspecting, "  "),
+            "Reading the README..."
+        );
+        assert_eq!(
+            subtitle(None, Loading::Discovering, ""),
+            "Looking for the README..."
+        );
+        assert_eq!(subtitle(Some("/a"), Loading::No, ""), "Read from /a");
+        assert_eq!(subtitle(None, Loading::No, ""), "No README loaded");
+    }
+
+    #[test]
+    fn saved_shows_only_when_the_session_comes_back_with_our_edits() {
+        assert!(save_landed(true, true));
+        assert!(!save_landed(true, false));
+        assert!(!save_landed(false, true));
     }
 }

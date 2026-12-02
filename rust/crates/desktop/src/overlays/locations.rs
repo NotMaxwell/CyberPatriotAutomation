@@ -13,6 +13,7 @@ use gpui_kit::*;
 use pinnacle_core::app_config::ReadmeCandidate;
 use pinnacle_frontend::WebAction;
 
+use crate::motion;
 use crate::session::{BrowseFor, Session};
 use crate::tabs::act;
 use crate::theme::{self, Tone};
@@ -44,6 +45,45 @@ fn chosen_path(text: &str) -> Option<String> {
 /// thing on disk already.
 fn leads_to(c: &ReadmeCandidate) -> Option<&str> {
     c.resolved.as_deref().filter(|r| *r != c.location)
+}
+
+/// Cards past this position appear at once: the first screenful enters.
+const ENTER_CARDS: usize = motion::STAGGER_CAP;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PickerBody {
+    Looking,
+    NoneFound,
+    List,
+}
+
+/// Discovery under way wins over an old result, so "Search again" shows the
+/// skeleton rather than the last list.
+fn picker_body(discovering: bool, found: usize) -> PickerBody {
+    if discovering {
+        PickerBody::Looking
+    } else if found == 0 {
+        PickerBody::NoneFound
+    } else {
+        PickerBody::List
+    }
+}
+
+/// A placeholder with the box of a candidate card, so the list does not jump
+/// when it arrives.
+fn candidate_skeleton() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .px(px(12.))
+        .py(px(9.))
+        .border_1()
+        .rounded(px(8.))
+        .border_color(theme::c(theme::BORDER))
+        .bg(theme::c(theme::SURFACE))
+        .child(motion::skeleton_block(relative(0.55), 14.))
+        .child(motion::skeleton_block(relative(0.35), 11.))
 }
 
 impl LocationsPicker {
@@ -102,7 +142,6 @@ impl LocationsPicker {
         let selected = self.selected == Some(i);
         let resolved = c.resolved.clone();
         div()
-            .id(("candidate", i))
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -120,10 +159,10 @@ impl LocationsPicker {
             } else {
                 theme::SURFACE
             }))
-            .when(ok, |d| {
-                d.cursor_pointer()
-                    .when(!selected, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))))
-            })
+            .when(ok, |d| d.cursor_pointer())
+            // hover_lift replaces the old hover background: a second `.hover`
+            // on one element panics in a debug build.
+            .when(ok && !selected, motion::hover_lift)
             .when(!ok, |d| d.opacity(0.75))
             .child(
                 div()
@@ -144,6 +183,7 @@ impl LocationsPicker {
                     .text_color(theme::c(theme::WARNING)),
                 )
             })
+            .id(("candidate", i))
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 let Some(path) = resolved.clone() else {
                     return;
@@ -180,50 +220,72 @@ impl Render for LocationsPicker {
         let found = candidates.len();
         let have_path = chosen_path(self.path.read(cx).value().as_ref()).is_some();
 
-        let body = if discovering {
-            theme::callout(Tone::Accent)
-                .child("Looking in C:\\CyberPatriot, /opt/CyberPatriot and every Desktop...")
-                .into_any_element()
-        } else if candidates.is_empty() {
-            theme::callout(Tone::Warning)
-                .flex_col()
-                .items_start()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("No README was found"),
-                )
-                .child("Enter its path below, or browse for it.")
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("Found {found}")),
-                )
-                .child(
-                    div()
-                        .id("candidate-list")
-                        .max_h(px(250.))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .children(
-                            candidates
-                                .iter()
-                                .enumerate()
-                                .map(|(i, c)| self.card(i, c, cx))
-                                .collect::<Vec<_>>(),
-                        ),
-                )
-                .into_any_element()
-        };
+        let body =
+            match picker_body(discovering, found) {
+                PickerBody::Looking => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                        "Looking in C:\\CyberPatriot, /opt/CyberPatriot and every Desktop...",
+                    ))
+                    .child(motion::shimmer(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .children((0..3).map(|_| candidate_skeleton())),
+                        "candidate-skeleton",
+                    ))
+                    .into_any_element(),
+                PickerBody::NoneFound => theme::callout(Tone::Warning)
+                    .flex_col()
+                    .items_start()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("No README was found"),
+                    )
+                    .child("Enter its path below, or browse for it.")
+                    .into_any_element(),
+                PickerBody::List => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("Found {found}")),
+                    )
+                    .child(
+                        div()
+                            .id("candidate-list")
+                            .max_h(px(250.))
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .children(
+                                candidates
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, c)| {
+                                        let card = self.card(i, c, cx);
+                                        // The list leaves the tree while discovering, so a
+                                        // new search replays the entrance.
+                                        if i < ENTER_CARDS {
+                                            motion::enter(card, ("candidate-enter", i), i)
+                                                .into_any_element()
+                                        } else {
+                                            card.into_any_element()
+                                        }
+                                    })
+                                    .collect::<Vec<_>>(),
+                            ),
+                    )
+                    .into_any_element(),
+            };
 
         let (browse, skip, again, use_it) = (
             self.session.clone(),
@@ -255,7 +317,8 @@ impl Render for LocationsPicker {
                             .flex()
                             .gap(px(8.))
                             .child(div().flex_1().min_w_0().child(Input::new(&self.path)))
-                            .child(
+                            .child(motion::pressable(
+                                "locations-browse-lift",
                                 theme::secondary_button("locations-browse", "Browse...").on_click(
                                     move |_, _, cx| {
                                         browse.update(cx, |s, cx| {
@@ -263,7 +326,8 @@ impl Render for LocationsPicker {
                                         })
                                     },
                                 ),
-                            ),
+                                true,
+                            )),
                     ),
             )
             .child(
@@ -271,33 +335,39 @@ impl Render for LocationsPicker {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(
+                    .child(motion::pressable(
+                        "locations-use-lift",
                         theme::primary_button("locations-use", "Use this README")
                             .disabled(!have_path || inspecting)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let text = use_it.read(cx).value().to_string();
                                 this.use_path(&text, cx);
                             })),
-                    )
-                    .child(
+                        have_path && !inspecting,
+                    ))
+                    .child(motion::pressable(
+                        "locations-again-lift",
                         theme::secondary_button("locations-again", "Search again")
                             .disabled(discovering)
                             .on_click(move |_, _, cx| act(&again, WebAction::Discover, cx)),
-                    )
+                        !discovering,
+                    ))
                     .child(div().flex_1())
-                    .child(
+                    .child(motion::pressable(
+                        "locations-skip-lift",
                         theme::secondary_button("locations-skip", "Continue without README")
                             .on_click(move |_, _, cx| {
                                 act(&skip, WebAction::ContinueWithoutReadme, cx)
                             }),
-                    ),
+                        true,
+                    )),
             )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{chosen_path, leads_to, selectable};
+    use super::{PickerBody, chosen_path, leads_to, picker_body, selectable};
     use pinnacle_core::app_config::ReadmeCandidate;
 
     fn candidate(location: &str, resolved: Option<&str>) -> ReadmeCandidate {
@@ -320,6 +390,14 @@ mod tests {
         assert_eq!(leads_to(&link), Some("/opt/README.html"));
         assert_eq!(leads_to(&candidate("/a.html", Some("/a.html"))), None);
         assert_eq!(leads_to(&candidate("/a.url", None)), None);
+    }
+
+    #[test]
+    fn discovering_shows_the_skeleton_even_over_an_old_list() {
+        assert_eq!(picker_body(true, 3), PickerBody::Looking);
+        assert_eq!(picker_body(true, 0), PickerBody::Looking);
+        assert_eq!(picker_body(false, 0), PickerBody::NoneFound);
+        assert_eq!(picker_body(false, 2), PickerBody::List);
     }
 
     #[test]

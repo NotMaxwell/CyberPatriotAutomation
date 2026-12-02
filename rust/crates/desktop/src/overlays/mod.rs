@@ -16,6 +16,11 @@
 //!
 //! They stack in that order, so the browser opened from the picker sits on
 //! top of it.
+//!
+//! An overlay never animates its own card (the app's scrim does), but what
+//! is inside follows the motion table in `tabs/mod.rs`: buttons `pressable`,
+//! a `shimmer` skeleton while discovering or listing, the first items of a
+//! short list `enter`.
 
 pub mod apply;
 pub mod file_browser;

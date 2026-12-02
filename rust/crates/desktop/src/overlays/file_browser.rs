@@ -21,6 +21,7 @@ use gpui_kit::*;
 use pinnacle_core::files::Entry;
 use pinnacle_frontend::{DirListing, WebAction};
 
+use crate::motion;
 use crate::session::{BrowseFor, Session};
 use crate::tabs::act;
 use crate::theme::{self, Tone};
@@ -78,6 +79,37 @@ fn falls_back_to_start(requested: Option<&str>, have_listing: bool, failed: bool
 fn typed_folder(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_string())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListBody {
+    Skeleton,
+    NothingLoaded,
+    Empty,
+    Rows,
+}
+
+/// Only the first listing gets a skeleton: a reload keeps the old rows on
+/// screen, dimmed, so the folder being browsed is not lost.
+fn list_body(have_listing: bool, loading: bool, rows: usize) -> ListBody {
+    match (have_listing, loading) {
+        (false, true) => ListBody::Skeleton,
+        (false, false) => ListBody::NothingLoaded,
+        (true, _) if rows == 0 => ListBody::Empty,
+        (true, _) => ListBody::Rows,
+    }
+}
+
+/// A placeholder with the box of a row: glyph and name.
+fn row_skeleton(width: f32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(10.))
+        .py(px(6.))
+        .child(motion::skeleton_block(px(14.), 14.))
+        .child(motion::skeleton_block(relative(width), 14.))
 }
 
 impl FileBrowser {
@@ -190,6 +222,7 @@ impl FileBrowser {
         };
         div()
             .id(("fb-entry", i))
+            .relative()
             .flex()
             .items_center()
             .gap(px(10.))
@@ -199,6 +232,22 @@ impl FileBrowser {
             .cursor_pointer()
             .when(selected, |d| d.bg(theme::c(theme::ACCENT_SOFT)))
             .when(!selected, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))))
+            // Absolute, so the row's gap and glyph do not shift. Keyed by
+            // path: a new folder reuses indexes, and a stale bar would glide
+            // out of rows that were never selected.
+            .child(motion::toward(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(6.))
+                    .bottom(px(6.))
+                    .rounded_full()
+                    .bg(theme::c(theme::ACCENT)),
+                motion::keyed("fb-sel", &e.path),
+                if selected { 1. } else { 0. },
+                motion::FAST,
+                |el, v| el.w(px(3. * v)),
+            ))
             .child(
                 div()
                     .w(px(14.))
@@ -260,26 +309,30 @@ impl Render for FileBrowser {
             .enumerate()
             .map(|(i, e)| self.entry_row(i, e, cx))
             .collect::<Vec<_>>();
-        let list_body = if self.listing.is_none() {
-            theme::muted(if self.loading {
-                "Loading..."
-            } else {
-                "Nothing loaded."
-            })
-            .p(px(10.))
-            .into_any_element()
-        } else if rows.is_empty() {
-            theme::muted("Nothing to show here.")
+        let list_body = match list_body(self.listing.is_some(), self.loading, rows.len()) {
+            ListBody::Skeleton => motion::shimmer(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .p(px(4.))
+                    .children([0.35, 0.5, 0.28, 0.42, 0.6, 0.33].map(row_skeleton)),
+                "fb-skeleton",
+            )
+            .into_any_element(),
+            ListBody::NothingLoaded => theme::muted("Nothing loaded.")
                 .p(px(10.))
-                .into_any_element()
-        } else {
-            div()
+                .into_any_element(),
+            ListBody::Empty => theme::muted("Nothing to show here.")
+                .p(px(10.))
+                .into_any_element(),
+            ListBody::Rows => div()
                 .flex()
                 .flex_col()
                 .gap(px(1.))
                 .p(px(4.))
                 .children(rows)
-                .into_any_element()
+                .into_any_element(),
         };
 
         let go_text = self.path.clone();
@@ -289,6 +342,7 @@ impl Render for FileBrowser {
             _ => "Open",
         };
         let open_what = target.clone();
+        let (has_parent, can_open) = (parent.is_some(), open_what.is_some());
         theme::dialog(700.)
             .child(theme::page_title(
                 "Browse for the README",
@@ -299,22 +353,28 @@ impl Render for FileBrowser {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(
+                    .child(motion::pressable(
+                        "fb-up-lift",
                         theme::secondary_button("fb-up", "↑ Parent")
-                            .disabled(parent.is_none())
+                            .disabled(!has_parent)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(p) = parent.clone() {
                                     this.load(Some(p), cx);
                                 }
                             })),
-                    )
+                        has_parent,
+                    ))
                     .child(div().flex_1().min_w_0().child(Input::new(&self.path)))
-                    .child(theme::secondary_button("fb-go", "Go").on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            let text = go_text.read(cx).value().to_string();
-                            this.load(typed_folder(&text), cx);
-                        },
-                    ))),
+                    .child(motion::pressable(
+                        "fb-go-lift",
+                        theme::secondary_button("fb-go", "Go").on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                let text = go_text.read(cx).value().to_string();
+                                this.load(typed_folder(&text), cx);
+                            },
+                        )),
+                        true,
+                    )),
             )
             .child(
                 div()
@@ -325,11 +385,15 @@ impl Render for FileBrowser {
                     .child(theme::muted("Locations").text_xs())
                     .children(roots.into_iter().enumerate().map(|(i, root)| {
                         let go = root.clone();
-                        theme::secondary_button(("fb-root", i), root)
-                            .small()
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.load(Some(go.clone()), cx)),
-                            )
+                        motion::pressable(
+                            ("fb-root-lift", i),
+                            theme::secondary_button(("fb-root", i), root)
+                                .small()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.load(Some(go.clone()), cx)
+                                })),
+                            true,
+                        )
                     }))
                     .child(div().flex_1())
                     .child(
@@ -372,27 +436,33 @@ impl Render for FileBrowser {
                     .child(div().flex_1().min_w_0().truncate().child(theme::muted(
                         selected_path.unwrap_or_else(|| "Nothing selected.".to_string()),
                     )))
-                    .child(
+                    .child(motion::pressable(
+                        "fb-cancel-lift",
                         theme::secondary_button("fb-cancel", "Cancel").on_click(move |_, _, cx| {
                             close.update(cx, |s, cx| s.close_browser(cx))
                         }),
-                    )
-                    .child(
+                        true,
+                    ))
+                    .child(motion::pressable(
+                        "fb-open-lift",
                         theme::primary_button("fb-open", open_label)
-                            .disabled(open_what.is_none())
+                            .disabled(!can_open)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(what) = open_what.clone() {
                                     this.activate(what, cx);
                                 }
                             })),
-                    ),
+                        can_open,
+                    )),
             )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Activate, activation, falls_back_to_start, open_target, typed_folder};
+    use super::{
+        Activate, ListBody, activation, falls_back_to_start, list_body, open_target, typed_folder,
+    };
     use pinnacle_core::files::{self, Entry};
 
     fn entry(name: &str, is_dir: bool) -> Entry {
@@ -438,6 +508,18 @@ mod tests {
         assert!(!falls_back_to_start(None, false, true));
         assert!(!falls_back_to_start(Some(""), false, true));
         assert!(!falls_back_to_start(Some("/ok"), false, false));
+    }
+
+    #[test]
+    fn only_the_first_listing_gets_a_skeleton() {
+        assert_eq!(list_body(false, true, 0), ListBody::Skeleton);
+        assert_eq!(
+            list_body(true, true, 5),
+            ListBody::Rows,
+            "a reload keeps rows"
+        );
+        assert_eq!(list_body(false, false, 0), ListBody::NothingLoaded);
+        assert_eq!(list_body(true, false, 0), ListBody::Empty);
     }
 
     #[test]
