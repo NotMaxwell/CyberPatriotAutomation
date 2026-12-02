@@ -54,6 +54,11 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
 - Desktop GUI (G03): the README tab and the overlays now animate their motion
   through the shared motion helpers, and every motion helper has a caller. Tooling
   and desktop only, no behaviour change to the hardening binary.
+- Build health (G02a): `pinnacle-linux` compiles to an empty crate off unix
+  (`#![cfg(unix)]` on the library and the answer-key tests), so
+  `cargo test --workspace` and `cargo clippy --workspace` now build and run on
+  a Windows host. The dead `#[cfg(not(unix))]` fallbacks are removed. Compile-only:
+  on Linux every cfg is true, so the code built there is unchanged.
 
 ## 1.38.1
 
