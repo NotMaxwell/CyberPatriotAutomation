@@ -926,8 +926,9 @@ fn add_button(id: &'static str, label: &'static str) -> Button {
 
 /// Placeholders shaped like the summary, the directives and an editor card,
 /// while a README is read or looked for. One shimmer for all of it: each loop
-/// redraws the window (motion.rs).
-fn readme_skeleton() -> AnimationElement<Div> {
+/// redraws the window (motion.rs). `animate` is false while the locations picker
+/// is open over the tab: its own skeleton already runs the one loop.
+fn readme_skeleton(animate: bool) -> AnyElement {
     use motion::skeleton_block as block;
     let summary = theme::card()
         .child(
@@ -961,16 +962,18 @@ fn readme_skeleton() -> AnimationElement<Div> {
         .child(block(relative(0.25), 18.))
         .child(block(relative(0.5), 12.))
         .children((0..3).map(|_| block(relative(1.), 28.)));
-    motion::shimmer(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(theme::GAP))
-            .child(summary)
-            .child(directives)
-            .child(editor),
-        "readme-skeleton",
-    )
+    let column = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::GAP))
+        .child(summary)
+        .child(directives)
+        .child(editor);
+    if animate {
+        motion::shimmer(column, "readme-skeleton").into_any_element()
+    } else {
+        column.into_any_element()
+    }
 }
 
 impl ReadmeTab {
@@ -1673,7 +1676,7 @@ impl Render for ReadmeTab {
         if loading != Loading::No {
             // The draft stays current underneath, so the editors come back
             // intact if the load is abandoned.
-            sections.push(readme_skeleton().into_any_element());
+            sections.push(readme_skeleton(!snap.locations_open));
             return div()
                 .size_full()
                 .flex()
@@ -1712,7 +1715,7 @@ impl Render for ReadmeTab {
             );
         }
         if let Some(directives) = readme.and_then(|r| self.directives(&r.directives)) {
-            sections.push(directives.into_any_element());
+            sections.push(motion::enter(directives, "readme-directives", 1).into_any_element());
         }
         if let (Some(d), Some(inputs)) = (self.draft.as_ref(), self.inputs.as_ref()) {
             if self.scroll_to_editors {
