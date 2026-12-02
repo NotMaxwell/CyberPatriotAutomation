@@ -13,9 +13,19 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# The code is in the library and the bin has no tests: embed-manifest's
+# requireAdministrator manifest reaches every bin target, its test harness
+# included, and that harness then failed to start unelevated (OS error 740).
+# See build.rs.
+[lib]
+path = "src/lib.rs"
+# No runnable doctests; this skips a rustdoc link of the whole eframe graph.
+doctest = false
+
 [[bin]]
 name = "pinnacle-cypat-gui"
 path = "src/main.rs"
+test = false
 
 [dependencies]
 pinnacle-core.workspace = true
