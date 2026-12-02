@@ -52,6 +52,15 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.38.1
+
+### Fixed
+
+- **Software Management finds CCleaner on Desktops (G01).** The CCleaner
+  removal now also looks for a portable copy on users' Desktops and on the
+  Public Desktop as a secondary location, not only in the install paths.
+  Paths the tool cannot read are no longer recorded as removed.
+
 ## 1.38.0
 
 ### Added
