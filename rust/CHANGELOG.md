@@ -59,6 +59,13 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   `cargo test --workspace` and `cargo clippy --workspace` now build and run on
   a Windows host. The dead `#[cfg(not(unix))]` fallbacks are removed. Compile-only:
   on Linux every cfg is true, so the code built there is unchanged.
+- Build health (G02b): the `gui` and `desktop` crates are split into a library
+  (`src/lib.rs`, holding `run()` and the tests) and a one-line binary
+  (`src/main.rs`, `[[bin]] test = false`). Their tests now run as library
+  harnesses, which carry no `requireAdministrator` manifest, so
+  `cargo test --workspace` runs them unelevated with no `__COMPAT_LAYER`
+  workaround. The shipped exes keep their single `requireAdministrator` manifest.
+  No behaviour change to the binaries.
 
 ## 1.38.1
 
