@@ -345,15 +345,9 @@ pub fn disposition(found: &Found, roots: &[String], media_prohibited: bool) -> D
     }
 }
 
-#[cfg(unix)]
 fn is_executable(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
     meta.permissions().mode() & 0o111 != 0
-}
-
-#[cfg(not(unix))]
-fn is_executable(_meta: &std::fs::Metadata) -> bool {
-    false
 }
 
 /// Walk `root` and collect the prohibited files under it. `media` is false for

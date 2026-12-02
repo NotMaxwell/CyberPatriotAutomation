@@ -2450,7 +2450,9 @@ unnoticed. Individual crates are addressable with `-p pinnacle-linux` and so on.
 **Which crates a host actually compiles.** A Linux host builds `pinnacle-core`,
 `pinnacle-linux` and the CLI in full, and `pinnacle-windows` only against its
 non-Windows fallbacks — the whole of `crates/windows/src/native` is
-`#[cfg(windows)]` and is never seen. A Windows host is the mirror image.
+`#[cfg(windows)]` and is never seen. A Windows host is the mirror image: `pinnacle-linux` carries `#![cfg(unix)]`
+on its `lib.rs` and its answer-key tests, so there it compiles as an empty
+crate and `cargo --workspace` still builds.
 
 **The Linux artefact is musl, not glibc.** A glibc build links against whatever
 the build machine has, and a binary built on a current distribution requires

@@ -12,6 +12,8 @@
 //! Written against the tool's decisions (tables, pure functions, task
 //! constructors), not `execute()`, like `answer_key.rs`.
 
+#![cfg(unix)]
+
 use pinnacle_core::models::ReadmeData;
 use pinnacle_linux::knowledge::{ALWAYS_PROHIBITED, HARDENING_SETTINGS, PROHIBITED_SERVICES};
 use pinnacle_linux::tasks::{

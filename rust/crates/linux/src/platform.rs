@@ -34,20 +34,12 @@ impl Platform for Linux {
     /// a non-root process cannot write any of it. There is no equivalent of
     /// UAC virtualisation to account for.
     fn is_privileged() -> bool {
-        #[cfg(unix)]
-        {
-            // SAFETY: `geteuid` takes no arguments, touches no memory and
-            // cannot fail. It is unsafe only because it is an extern "C" call.
-            unsafe { libc_geteuid() == 0 }
-        }
-        #[cfg(not(unix))]
-        {
-            false
-        }
+        // SAFETY: `geteuid` takes no arguments, touches no memory and
+        // cannot fail. It is unsafe only because it is an extern "C" call.
+        unsafe { libc_geteuid() == 0 }
     }
 }
 
-#[cfg(unix)]
 unsafe extern "C" {
     /// Declared directly rather than pulling in the `libc` crate for one call.
     #[link_name = "geteuid"]

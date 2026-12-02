@@ -38,6 +38,8 @@
 //!   README's phrasing - *add the user "candace" to the "firesidegirls" group* -
 //!   put the user before the group, which no existing pattern matched.
 
+#![cfg(unix)]
+
 use pinnacle_core::models::ReadmeData;
 use pinnacle_core::readme_parser;
 use pinnacle_linux::knowledge::{ALWAYS_PROHIBITED, HARDENING_SETTINGS, PROHIBITED_SERVICES};
