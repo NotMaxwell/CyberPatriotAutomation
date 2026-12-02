@@ -52,6 +52,23 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   table's contents before and after the conversion. No behaviour change to the
   binary.
 
+## 1.38.0
+
+### Added
+
+- **Desktop GUI (G00).** `gui-desktop` lands on `main`: a GPUI desktop app
+  (`crates/desktop`) with Run and Results tabs, README and overlay views, and
+  Run/Results motion. A new `crates/frontend` crate holds the session layer the
+  app and the web UI share, plus the client for the root helper.
+- **Root helper (`--helper`).** `pinnacle-cypat --helper` runs tasks as a
+  pkexec root helper, speaking the protocol in `docs/helper-protocol.md`. It
+  ships with a polkit policy (`packaging/linux/com.pinnaclecypat.helper.policy`)
+  and packaging notes in `packaging/linux/README.md`. New CLI flag: minor bump.
+- `rust/vendor/gpui-pre-windows`: a vendored copy of GPUI, patched to compile
+  its HLSL shaders at run time (see its `VENDORED.md`).
+- `publish.sh` does not ship the desktop exe yet; that lands with G02, so the
+  release artefacts are unchanged.
+
 ## 1.37.0
 
 ### Added
