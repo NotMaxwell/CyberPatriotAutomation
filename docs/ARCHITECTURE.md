@@ -253,7 +253,7 @@ unrepresentable, and two tests pin it (`every_platform_task_is_accepted_by_the_v
 
 `main.rs` and the web UI name no operating system, and the GUI, which only builds
 for Windows, reads the same table. They read `Host::tasks()`, where `Host` is
-selected by one `cfg` at the top of `main.rs` (and of the GUI's and the desktop app's `main.rs`).
+selected by one `cfg` at the top of `main.rs` (and of the GUI's and the desktop app's `lib.rs`).
 
 ---
 
@@ -1602,8 +1602,8 @@ terminates a shortcut that points at itself.
   that access list). If it changed, the run warns and makes a new one instead of
   writing into it. The secedit export and template use the same directory. The
   Windows guard is `pinnacle_windows::native::private_dir`, installed at startup
-  from `Platform::PRIVATE_DIR` (a test in each binary's `main.rs` fails if
-  `main` stops installing it before the app starts); a directory that fails the
+  from `Platform::PRIVATE_DIR` (a test in each app's `lib.rs` fails if
+  `run` stops installing it before the app starts); a directory that fails the
   check right after creation is removed and the download or secedit read fails
   closed. The old fixed `/tmp/pinnaclecypat_readme.html` let any local user
   choose the README a root run trusted. **The URL is read from the shortcut at
@@ -2277,7 +2277,10 @@ differs from the parse, so a log still explains its own run.
 subsystem removes the console the CLI needs. eframe/egui 0.37 on the **wgpu**
 renderer (Direct3D 12) with WARP, Windows' software renderer, as the fallback:
 `glow` would get only OpenGL 1.1 on a VM's basic display adapter. Light theme
-(`theme.rs`), system font. The embedded manifest requests Administrator. If UAC is
+(`theme.rs`), system font. The embedded manifest requests Administrator. It goes on the bin only: the code is in
+`src/lib.rs` and the bin is `test = false`, because embed-manifest's link arguments
+also reach a bin's test harness, which then needs elevation to start (see
+`crates/gui/build.rs`). If UAC is
 off, Windows starts the process elevated without a prompt, so the top-right pill
 shows whether the process is actually elevated.
 
@@ -2339,7 +2342,10 @@ parity. It is not shipped yet; `publish.sh` does not build it (chunk G02 adds it
 - **The manifest.** requireAdministrator, as the egui GUI. gpui's own `asInvoker`
   manifest is shadowed (GNU: an empty `libgpui.a`; MSVC: a null-entry `.res` as
   `gpui.lib`, because otherwise link.exe fails with CVT1100 duplicate resource).
-  See `crates/desktop/build.rs` `shadow_gpui_manifest`.
+  See `crates/desktop/build.rs` `shadow_gpui_manifest`. As in the egui GUI the
+  code is in `src/lib.rs` and the bin is `test = false`, so the tests run
+  unelevated; the lib harness carries no manifest at all, which works only while
+  no test reaches gpui's `TaskDialogIndirect` (see the comment in `build.rs`).
 - **The vendored renderer patch.** `gpui-pre-windows` is vendored and patched so
   shaders are compiled from embedded HLSL at start-up. The reason is in the
   comment in `rust/Cargo.toml` at `[patch.crates-io]`; provenance and how to check

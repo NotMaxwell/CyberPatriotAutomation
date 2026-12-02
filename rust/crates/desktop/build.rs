@@ -20,6 +20,21 @@ fn main() {
             // below); it also keeps embed-manifest's Common-Controls v6
             // dependency, which gpui's TaskDialogIndirect prompts need.
             .heap_type(HeapType::SegmentHeap);
+        // embed-manifest passes the manifest with `cargo:rustc-link-arg-bins`, and
+        // cargo applies that to a bin's test harness as well: `cargo test` then
+        // failed with OS error 740 (elevation required) on an unelevated shell. So
+        // the code and its tests are in src/lib.rs, whose harness gets no `-bins`
+        // args, and the bin is `test = false` (Cargo.toml).
+        //
+        // The shadow below is a `rustc-link-search`, which reaches every target in
+        // this package, so the lib's test harness has no manifest at all (neither
+        // ours nor gpui's asInvoker one). It starts because no test reaches gpui's
+        // window code, so the linker drops gpui's TaskDialogIndirect import, which
+        // exists only in Common-Controls v6 (checked in G02b: the harness imports
+        // nothing from comctl32.dll). If a test ever pulls it in, the harness fails
+        // to start with 0xc0000139 (STATUS_ENTRYPOINT_NOT_FOUND); then move the
+        // library into its own package with no build script, so its harness links
+        // gpui's own manifest.
         embed_manifest(manifest).expect("unable to embed manifest");
         let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
         shadow_gpui_manifest(msvc);
