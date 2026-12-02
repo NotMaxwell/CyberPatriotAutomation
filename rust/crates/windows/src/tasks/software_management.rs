@@ -1,8 +1,11 @@
 //! Removes prohibited software, installs required software as specified in the
-//! README, and runs Windows Defender malware scans.
+//! README, and runs Windows Defender malware scans. Portable copies of
+//! prohibited software on a Desktop are removed too.
 
 use crate::chocolatey;
-use crate::knowledge::{ALWAYS_PROHIBITED, PACKAGE_IDS};
+use crate::knowledge::{
+    ALWAYS_PROHIBITED, DESKTOP_PORTABLE_SOFTWARE, DesktopPortable, PACKAGE_IDS,
+};
 use async_trait::async_trait;
 use pinnacle_core::Task;
 use pinnacle_core::command;
@@ -12,6 +15,7 @@ use pinnacle_core::remediation;
 use pinnacle_core::run_log;
 use pinnacle_core::software_matching;
 use pinnacle_core::ui;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// An uninstaller can legitimately run for several minutes.
@@ -65,6 +69,24 @@ const PROTECTED_FOLDERS: &[&str] = &[
     "uninstall information",
     "modifiablewindowsapps",
 ];
+
+const DESKTOP_COPY_EXTENSIONS: &[&str] = &["exe", "zip", "lnk"];
+
+/// Substrings of the lower-cased name. Forensics questions and the CyberPatriot
+/// scoring / Set Unique Identifier shortcuts live on the Desktop, and
+/// `pinnacle` covers this tool and its run log.
+const PROTECTED_DESKTOP_NAMES: &[&str] = &[
+    "forensic",
+    "cyberpatriot",
+    "unique identifier",
+    "scoring report",
+    "ccsclient",
+    "pinnacle",
+];
+
+const LEFTOVER_INTENT: &str = "prohibited software has no leftover folder or shortcut";
+const DESKTOP_INTENT: &str = "prohibited software has no portable copy on a Desktop";
+const MAX_GUARD_DEPTH: usize = 8;
 
 fn is_protected_folder(name: &str) -> bool {
     let lower = name.to_lowercase();
@@ -135,16 +157,202 @@ pub fn shortcut_candidates(
     name_candidates(prohibited, shortcut_names, required, false)
 }
 
+/// "present" / "absent", or `None` when the path could not be read at all.
+/// `Path::exists` would call a permission error "absent" and the write would be
+/// recorded as Fixed.
+fn path_state(path: &Path) -> Option<String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Some("present".to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("absent".to_string()),
+        Err(_) => None,
+    }
+}
+
+/// The `DESKTOP_PORTABLE_SOFTWARE` rows whose term is prohibited and not
+/// required by the README.
+pub fn desktop_forms_in_force(
+    prohibited: &[String],
+    required: &[String],
+) -> Vec<&'static DesktopPortable> {
+    DESKTOP_PORTABLE_SOFTWARE
+        .iter()
+        .filter(|form| {
+            prohibited.iter().any(|p| {
+                p.eq_ignore_ascii_case(form.term) || software_matching::matches(p, form.term)
+            }) && !required.iter().any(|r| {
+                software_matching::matches(r, form.term) || software_matching::matches(form.term, r)
+            })
+        })
+        .collect()
+}
+
+/// Names that must never be deleted from a Desktop, however well they match.
+pub fn is_protected_desktop_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    PROTECTED_DESKTOP_NAMES.iter().any(|p| lower.contains(p))
+}
+
+fn names_form(name: &str, form: &DesktopPortable) -> bool {
+    let lower = name.to_lowercase();
+    software_matching::matches(name, form.term) || form.aliases.iter().any(|a| lower.starts_with(a))
+}
+
+/// Whether a top-level Desktop entry is a copy of the software `form` describes.
+pub fn is_desktop_copy(
+    name: &str,
+    is_dir: bool,
+    form: &DesktopPortable,
+    required: &[String],
+) -> bool {
+    if is_protected_desktop_name(name)
+        || required.iter().any(|r| software_matching::matches(name, r))
+    {
+        return false;
+    }
+    if is_dir {
+        return names_form(name, form);
+    }
+    let path = Path::new(name);
+    let extension_ok = path.extension().is_some_and(|e| {
+        DESKTOP_COPY_EXTENSIONS
+            .iter()
+            .any(|x| e.eq_ignore_ascii_case(x))
+    });
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    extension_ok && names_form(&stem, form)
+}
+
+/// True when a protected name is inside `dir`, or when we cannot show there is
+/// none (too deep, or unreadable).
+fn subtree_has_protected_name(dir: &Path, depth: usize) -> bool {
+    if depth > MAX_GUARD_DEPTH {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    for entry in entries.flatten() {
+        if is_protected_desktop_name(&entry.file_name().to_string_lossy()) {
+            return true;
+        }
+        // `file_type` does not follow links, so a junction is judged by name only.
+        if entry.file_type().is_ok_and(|t| t.is_dir())
+            && subtree_has_protected_name(&entry.path(), depth + 1)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Every `<profile>/Desktop` under `users_root` (Public and Default included),
+/// without the duplicates that the `All Users` junctions would add.
+pub fn desktops_under(users_root: &Path) -> Vec<PathBuf> {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for (_, profile) in subdirectories(users_root) {
+        let desktop = profile.join("Desktop");
+        if !desktop.is_dir() {
+            continue;
+        }
+        let key = std::fs::canonicalize(&desktop).unwrap_or_else(|_| desktop.clone());
+        if !seen.contains(&key) {
+            seen.push(key);
+            out.push(desktop);
+        }
+    }
+    out.sort();
+    out
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct DesktopScan {
+    pub remove: Vec<PathBuf>,
+    pub held_back: Vec<(PathBuf, String)>,
+}
+
+/// Read-only: which top-level entries of `desktop` a real run would delete, and
+/// which it would leave and why.
+pub fn scan_desktop(
+    desktop: &Path,
+    forms: &[&DesktopPortable],
+    required: &[String],
+    running_exe: Option<&Path>,
+) -> DesktopScan {
+    let mut scan = DesktopScan::default();
+    let Ok(entries) = std::fs::read_dir(desktop) else {
+        run_log::diagnostic("software", &format!("could not list {}", desktop.display()));
+        return scan;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = entry
+            .file_type()
+            .is_ok_and(|t| t.is_dir() || (t.is_symlink() && path.is_dir()));
+        if !forms
+            .iter()
+            .any(|f| is_desktop_copy(&name, is_dir, f, required))
+        {
+            continue;
+        }
+        if running_exe.is_some_and(|exe| exe.starts_with(&path)) {
+            scan.held_back
+                .push((path, "the running tool is inside it".to_string()));
+        } else if is_dir && subtree_has_protected_name(&path, 0) {
+            scan.held_back.push((
+                path,
+                "it holds a forensics question or CyberPatriot file, or could not be fully read"
+                    .to_string(),
+            ));
+        } else {
+            scan.remove.push(path);
+        }
+    }
+    scan.remove.sort();
+    scan.held_back.sort();
+    scan
+}
+
+fn scan_desktops(
+    users_root: &Path,
+    forms: &[&DesktopPortable],
+    required: &[String],
+) -> DesktopScan {
+    let mut all = DesktopScan::default();
+    if forms.is_empty() {
+        return all;
+    }
+    let exe = std::env::current_exe().ok();
+    for desktop in desktops_under(users_root) {
+        let scan = scan_desktop(&desktop, forms, required, exe.as_deref());
+        all.remove.extend(scan.remove);
+        all.held_back.extend(scan.held_back);
+    }
+    all
+}
+
+fn desktop_target(path: &Path) -> String {
+    format!("Desktop copy {}", path.display())
+}
+
 /// Delete a folder or file and prove it is gone.
-async fn remove_path_proved(path: std::path::PathBuf, what: &str) -> Result<(), String> {
+async fn remove_path_proved(
+    path: std::path::PathBuf,
+    what: &str,
+    intent: &str,
+) -> Result<(), String> {
     let target = format!("{what} {}", path.display());
     let reader = path.clone();
     remediation::apply(
         &target,
-        "prohibited software has no leftover folder or shortcut",
+        intent,
         || {
             let reader = reader.clone();
-            async move { Some(if reader.exists() { "present" } else { "absent" }.to_string()) }
+            async move { path_state(&reader) }
         },
         |state| state == "absent",
         &format!("delete {}", path.display()),
@@ -242,7 +450,7 @@ async fn remove_leftovers(
         let names: Vec<String> = dirs.iter().map(|(n, _)| n.clone()).collect();
         let hits = folder_candidates(terms, &names, required);
         for (name, path) in dirs.into_iter().filter(|(n, _)| hits.contains(n)) {
-            match remove_path_proved(path, "folder").await {
+            match remove_path_proved(path, "folder", LEFTOVER_INTENT).await {
                 Ok(()) => removed.push(name),
                 Err(e) => failures.push(format!("folder {name}: {e}")),
             }
@@ -260,7 +468,7 @@ async fn remove_leftovers(
             if shortcut_candidates(terms, std::slice::from_ref(&stem), required).is_empty() {
                 continue;
             }
-            match remove_path_proved(link, "shortcut").await {
+            match remove_path_proved(link, "shortcut", LEFTOVER_INTENT).await {
                 Ok(()) => removed.push(format!("{stem}.lnk")),
                 Err(e) => failures.push(format!("shortcut {stem}: {e}")),
             }
@@ -276,6 +484,44 @@ async fn remove_leftovers(
     failures
 }
 
+/// Removes Desktop copies and records the ones it holds back. Returns failures.
+async fn remove_desktop_copies(
+    users_root: &Path,
+    forms: &[&DesktopPortable],
+    required: &[String],
+    details: &mut Vec<String>,
+) -> Vec<String> {
+    let scan = scan_desktops(users_root, forms, required);
+    let mut failures = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
+
+    for (path, why) in &scan.held_back {
+        remediation::record_skipped(&desktop_target(path), DESKTOP_INTENT, why);
+        ui::markup_line(&format!(
+            "[yellow]Left {} on the Desktop: {}[/]",
+            ui::escape(&path.display().to_string()),
+            ui::escape(why)
+        ));
+        details.push(format!("Left on the Desktop: {} ({why})", path.display()));
+    }
+    for path in scan.remove {
+        match remove_path_proved(path.clone(), "Desktop copy", DESKTOP_INTENT).await {
+            Ok(()) => {
+                ui::markup_line(&format!(
+                    "[green]✓ Removed Desktop copy: {}[/]",
+                    ui::escape(&path.display().to_string())
+                ));
+                removed.push(path.display().to_string());
+            }
+            Err(e) => failures.push(format!("Desktop copy {}: {e}", path.display())),
+        }
+    }
+    if !removed.is_empty() {
+        details.push(format!("Removed Desktop copies: {}", removed.join(", ")));
+    }
+    failures
+}
+
 pub struct SoftwareManagementTask {
     name: String,
     description: String,
@@ -286,6 +532,9 @@ pub struct SoftwareManagementTask {
     pub use_quick_scan: bool,
     /// Bring already-installed software up to date through Chocolatey.
     pub update_installed_software: bool,
+    /// Where profiles live. A field so tests can point at a temp dir instead of
+    /// the real Desktops.
+    users_root: PathBuf,
 }
 
 impl SoftwareManagementTask {
@@ -301,12 +550,20 @@ impl SoftwareManagementTask {
             run_malware_scan: true,
             use_quick_scan: true,
             update_installed_software: true,
+            users_root: PathBuf::from(r"C:\Users"),
         };
         // With no README the default prohibitions are the whole list, so they
         // are seeded here rather than waiting for a set_readme_data that may
         // never come.
         task.apply_default_prohibitions();
         task
+    }
+
+    fn required_names(&self) -> Vec<String> {
+        self.required_software
+            .iter()
+            .map(|r| r.name.clone())
+            .collect()
     }
 
     pub fn set_readme_data(&mut self, readme: &ReadmeData) {
@@ -597,10 +854,42 @@ impl Task for SoftwareManagementTask {
             ui::markup_line(
                 "[yellow]DRY RUN: Previewing software management changes (no changes will be made)[/]",
             );
+            let required = self.required_names();
+            let forms = desktop_forms_in_force(&self.prohibited_software, &required);
+            let scan = scan_desktops(&self.users_root, &forms, &required);
+            for path in &scan.remove {
+                ui::markup_line(&format!(
+                    "[cyan]Would remove Desktop copy: {}[/]",
+                    ui::escape(&path.display().to_string())
+                ));
+                remediation::record_skipped(
+                    &desktop_target(path),
+                    DESKTOP_INTENT,
+                    "dry run - a real run would delete it",
+                );
+            }
+            for (path, why) in &scan.held_back {
+                ui::markup_line(&format!(
+                    "[yellow]Would leave {} on the Desktop: {}[/]",
+                    ui::escape(&path.display().to_string()),
+                    ui::escape(why)
+                ));
+            }
+            let mut message = "DRY RUN: Software management changes previewed.".to_string();
+            if !scan.remove.is_empty() {
+                message.push_str(&format!(
+                    "\nWould remove Desktop copies: {}",
+                    scan.remove
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
             return TaskResult {
                 task_name: self.name.clone(),
                 success: true,
-                message: "DRY RUN: Software management changes previewed.".to_string(),
+                message,
                 ..Default::default()
             };
         }
@@ -771,15 +1060,27 @@ impl Task for SoftwareManagementTask {
         {
             let installed_names: Vec<String> = installed.iter().map(|i| i.name.clone()).collect();
             let terms = terms_without_entries(&self.prohibited_software, &installed_names);
-            let required: Vec<String> = self
-                .required_software
-                .iter()
-                .map(|r| r.name.clone())
-                .collect();
+            let required = self.required_names();
             let failures = remove_leftovers(&terms, &required, &mut details).await;
             for failure in &failures {
                 ui::markup_line(&format!(
                     "[red]✗ Could not remove leftover {}[/]",
+                    ui::escape(failure)
+                ));
+            }
+            removal_failures.extend(failures);
+        }
+        // A portable or second copy of CCleaner on a Desktop has no uninstall
+        // entry, so the registry pass above reports it removed while it still
+        // runs from the Desktop. Hunted whether or not the registry had an entry.
+        {
+            let required = self.required_names();
+            let forms = desktop_forms_in_force(&self.prohibited_software, &required);
+            let failures =
+                remove_desktop_copies(&self.users_root, &forms, &required, &mut details).await;
+            for failure in &failures {
+                ui::markup_line(&format!(
+                    "[red]✗ Could not remove {}[/]",
                     ui::escape(failure)
                 ));
             }
@@ -1069,7 +1370,23 @@ impl Task for SoftwareManagementTask {
             );
         }
 
-        still_present.is_empty() && still_missing.is_empty()
+        let required = self.required_names();
+        let desktop = scan_desktops(
+            &self.users_root,
+            &desktop_forms_in_force(&self.prohibited_software, &required),
+            &required,
+        );
+        for path in &desktop.remove {
+            run_log::diagnostic(
+                "software",
+                &format!(
+                    "verify: prohibited software still on a Desktop: {}",
+                    path.display()
+                ),
+            );
+        }
+
+        still_present.is_empty() && still_missing.is_empty() && desktop.remove.is_empty()
     }
 }
 
@@ -1160,6 +1477,216 @@ mod tests {
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn ccleaner_form() -> &'static DesktopPortable {
+        &DESKTOP_PORTABLE_SOFTWARE[0]
+    }
+
+    fn temp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("cpa_g01_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn touch(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+
+    #[test]
+    fn the_default_ccleaner_prohibition_puts_its_desktop_forms_in_force() {
+        let task = SoftwareManagementTask::new();
+        let forms = desktop_forms_in_force(&task.prohibited_software, &[]);
+        assert_eq!(forms.len(), 1);
+        assert_eq!(forms[0].term, "CCleaner");
+    }
+
+    #[test]
+    fn a_readme_requiring_ccleaner_turns_the_desktop_hunt_off() {
+        let mut task = SoftwareManagementTask::new();
+        task.set_readme_data(&ReadmeData {
+            required_software: vec![requirement("CCleaner")],
+            ..Default::default()
+        });
+        assert!(
+            desktop_forms_in_force(&task.prohibited_software, &task.required_names()).is_empty()
+        );
+        assert!(
+            desktop_forms_in_force(&strings(&["CCleaner"]), &strings(&["CCleaner"])).is_empty()
+        );
+    }
+
+    #[test]
+    fn ccleaner_desktop_copies_are_recognised() {
+        let form = ccleaner_form();
+        for (name, dir) in [
+            ("CCleaner", true),
+            ("CCleaner Portable", true),
+            ("ccsetup624", true),
+            ("CCleaner.exe", false),
+            ("CCleaner64.exe", false),
+            ("ccsetup624.exe", false),
+            ("ccsetup624.zip", false),
+            ("CCleaner.lnk", false),
+            ("CCleaner Portable.ZIP", false),
+        ] {
+            assert!(is_desktop_copy(name, dir, form, &[]), "{name}");
+        }
+    }
+
+    #[test]
+    fn other_desktop_items_are_not_ccleaner_copies() {
+        let form = ccleaner_form();
+        for (name, dir) in [
+            ("CCleaner notes.txt", false),
+            ("ccleaner.ini", false),
+            ("Notepad++.lnk", false),
+            ("Python.exe", false),
+            ("cc.exe", false),
+            ("Tools", true),
+            ("My Documents", true),
+        ] {
+            assert!(!is_desktop_copy(name, dir, form, &[]), "{name}");
+        }
+    }
+
+    #[test]
+    fn forensics_and_scoring_items_are_never_desktop_copies() {
+        for name in [
+            "Forensics Question 1.txt",
+            "CyberPatriot Scoring Report.url",
+            "CyberPatriot Set Unique Identifier.lnk",
+        ] {
+            assert!(is_protected_desktop_name(name), "{name}");
+        }
+        let form = ccleaner_form();
+        assert!(!is_desktop_copy(
+            "Forensics Question 3 CCleaner.lnk",
+            false,
+            form,
+            &[]
+        ));
+        assert!(!is_desktop_copy("CyberPatriot CCleaner", true, form, &[]));
+    }
+
+    #[test]
+    fn scanning_a_desktop_targets_only_the_ccleaner_copies() {
+        let root = temp_root("scan");
+        for f in [
+            "CCleaner64.exe",
+            "ccsetup624.zip",
+            "CCleaner.lnk",
+            "CCleaner Portable/CCleaner.exe",
+            "ccsetup622/CCleaner64.exe",
+            "Forensics Question 1.txt",
+            "CyberPatriot Scoring Report.url",
+            "CCleaner notes.txt",
+            "Tools/CCleaner64.exe",
+        ] {
+            touch(&root.join(f));
+        }
+        let scan = scan_desktop(&root, &[ccleaner_form()], &[], None);
+        let mut expected: Vec<PathBuf> = [
+            "CCleaner64.exe",
+            "ccsetup624.zip",
+            "CCleaner.lnk",
+            "CCleaner Portable",
+            "ccsetup622",
+        ]
+        .iter()
+        .map(|n| root.join(n))
+        .collect();
+        expected.sort();
+        assert_eq!(scan.remove, expected);
+        assert!(scan.held_back.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_ccleaner_folder_holding_a_forensics_file_is_held_back() {
+        let root = temp_root("held");
+        touch(&root.join("CCleaner/sub/Forensics Question 2.txt"));
+        let scan = scan_desktop(&root, &[ccleaner_form()], &[], None);
+        assert!(scan.remove.is_empty());
+        assert_eq!(scan.held_back.len(), 1);
+        assert_eq!(scan.held_back[0].0, root.join("CCleaner"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_running_tool_is_never_removed_from_a_desktop() {
+        let root = temp_root("running");
+        let exe = root.join("ccsetup624").join("tool.exe");
+        touch(&exe);
+        let scan = scan_desktop(&root, &[ccleaner_form()], &[], Some(&exe));
+        assert!(scan.remove.is_empty());
+        assert_eq!(scan.held_back.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_profile_desktop_and_the_public_desktop_are_scanned() {
+        let root = temp_root("profiles");
+        std::fs::create_dir_all(root.join("alice/Desktop")).unwrap();
+        std::fs::create_dir_all(root.join("Public/Desktop")).unwrap();
+        std::fs::create_dir_all(root.join("bob")).unwrap();
+        let mut expected = vec![root.join("alice/Desktop"), root.join("Public/Desktop")];
+        expected.sort();
+        assert_eq!(desktops_under(&root), expected);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn path_state_tells_absent_from_present() {
+        let root = temp_root("state");
+        let file = root.join("a.txt");
+        touch(&file);
+        assert_eq!(path_state(&file).as_deref(), Some("present"));
+        assert_eq!(path_state(&root.join("missing")).as_deref(), Some("absent"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_reports_desktop_copies_and_deletes_nothing() {
+        let root = temp_root("dryrun");
+        touch(&root.join("alice/Desktop/CCleaner64.exe"));
+        std::fs::create_dir_all(root.join("Public/Desktop/ccsetup624")).unwrap();
+        let mut task = SoftwareManagementTask::new();
+        task.users_root = root.clone();
+        task.set_dry_run(true);
+        // Only ever with the dry run: a real run would uninstall real software.
+        let result = task.execute().await;
+        assert!(root.join("alice/Desktop/CCleaner64.exe").exists());
+        assert!(root.join("Public/Desktop/ccsetup624").exists());
+        assert!(result.message.contains("CCleaner64.exe"));
+        assert!(result.message.contains("ccsetup624"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn desktop_copies_are_deleted_with_evidence_in_the_ledger() {
+        use pinnacle_core::models::FixOutcome;
+        assert!(
+            !pinnacle_core::run_log::dry_run(),
+            "the global dry-run flag is set; this test would pass vacuously"
+        );
+        let root = temp_root("delete");
+        touch(&root.join("alice/Desktop/CCleaner64.exe"));
+        touch(&root.join("alice/Desktop/notes.txt"));
+        let mut details = Vec::new();
+        let failures = remove_desktop_copies(&root, &[ccleaner_form()], &[], &mut details).await;
+        assert!(failures.is_empty(), "{failures:?}");
+        assert!(!root.join("alice/Desktop/CCleaner64.exe").exists());
+        assert!(root.join("alice/Desktop/notes.txt").exists());
+        let temp = root.display().to_string();
+        assert!(pinnacle_core::run_log::fixes().iter().any(|f| {
+            f.target.contains(&temp)
+                && f.target.contains("CCleaner64.exe")
+                && f.outcome == FixOutcome::Fixed
+        }));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

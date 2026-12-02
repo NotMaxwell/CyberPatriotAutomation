@@ -997,6 +997,28 @@ pub const ALWAYS_PROHIBITED: &[&str] = &[
     "Wireshark",
 ];
 
+/// Prohibited software that competition images also leave as a portable or
+/// second copy on a user's Desktop. Such a copy has no uninstall entry, so the
+/// registry pass reports the program removed while a working copy stays on the
+/// Desktop for the scorer to find.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesktopPortable {
+    /// The `ALWAYS_PROHIBITED` term this copy belongs to; the hunt runs only
+    /// while that term is on the task's prohibited list.
+    pub term: &'static str,
+    /// Lower-case name prefixes the vendor ships under another name.
+    pub aliases: &'static [&'static str],
+}
+
+pub const DESKTOP_PORTABLE_SOFTWARE: &[DesktopPortable] = &[
+    // CCleaner's installer and portable zip are both `ccsetup<version>`, and
+    // the zip extracts to a folder of the same name holding CCleaner64.exe.
+    DesktopPortable {
+        term: "CCleaner",
+        aliases: &["ccsetup"],
+    },
+];
+
 /// Why a registry row could not be written and proved, or nothing if it can.
 /// Shared by the table tests here and in `tasks::audit_policy`. The proof
 /// compares the decoded read-back with the row's value, so a row that cannot
@@ -1609,6 +1631,41 @@ mod tests {
                     .any(|(key, _)| key.eq_ignore_ascii_case(name)),
                 "{name} is prohibited by default but has no package id to exclude from updates"
             );
+        }
+    }
+
+    /// The hunt is gated by the prohibited list the README can override, so a
+    /// term outside `ALWAYS_PROHIBITED` would never be turned off by a README.
+    #[test]
+    fn every_desktop_portable_term_is_a_default_prohibition() {
+        for form in DESKTOP_PORTABLE_SOFTWARE {
+            assert!(
+                ALWAYS_PROHIBITED.contains(&form.term),
+                "{} is hunted on the Desktop but not prohibited by default",
+                form.term
+            );
+        }
+    }
+
+    #[test]
+    fn desktop_portable_aliases_are_specific_lowercase_prefixes() {
+        let protected = [
+            "forensic",
+            "cyberpatriot",
+            "unique identifier",
+            "scoring report",
+            "ccsclient",
+            "pinnacle",
+        ];
+        for form in DESKTOP_PORTABLE_SOFTWARE {
+            for alias in form.aliases {
+                assert_eq!(*alias, alias.to_lowercase(), "{alias} must be lower-case");
+                assert!(alias.len() >= 5, "{alias} is too short to be a safe prefix");
+                assert!(
+                    !protected.iter().any(|p| alias.contains(p)),
+                    "{alias} overlaps a protected name"
+                );
+            }
         }
     }
 

@@ -161,7 +161,7 @@ so `--help` and a run log read the same way on either.
 | Security Hardening | `-H` | 66 registry values — UAC, AutoRun/AutoPlay, RDP, Remote Assistance, Defender, LSA, anonymous access, LM/NTLM, Kerberos, WDigest, SEHOP, Windows Installer, WinRM, memory, browser (two member-only values skipped on a domain controller; Remote Desktop denial and WinRM remote-shell refusal skipped when the README lists that service as critical); Apache `ServerSignature Off` / `ServerTokens Prod` when `httpd.conf` is found |
 | Local Security Policy | `-g` | SMB signing, anonymous enumeration and SID/name translation, logon banners, RDP encryption |
 | Prohibited Media | `-m` | Finds and permanently deletes media, games and hacking tools under `C:\Users` |
-| Software Management | `--software-management` | Removes prohibited software (including leftover Program Files folders and shortcuts), installs required software, runs a Defender scan |
+| Software Management | `--software-management` | Removes prohibited software (including leftover Program Files folders and shortcuts, and portable CCleaner copies on any user's or the Public Desktop), installs required software, runs a Defender scan |
 | Software Updates | `--software-updates` | Updates installed applications via Chocolatey, including ones Chocolatey did not install; warns if an app moves from its install location |
 | Shared Folders Audit | `--shared-folders` | Removes shares beyond `ADMIN$`, `C$`, `IPC$` (plus `NETLOGON` and `SYSVOL` on a domain controller; never removes those two when the role can't be read) |
 | Hosts File Audit | `--hosts-file` | Removes unauthorised `hosts` entries |

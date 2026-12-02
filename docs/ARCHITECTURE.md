@@ -1192,6 +1192,20 @@ Removals are then **verified against a fresh inventory**. An uninstaller that
 exits 0 having shown a dialog nobody answered, or that needs a reboot to finish,
 both report success; only re-reading the registry catches it.
 
+**Desktop copies.** A portable or second copy of CCleaner has no uninstall
+entry, so the registry pass can report it removed while a copy still runs from a
+Desktop. After the registry and leftover passes, each `C:\Users\<profile>\Desktop`
+(Public and Default included, top level only, OneDrive-redirected Desktops not
+scanned) is searched for a folder, a `CCleaner*` or `ccsetup*` `.exe` or `.zip`,
+or a `CCleaner*.lnk`. The hunt is gated on CCleaner being on the prohibited list,
+so a README that requires it turns it off, and it runs even when the registry had
+an entry. Never touched: names containing forensic, cyberpatriot, unique
+identifier, scoring report, ccsclient or pinnacle; a matched folder holding such a
+name (or too deep or unreadable to check), recorded as Skipped; and the running
+tool. Deletion goes through `remediation::apply`, so each copy is read back as
+absent. A dry run only lists what it would remove. `DESKTOP_PORTABLE_SOFTWARE` in
+`knowledge.rs` is the table to extend.
+
 **Installation.** Through Chocolatey, bootstrapping it if absent. Display names
 are mapped to package ids — a README says "Mozilla Firefox", the package is
 `firefox`:
@@ -1532,7 +1546,9 @@ exposed (Ubuntu 22, Mint 21, Windows 11, Server 2019; the list is in
   requires Wireshark; Server 2019 scores its removal. When a prohibited program
   has no uninstall entry, matching top-level Program Files folders and desktop or
   Start Menu shortcuts are removed. A deny-list protects Windows, Microsoft and
-  CyberPatriot folders.
+  CyberPatriot folders. Portable CCleaner copies on any Desktop are removed even
+  when an uninstall entry exists; forensics and CyberPatriot items are never
+  touched.
 - *Software Updates:* apps Chocolatey did not install (Chrome, Notepad++,
   Firefox) are version-checked with `choco search` and upgraded in place. The
   install location is read before and after, and a move is reported in red,
