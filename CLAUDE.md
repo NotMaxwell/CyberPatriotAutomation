@@ -19,7 +19,7 @@ before changing a task.
 Run cargo from `rust/` (the workspace root):
 
 ```bash
-./scripts/check.sh                       # everything CI runs: fmt, clippy -D warnings, tests, Windows type-check
+./scripts/check.sh                       # everything CI runs: fmt, clippy -D warnings, tests, cross-platform type-check
 cd rust && cargo test --workspace        # always --workspace: a core change can break a platform crate
 cargo test --workspace group_members     # tests whose name matches
 cargo test -p pinnacle-linux --test answer_key            # one integration-test file
@@ -33,7 +33,16 @@ cargo fmt --check
   Linux says nothing about them. After touching Windows code, run
   `cargo clippy -p pinnacle-core -p pinnacle-windows -p pinnacle-cypat --all-targets --target x86_64-pc-windows-gnu -- -D warnings`
   (needs `rustup target add x86_64-pc-windows-gnu`; `check.sh` skips this
-  step if the target is missing).
+  step if the target is missing, and on a Windows host, whose own build already
+  covers these paths).
+- **On a Windows host** (MSVC toolchain, Git Bash) `check.sh` and
+  `publish.sh` run as they are, unelevated. There Linux code is the
+  invisible half: `pinnacle-linux` compiles as an empty crate
+  (`#![cfg(unix)]`), so its tests don't run, and `check.sh` type-checks it
+  with `cargo clippy -p pinnacle-core -p pinnacle-linux -p pinnacle-frontend -p pinnacle-cypat --all-targets --target x86_64-unknown-linux-gnu -- -D warnings`
+  when that target is installed (`rustup target add x86_64-unknown-linux-gnu`;
+  no linker needed). The desktop crate's Linux build and the musl binary
+  can only be checked on Linux.
 - **The Linux release binary must be musl** (`x86_64-unknown-linux-musl`).
   A glibc build won't start on Ubuntu 22.04 (glibc 2.35), and `publish.sh`
   fails if the artefact references glibc.

@@ -2277,11 +2277,11 @@ differs from the parse, so a log still explains its own run.
 subsystem removes the console the CLI needs. eframe/egui 0.37 on the **wgpu**
 renderer (Direct3D 12) with WARP, Windows' software renderer, as the fallback:
 `glow` would get only OpenGL 1.1 on a VM's basic display adapter. Light theme
-(`theme.rs`), system font. The embedded manifest requests Administrator. It goes on the bin only: the code is in
-`src/lib.rs` and the bin is `test = false`, because embed-manifest's link arguments
-also reach a bin's test harness, which then needs elevation to start (see
-`crates/gui/build.rs`). If UAC is
-off, Windows starts the process elevated without a prompt, so the top-right pill
+(`theme.rs`), system font. The embedded manifest requests Administrator. It
+goes on the bin only: the code is in `src/lib.rs` and the bin is `test = false`,
+because embed-manifest's link arguments also reach a bin's test harness, which
+then needs elevation to start (see `crates/gui/build.rs`). If UAC is off,
+Windows starts the process elevated without a prompt, so the top-right pill
 shows whether the process is actually elevated.
 
 Layout, dialogs and the carrying out of `Action`s are in `app.rs`. Because a GUI
@@ -2348,9 +2348,10 @@ start the egui GUI until parity.
   unelevated; the lib harness carries no manifest at all, which works only while
   no test reaches gpui's `TaskDialogIndirect` (see the comment in `build.rs`).
 - **The vendored renderer patch.** `gpui-pre-windows` is vendored and patched so
-  shaders are compiled from embedded HLSL at start-up. A second patch replaces ICU's `u_strlen` (see "Server 2019" below). The reason is in the
-  comment in `rust/Cargo.toml` at `[patch.crates-io]`; provenance and how to check
-  it are in `rust/vendor/gpui-pre-windows/VENDORED.md`.
+  shaders are compiled from embedded HLSL at start-up. A second patch replaces
+  ICU's `u_strlen` (see "Server 2019" below). The reason is in the comment in
+  `rust/Cargo.toml` at `[patch.crates-io]`; provenance and how to check it are
+  in `rust/vendor/gpui-pre-windows/VENDORED.md`.
 - **Server 2019 (1809).** The exe must start on a clean Windows Server 2019 with
   Desktop Experience. Three things make that so. The vendored gpui called ICU's
   `u_strlen`, which links from icuuc.dll (Windows 10 1903+); it is replaced by
@@ -2470,9 +2471,15 @@ unnoticed. Individual crates are addressable with `-p pinnacle-linux` and so on.
 **Which crates a host actually compiles.** A Linux host builds `pinnacle-core`,
 `pinnacle-linux` and the CLI in full, and `pinnacle-windows` only against its
 non-Windows fallbacks — the whole of `crates/windows/src/native` is
-`#[cfg(windows)]` and is never seen. A Windows host is the mirror image: `pinnacle-linux` carries `#![cfg(unix)]`
-on its `lib.rs` and its answer-key tests, so there it compiles as an empty
-crate and `cargo --workspace` still builds.
+`#[cfg(windows)]` and is never seen. A Windows host is the mirror image:
+`pinnacle-linux` carries `#![cfg(unix)]` on its `lib.rs` and its answer-key
+tests, and its dependencies are cfg(unix) too, so there it compiles as an empty
+crate, cargo `--workspace` still builds, and its tests do not run. `check.sh`
+covers each gap with a clippy pass for the other platform's target:
+`x86_64-pc-windows-gnu` on Linux, `x86_64-unknown-linux-gnu` on Windows, each
+skipped when the target is not installed. The desktop crate is left out of the
+Linux-target pass because its build scripts compile C, and a Windows host has
+no Linux C compiler.
 
 **The Linux artefact is musl, not glibc.** A glibc build links against whatever
 the build machine has, and a binary built on a current distribution requires

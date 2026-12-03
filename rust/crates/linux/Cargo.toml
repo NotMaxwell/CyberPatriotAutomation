@@ -17,12 +17,14 @@ publish.workspace = true
 name = "pinnacle_linux"
 path = "src/lib.rs"
 
-[dependencies]
+# The crate is #![cfg(unix)] (empty elsewhere), so its deps are unix-only too;
+# otherwise cargo's unused_dependencies lint warns on every Windows build.
+[target.'cfg(unix)'.dependencies]
 pinnacle-core.workspace = true
 tokio.workspace = true
 async-trait.workspace = true
 regex.workspace = true
 
-[dev-dependencies]
+[target.'cfg(unix)'.dev-dependencies]
 tokio = { workspace = true }
 pinnacle-core = { workspace = true, features = ["test-support"] }

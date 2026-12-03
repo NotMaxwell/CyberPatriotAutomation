@@ -22,7 +22,11 @@
 #  any Linux from any era. It costs about 200 KB. A Windows host has no musl
 #  linker, so the Linux build is skipped there.
 #
+#  Build order: the Linux musl binary first, then the Windows exes, the desktop
+#  exe last, so a failing Windows cross-build never costs the Linux binary.
+#
 #  publish.sh --check-imports <exe>...   runs only the import check.
+#  publish.sh --help | -h                prints usage and builds nothing.
 # =============================================================================
 set -euo pipefail
 
@@ -70,18 +74,30 @@ dll_imports() {
 # cannot run must not pass, so "no tool" and "no DLLs found" are errors too.
 check_pe_imports() {
     local exe="$1" dlls bad
-    dlls="$(dll_imports "$exe")" || exit 1
+    if [ ! -f "$exe" ]; then echo "ERROR: $exe: no such file" >&2; exit 1; fi
+    dlls="$(dll_imports "$exe")" || { echo "ERROR: could not read the imports of $exe" >&2; exit 1; }
     if [ -z "$dlls" ]; then
         echo "ERROR: could not read the imports of $exe" >&2
         exit 1
     fi
     bad="$(printf '%s\n' "$dlls" | grep -Ei '^(icu[a-z0-9_]*|vcruntime[0-9_]*|msvcp[0-9_]*|api-ms-win-crt-[a-z0-9-]*|libgcc_s[a-z0-9_-]*|libwinpthread[a-z0-9_-]*|libstdc\+\+[a-z0-9_-]*)\.dll$' || true)"
     if [ -n "$bad" ]; then
-        echo "ERROR: $exe imports $(echo $bad), which a clean Windows Server 2019 does not have." >&2
+        echo "ERROR: $exe imports $(printf '%s' "$bad" | tr '\n' ' '), which a clean Windows Server 2019 does not have." >&2
         exit 1
     fi
-    echo "   imports: $(echo $dlls)"
+    echo "   imports: $(printf '%s' "$dlls" | tr '\n' ' ')"
 }
+
+case "${1:-}" in
+    --help|-h)
+        cat <<'USAGE'
+usage: publish.sh                           build the shipping binaries
+       publish.sh --check-imports <exe>...  only check the DLL imports of exes
+       publish.sh --help | -h               this text
+USAGE
+        exit 0
+        ;;
+esac
 
 if [ "${1:-}" = "--check-imports" ]; then
     shift
@@ -115,15 +131,12 @@ build() {
         "$(ls -lh "$root/$out_dir/$artifact" | awk '{print $5}')"
 }
 
-echo "==> Windows"
-build "$win_target" publish-win-x64 pinnacle-cypat.exe
-# Windows only: the Linux front end is a web UI, so the GUI crates are not built
-# for musl (and their Linux build is a development aid, not a shipping binary).
-# pinnacle-desktop is the GPUI replacement for the egui exe above.
-build "$win_target" publish-win-x64 pinnacle-cypat-gui.exe pinnacle-cypat-gui
-build "$win_target" publish-win-x64 pinnacle-desktop.exe pinnacle-cypat-desktop
-
-echo
+# The Linux block runs first so that a failed Windows cross-build (on Linux the
+# GPUI desktop exe is cross-built with mingw, which can fail independently) can
+# never cost the Linux release binary; the desktop exe is built last for the
+# same reason. The build calls are deliberately not wrapped in `if`: `set -e` is
+# off inside a function called from a condition, so a failed `cargo build` would
+# fall through and copy a stale exe.
 echo "==> Linux"
 if [ "$host" = linux ]; then
     build x86_64-unknown-linux-musl publish-linux-x64 pinnacle-cypat
@@ -140,3 +153,12 @@ if [ "$host" = linux ]; then
 else
     echo "   skipped: the musl build needs a Linux host"
 fi
+
+echo
+echo "==> Windows"
+build "$win_target" publish-win-x64 pinnacle-cypat.exe
+# Windows only: the Linux front end is a web UI, so the GUI crates are not built
+# for musl (and their Linux build is a development aid, not a shipping binary).
+# pinnacle-desktop is the GPUI replacement for the egui exe above.
+build "$win_target" publish-win-x64 pinnacle-cypat-gui.exe pinnacle-cypat-gui
+build "$win_target" publish-win-x64 pinnacle-desktop.exe pinnacle-cypat-desktop

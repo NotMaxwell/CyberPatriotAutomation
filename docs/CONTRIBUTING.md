@@ -56,12 +56,16 @@ If you submit any suggestion, patch, code or other material relating to this pro
 - Git
 - For the Windows binary from a Linux host: `rustup target add
   x86_64-pc-windows-gnu` and `mingw-w64`
+- On Windows: the MSVC build tools (Visual Studio Build Tools, "Desktop
+  development with C++") and Git for Windows (Git Bash runs `check.sh` and
+  `publish.sh`). Optionally `rustup target add x86_64-unknown-linux-gnu`, so
+  `check.sh` type-checks the Linux crate
 
 ### Building and testing
 
 ```bash
-./scripts/check.sh      # fmt, clippy, tests, and the Windows type-check
-./scripts/publish.sh    # -> publish-win-x64/pinnacle-cypat.exe
+./scripts/check.sh      # fmt, clippy, tests, and the other platform's type-check
+./scripts/publish.sh    # -> publish-win-x64/*.exe, publish-linux-x64/pinnacle-cypat
 ```
 
 `check.sh` is everything CI runs, ordered so it fails fastest. Run it before
@@ -82,6 +86,10 @@ unnoticed. Individual crates are addressable with `-p pinnacle-linux` and so on.
 > `pinnacle-windows` only against its non-Windows fallbacks — the whole of
 > `crates/windows/src/native` is `#[cfg(windows)]` and is never seen. A clean
 > `cargo test` on Linux proves nothing about it.
+>
+> On a Windows host the mirror applies: `pinnacle-linux` compiles empty there
+> and its tests don't run, so `check.sh` type-checks Linux code for
+> `x86_64-unknown-linux-gnu` instead, when that target is installed.
 
 ### Running
 
