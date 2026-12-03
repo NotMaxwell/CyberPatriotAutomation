@@ -5,7 +5,6 @@ use smallvec::SmallVec;
 use windows::{
     Win32::{
         Foundation::PROPERTYKEY,
-        Globalization::u_strlen,
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, StructuredStorage::PROPVARIANT},
         UI::{
             Controls::INFOTIPSIZE,
@@ -79,6 +78,17 @@ const PKEY_TITLE: PROPERTYKEY = PROPERTYKEY {
     pid: 2,
 };
 
+// PinnacleCyPat patch: upstream called ICU's `u_strlen` here. windows 0.62 links
+// it from icuuc.dll, which ships only with Windows 10 1903+, so the exe did not
+// start on Windows Server 2019 (1809). This scan needs no DLL, and unlike
+// `u_strlen` it cannot read past the buffer.
+fn wide_str_len(buffer: &[u16]) -> usize {
+    buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len())
+}
+
 fn create_destination_list() -> anyhow::Result<(ICustomDestinationList, Vec<SmallVec<[PathBuf; 2]>>)>
 {
     let list: ICustomDestinationList =
@@ -100,8 +110,8 @@ fn create_destination_list() -> anyhow::Result<(ICustomDestinationList, Vec<Smal
             // see https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishelllinkw-getdescription
             let mut buffer = [0u16; INFOTIPSIZE as usize];
             unsafe { shell_link.GetDescription(&mut buffer)? };
-            let len = unsafe { u_strlen(buffer.as_ptr()) };
-            String::from_utf16_lossy(&buffer[..len as usize])
+            let len = wide_str_len(&buffer);
+            String::from_utf16_lossy(&buffer[..len])
         };
         let args = description.split('\n').map(PathBuf::from).collect();
 
@@ -203,5 +213,42 @@ fn create_shell_link(
         store.Commit()?;
 
         Ok(link)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_str_len_stops_at_the_first_nul() {
+        assert_eq!(
+            wide_str_len(&[b'a' as u16, b'b' as u16, 0, b'c' as u16, 0]),
+            2
+        );
+    }
+
+    #[test]
+    fn wide_str_len_is_zero_when_the_buffer_starts_with_nul() {
+        assert_eq!(wide_str_len(&[0; 4]), 0);
+        assert_eq!(wide_str_len(&[]), 0);
+    }
+
+    #[test]
+    fn wide_str_len_is_the_whole_buffer_when_there_is_no_nul() {
+        assert_eq!(wide_str_len(&[b'x' as u16; 3]), 3);
+    }
+
+    #[test]
+    fn a_description_in_an_infotip_buffer_round_trips() {
+        let original = "C:\\a\nD:\\b";
+        let mut buf = [0u16; INFOTIPSIZE as usize];
+        for (slot, unit) in buf.iter_mut().zip(original.encode_utf16()) {
+            *slot = unit;
+        }
+        assert_eq!(
+            String::from_utf16_lossy(&buf[..wide_str_len(&buf)]),
+            original
+        );
     }
 }

@@ -412,7 +412,8 @@ split is two crates rather than `#[cfg]` branches in one.
 
 ```bash
 ./scripts/check.sh      # fmt, clippy, 1201 tests, and the Windows type-check
-./scripts/publish.sh    # -> publish-win-x64/pinnacle-cypat.exe
+./scripts/publish.sh    # -> publish-win-x64/pinnacle-cypat.exe, pinnacle-cypat-gui.exe,
+                        #    pinnacle-desktop.exe
                         # -> publish-linux-x64/pinnacle-cypat
 ```
 
@@ -451,6 +452,11 @@ A Linux host never compiles the `#[cfg(windows)]` branches, so run
 `cargo clippy --target x86_64-pc-windows-gnu -p pinnacle-windows -p pinnacle-cypat`
 after touching any of them; a clean `cargo test` on Linux proves nothing about
 those paths.
+
+On a Windows host (Git Bash), `publish.sh` builds the MSVC target with the static
+C runtime (`rust/.cargo/config.toml`) and skips the musl build. Every Windows exe
+is checked, and the build fails if one imports a DLL that a clean Windows Server
+2019 lacks (ICU, the VC++ runtime, the UCRT forwarders, the mingw runtime).
 
 Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#11-build-test-publish).
 

@@ -127,7 +127,8 @@ the Linux front end until M8 ships there. See `docs/ARCHITECTURE.md` §8.5.
 - [x] Vendored renderer patch (`rust/vendor/gpui-pre-windows`) and native MSVC link.
 - [x] Screenshot hooks and scripts (`shoot.sh`, `shoot.ps1`).
 - [x] Run and Results tab motion.
-- [ ] G02: build health, a self-contained exe that starts on Server 2019, and the exe in `publish.sh`.
+- [x] G02c: a self-contained desktop exe (static CRT, no ICU import) that starts on Server 2019, built by `publish.sh`.
+- [ ] G02a, G02b, G02d: build health on a Windows host (`pinnacle-linux` off unix, GUI tests unelevated, `check.sh` in Git Bash).
 - [x] G03: README tab and overlay motion.
 - [ ] The `PKEXEC_UID` invoking-user gap (queue chunk G04), required before a Linux desktop build ships.
 - [ ] A full dry and real run on a Windows VM, with the ledger matching the egui GUI's.

@@ -2329,7 +2329,8 @@ they previously ran only under `--all`.
 
 `rust/crates/desktop` — `pinnacle-cypat-desktop`, binary `pinnacle-desktop`. A thin
 GPUI client of the frontend controller, meant to replace the egui GUI (§8.3) at
-parity. It is not shipped yet; `publish.sh` does not build it (chunk G02 adds it).
+parity. `publish.sh` builds it beside the CLI and egui exes, but the launchers still
+start the egui GUI until parity.
 
 - **Where the controller runs.** `backend.rs` `choose`: in process on Windows and
   on Linux as root, otherwise in `pkexec pinnacle-cypat --helper`. The helper is
@@ -2347,9 +2348,20 @@ parity. It is not shipped yet; `publish.sh` does not build it (chunk G02 adds it
   unelevated; the lib harness carries no manifest at all, which works only while
   no test reaches gpui's `TaskDialogIndirect` (see the comment in `build.rs`).
 - **The vendored renderer patch.** `gpui-pre-windows` is vendored and patched so
-  shaders are compiled from embedded HLSL at start-up. The reason is in the
+  shaders are compiled from embedded HLSL at start-up. A second patch replaces ICU's `u_strlen` (see "Server 2019" below). The reason is in the
   comment in `rust/Cargo.toml` at `[patch.crates-io]`; provenance and how to check
   it are in `rust/vendor/gpui-pre-windows/VENDORED.md`.
+- **Server 2019 (1809).** The exe must start on a clean Windows Server 2019 with
+  Desktop Experience. Three things make that so. The vendored gpui called ICU's
+  `u_strlen`, which links from icuuc.dll (Windows 10 1903+); it is replaced by
+  `wide_str_len`, a bounded scan, and `crates/desktop/tests/vendored_gpui.rs`
+  fails if an ICU call comes back. `rust/.cargo/config.toml` turns on `+crt-static`
+  for MSVC, so there is no vcruntime140.dll or api-ms-win-crt-* import. And
+  `publish.sh` fails the build if any exe imports ICU, the VC++ or mingw runtime,
+  or the UCRT forwarders (§11). The newest runtime requirement is DXGI 1.6
+  (`IDXGIFactory6` by QueryInterface, shipped in 1803); the dark title bar
+  attribute is unsupported before 20H1, is only logged, and leaves the title bar
+  light.
 - **Hooks.** The same `PINNACLE_GUI_*` set as §8.3 (`src/hooks.rs`), driven by
   `shoot.sh` (Xvfb; run as root to get the in-process backend) and `shoot.ps1`
   (Windows, RunAsInvoker, so no UAC prompt and a preview-only session). No hook
@@ -2433,7 +2445,9 @@ every account on the image as unauthorised.
 
 ```bash
 ./scripts/check.sh      # fmt, clippy, tests, and the Windows type-check
-./scripts/publish.sh    # -> publish-win-x64/pinnacle-cypat.exe
+./scripts/publish.sh    # -> publish-win-x64/pinnacle-cypat.exe, pinnacle-cypat-gui.exe,
+                        #    pinnacle-desktop.exe
+                        # -> publish-linux-x64/pinnacle-cypat
 ```
 
 `check.sh` is everything CI runs, ordered so it fails fastest. Run it before
@@ -2490,6 +2504,20 @@ cargo build --release -p pinnacle-cypat --target x86_64-pc-windows-gnu
 > after touching any Windows code; it type-checks the `#[cfg(windows)]` paths
 > and needs no linker. `check.sh` does this and it is not optional — a clean
 > `cargo test` on Linux proves nothing about them.
+
+**Building on Windows.** On a Windows host (Git Bash) `publish.sh` builds the MSVC
+target. `rust/.cargo/config.toml` sets `+crt-static` for that target only, so the
+exes do not import vcruntime140.dll, which a fresh Server 2019 or Windows 10 image
+lacks. The `RUSTFLAGS` environment variable replaces that setting, and cargo reads
+the file only when run from inside `rust/`. The musl build is skipped, because a
+Windows host has no musl linker; the glibc check runs only on Linux. Every Windows
+exe is then checked for imports a clean Server 2019 lacks (`icu*`, `vcruntime*`,
+`msvcp*`, `api-ms-win-crt-*`, `libgcc_s*`, `libwinpthread*`, `libstdc++*`), before
+it is copied to `publish-win-x64/`. The imports come from the first tool found:
+`dumpbin` on PATH, `dumpbin` through `vswhere.exe`, then
+`x86_64-w64-mingw32-objdump`, `llvm-objdump`, `objdump`. With none, or with no DLLs
+read, the build fails, because a check that cannot run must not pass.
+`./scripts/publish.sh --check-imports <exe>...` runs only the check.
 
 Release profile: LTO, one codegen unit, `opt-level = "z"`, `panic = "abort"`,
 symbols stripped. Optimising for size rather than speed costs nothing
