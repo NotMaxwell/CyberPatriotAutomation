@@ -1,0 +1,11 @@
+# Copyright 2026 Maxwell McCormick
+# SPDX-License-Identifier: Apache-2.0
+
+# Link the C runtime statically on MSVC. Without it the exe imports
+# vcruntime140.dll (the VC++ redistributable) and api-ms-win-crt-*, which a
+# fresh Windows Server 2019 or Windows 10 image does not have, so the exe will
+# not start. GNU (msvcrt.dll is an OS component) and musl (already static) are
+# deliberately untouched. The RUSTFLAGS environment variable replaces this
+# setting, and cargo reads this file only when run from inside rust/.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
