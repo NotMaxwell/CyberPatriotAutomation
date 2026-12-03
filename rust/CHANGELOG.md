@@ -67,6 +67,18 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   workaround. The shipped exes keep their single `requireAdministrator` manifest.
   No behaviour change to the binaries.
 
+## 1.38.2
+
+### Fixed
+
+- **The desktop exe starts on Windows Server 2019 (G02c).** `pinnacle-desktop.exe`
+  no longer imports `icuuc.dll`. Its one ICU call, `u_strlen` in the vendored
+  `gpui-pre-windows` `destination_list.rs`, is replaced with a NUL-terminator
+  scan, recorded in `VENDORED.md`. MSVC builds link the C runtime statically
+  (`rust/.cargo/config.toml`, `+crt-static` for `x86_64-pc-windows-msvc` only).
+  `scripts/publish.sh` builds `pinnacle-desktop.exe` and fails if any exe imports
+  ICU, the VC++ runtime or the mingw runtime. No change to the hardening binary.
+
 ## 1.38.1
 
 ### Fixed
