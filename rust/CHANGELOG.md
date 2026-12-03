@@ -74,6 +74,18 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   unix, so a Windows build prints no unused-dependency warnings. Tooling and
   docs only, no behaviour change to the binaries.
 
+## 1.38.3
+
+### Fixed
+
+- **Software Management's Desktop scan is safer (G01b).** The running-tool guard
+  compares paths case-insensitively and canonically, so a tool running from a
+  differently-cased or linked path is still recognised. An unreadable Desktop is
+  never counted as clean: verify fails, and a real run records it as Skipped. The
+  Desktop pass also runs when the uninstall registry can't be read. Link and
+  junction profiles such as All Users are skipped. The docs now say the
+  software-name match is a substring match. No change to any other task.
+
 ## 1.38.2
 
 ### Fixed

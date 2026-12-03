@@ -2,7 +2,7 @@
 
 [![Rust](https://img.shields.io/badge/Rust-2024-000000)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-1204-brightgreen)]()
+[![Tests](https://img.shields.io/badge/Tests-1213-brightgreen)]()
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux-informational)]()
 
 **Author:** Maxwell McCormick · **Copyright:** © 2026 Maxwell McCormick
@@ -411,7 +411,7 @@ split is two crates rather than `#[cfg]` branches in one.
 ## Building
 
 ```bash
-./scripts/check.sh      # fmt, clippy, 1204 tests, and the Windows type-check
+./scripts/check.sh      # fmt, clippy, 1213 tests, and the Windows type-check
 ./scripts/publish.sh    # -> publish-win-x64/pinnacle-cypat.exe, pinnacle-cypat-gui.exe,
                         #    pinnacle-desktop.exe
                         # -> publish-linux-x64/pinnacle-cypat
@@ -543,7 +543,7 @@ The rules that matter:
 - **The README drives decisions.** Nothing is deleted or disabled on a guess.
 
 ```bash
-./scripts/check.sh            # fmt, clippy, 1204 tests, Windows type-check
+./scripts/check.sh            # fmt, clippy, 1213 tests, Windows type-check
 cd rust && cargo test --workspace
 ```
 
