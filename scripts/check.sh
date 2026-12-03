@@ -52,7 +52,7 @@ case "$host" in
         ;;
     *)
         if target_installed x86_64-unknown-linux-gnu; then
-            cargo clippy -p pinnacle-core -p pinnacle-linux -p pinnacle-frontend -p pinnacle-cypat \
+            cargo clippy -p pinnacle-core -p pinnacle-windows -p pinnacle-linux -p pinnacle-frontend -p pinnacle-cypat \
                 --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
         else
             echo "    skipped: rustup target add x86_64-unknown-linux-gnu"

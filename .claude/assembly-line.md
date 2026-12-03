@@ -42,7 +42,7 @@ under `C:/`, these replace the Linux values above:
   Without it, check.sh prints "skipped" and Linux code goes unchecked. In
   the fast gate the windows-gnu line does not apply here. Instead, if you
   touched `crates/linux` or any `#[cfg(unix)]` code, also run
-  `cargo clippy -p pinnacle-core -p pinnacle-linux -p pinnacle-frontend -p pinnacle-cypat --all-targets --target x86_64-unknown-linux-gnu -- -D warnings`.
+  `cargo clippy -p pinnacle-core -p pinnacle-windows -p pinnacle-linux -p pinnacle-frontend -p pinnacle-cypat --all-targets --target x86_64-unknown-linux-gnu -- -D warnings`.
 - What this host cannot gate: `pinnacle-linux`'s tests (the crate compiles
   empty here and reports 0 tests), the desktop crate's Linux build (its build
   scripts need a Linux C compiler), and the musl release binary. A chunk
@@ -83,9 +83,8 @@ exists (found in UG01 review r2). Run gates with `env -u CARGO_TARGET_DIR`.
 - Changelog: `rust/CHANGELOG.md`. Add one entry per merged chunk under the
   new version; tooling-only chunks go under "Unreleased".
 - Test counts: `README.md` (two places, "N tests"), `rust/README.md` (two
-  places) and `docs/ARCHITECTURE.md`
-  ("# N tests"). Set them to the count `cargo test --workspace` reports after
-  the merge.
+  places) and `docs/ARCHITECTURE.md` ("# N tests"). Set them to the count
+  `cargo test --workspace` reports after the merge.
 
 ## Docs that must change with code (coder)
 - A task's behaviour changed: `README.md` (flag and task tables),

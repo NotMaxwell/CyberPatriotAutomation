@@ -39,7 +39,7 @@ cargo fmt --check
   `publish.sh` run as they are, unelevated. There Linux code is the
   invisible half: `pinnacle-linux` compiles as an empty crate
   (`#![cfg(unix)]`), so its tests don't run, and `check.sh` type-checks it
-  with `cargo clippy -p pinnacle-core -p pinnacle-linux -p pinnacle-frontend -p pinnacle-cypat --all-targets --target x86_64-unknown-linux-gnu -- -D warnings`
+  with `cargo clippy -p pinnacle-core -p pinnacle-windows -p pinnacle-linux -p pinnacle-frontend -p pinnacle-cypat --all-targets --target x86_64-unknown-linux-gnu -- -D warnings`
   when that target is installed (`rustup target add x86_64-unknown-linux-gnu`;
   no linker needed). The desktop crate's Linux build and the musl binary
   can only be checked on Linux.

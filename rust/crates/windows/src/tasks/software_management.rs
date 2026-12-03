@@ -15,7 +15,7 @@ use pinnacle_core::remediation;
 use pinnacle_core::run_log;
 use pinnacle_core::software_matching;
 use pinnacle_core::ui;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::Duration;
 
 /// An uninstaller can legitimately run for several minutes.
@@ -28,12 +28,6 @@ const UNINSTALL_SUCCESS_CODES: [i32; 4] = [0, 1605, 1641, 3010];
 /// A full or quick Defender scan runs for many minutes.
 const SCAN_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
-/// Windows display names mapped to the Chocolatey package that installs them.
-///
-/// The `.install` packages run the vendor installer, which puts the program
-/// under Program Files. The bare ids are portable packages that unpack under
-/// ProgramData instead - and the CP19 answer key deducts points when 7-Zip,
-/// Notepad++, Chrome or Wireshark are "not installed at the default location".
 /// The Chocolatey package id to install for a requirement.
 pub fn package_id_for(requirement: &SoftwareRequirement) -> String {
     if let Some((_, id)) = PACKAGE_IDS
@@ -282,13 +276,39 @@ pub fn desktops_under(users_root: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The drive or share a path prefix names, lower-cased, with the same key for
+/// the verbatim (`\\?\`) and plain spellings. `canonicalize` returns
+/// `\\?\C:\...` while a path that cannot be canonicalised stays `C:\...`, and
+/// comparing those as text missed the running tool. `None` for other prefixes.
+fn prefix_key(prefix: Prefix<'_>) -> Option<String> {
+    match prefix {
+        Prefix::Disk(d) | Prefix::VerbatimDisk(d) => {
+            Some(format!("{}:", char::from(d).to_ascii_lowercase()))
+        }
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => Some(
+            format!(
+                r"\\{}\{}",
+                server.to_string_lossy(),
+                share.to_string_lossy()
+            )
+            .to_lowercase(),
+        ),
+        _ => None,
+    }
+}
+
 /// Whether `path` is `dir` or lies inside it, comparing components without
 /// regard to case. Windows paths are case-insensitive, and `Path::starts_with`
 /// is not: `current_exe()` in other casing slipped past the running-tool guard.
+/// A `\\?\` prefix is ignored the same way (see `prefix_key`).
 fn lies_within(path: &Path, dir: &Path) -> bool {
     let lower = |p: &Path| -> Vec<String> {
         p.components()
-            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .map(|c| match c {
+                Component::Prefix(p) => prefix_key(p.kind())
+                    .unwrap_or_else(|| c.as_os_str().to_string_lossy().to_lowercase()),
+                _ => c.as_os_str().to_string_lossy().to_lowercase(),
+            })
             .collect()
     };
     let (path, dir) = (lower(path), lower(dir));
@@ -922,10 +942,7 @@ impl SoftwareManagementTask {
                     .into_iter()
                     .chain(failures)
                     .collect::<Vec<_>>()
-                    .join(
-                        "
-",
-                    ),
+                    .join("\n"),
             ),
             ..Default::default()
         }
@@ -1915,6 +1932,47 @@ mod tests {
         assert!(!holds_running_tool(
             Path::new("C:/Users/Alice/Desktop/CCleaner"),
             Path::new("C:/Users/Alice/Desktop/CCleaner2/tool.exe")
+        ));
+    }
+
+    #[test]
+    fn a_verbatim_prefix_names_the_same_drive_or_share_as_a_plain_one() {
+        use std::ffi::OsStr;
+        let verbatim = prefix_key(Prefix::VerbatimDisk(b'C'));
+        assert!(verbatim.is_some());
+        assert_eq!(verbatim, prefix_key(Prefix::Disk(b'c')));
+        assert_ne!(
+            prefix_key(Prefix::VerbatimDisk(b'D')),
+            prefix_key(Prefix::Disk(b'C'))
+        );
+        assert_eq!(
+            prefix_key(Prefix::VerbatimUNC(
+                OsStr::new("Server"),
+                OsStr::new("Share")
+            )),
+            prefix_key(Prefix::UNC(OsStr::new("server"), OsStr::new("share")))
+        );
+        assert_eq!(prefix_key(Prefix::DeviceNS(OsStr::new("pipe"))), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn running_tool_paths_compare_across_a_verbatim_prefix() {
+        assert!(holds_running_tool(
+            Path::new(r"C:\Users\Alice\Desktop\CCleaner"),
+            Path::new(r"\\?\C:\Users\Alice\Desktop\CCleaner\tool.exe")
+        ));
+        assert!(holds_running_tool(
+            Path::new(r"\\?\c:\users\alice\desktop\ccleaner"),
+            Path::new(r"C:\Users\Alice\Desktop\CCleaner\tool.exe")
+        ));
+        assert!(!holds_running_tool(
+            Path::new(r"C:\Users\Alice\Desktop\CCleaner"),
+            Path::new(r"\\?\C:\Users\Alice\Desktop\CCleaner2\tool.exe")
+        ));
+        assert!(!holds_running_tool(
+            Path::new(r"C:\Users\Alice\Desktop\CCleaner"),
+            Path::new(r"\\?\D:\Users\Alice\Desktop\CCleaner\tool.exe")
         ));
     }
 
