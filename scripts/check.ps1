@@ -42,7 +42,7 @@ Write-Host "==> clippy (linux target, type-checks pinnacle-linux and the #[cfg(u
 if ($hostTriple -like '*-linux-*') {
     Write-Host "    skipped: the host passes above compiled them"
 } elseif ($installed -contains 'x86_64-unknown-linux-gnu') {
-    cargo clippy -p pinnacle-core -p pinnacle-linux -p pinnacle-frontend -p pinnacle-cypat --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
+    cargo clippy -p pinnacle-core -p pinnacle-windows -p pinnacle-linux -p pinnacle-frontend -p pinnacle-cypat --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } else {
     Write-Host "    skipped: rustup target add x86_64-unknown-linux-gnu"

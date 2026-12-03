@@ -109,14 +109,25 @@ fi
 cd "$root/rust"
 
 case "$(uname -s)" in
-    Linux) host=linux; win_target=x86_64-pc-windows-gnu ;;
-    MINGW*|MSYS*|CYGWIN*) host=windows; win_target=x86_64-pc-windows-msvc ;;
-    *) host=other; win_target=x86_64-pc-windows-gnu ;;
+    Linux) host=linux; win_target=x86_64-pc-windows-gnu; own_target=x86_64-unknown-linux-musl ;;
+    MINGW*|MSYS*|CYGWIN*) host=windows; win_target=x86_64-pc-windows-msvc; own_target=x86_64-pc-windows-msvc ;;
+    *) host=other; win_target=x86_64-pc-windows-gnu; own_target= ;;
 esac
+
+# Read once: `rustup ... | grep -q` under pipefail can fail by SIGPIPE and
+# report an installed target as missing; -x stops a prefix match.
+installed="$(rustup target list --installed 2>/dev/null | tr -d '\r' || true)"
+target_installed() { printf '%s\n' "$installed" | grep -qx "$1"; }
 
 build() {
     local target="$1" out_dir="$2" artifact="$3" package="${4:-pinnacle-cypat}"
-    if ! rustup target list --installed | grep -q "^$target"; then
+    if ! target_installed "$target"; then
+        # This host's own release target is the artefact being published, so
+        # its absence is a failure. A skipped cross target is not.
+        if [ "$target" = "$own_target" ]; then
+            echo "ERROR: $target is this host's release target and is not installed: rustup target add $target" >&2
+            exit 1
+        fi
         echo "   skipped: rustup target add $target" >&2
         return
     fi
@@ -144,7 +155,13 @@ if [ "$host" = linux ]; then
     # A glibc build would run only where its own glibc is new enough, and that
     # failure appears on the competition image rather than here. Check it.
     if [ -f "$root/publish-linux-x64/pinnacle-cypat" ]; then
-        if readelf -V "$root/publish-linux-x64/pinnacle-cypat" 2>/dev/null | grep -q GLIBC; then
+        # Captured, not piped into `grep -q`: under pipefail an early grep exit
+        # kills readelf with SIGPIPE and the check would pass a glibc binary.
+        if ! versions="$(readelf -V "$root/publish-linux-x64/pinnacle-cypat")"; then
+            echo "   ERROR: could not read the Linux binary's symbol versions (readelf)." >&2
+            exit 1
+        fi
+        if grep -q GLIBC <<<"$versions"; then
             echo "   ERROR: the Linux binary links against glibc and will not run on an older image." >&2
             exit 1
         fi

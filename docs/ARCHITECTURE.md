@@ -1194,23 +1194,25 @@ both report success; only re-reading the registry catches it.
 
 **Desktop copies.** A portable or second copy of CCleaner has no uninstall
 entry, so the registry pass can report it removed while a copy still runs from a
-Desktop. After the registry and leftover passes, each `C:\Users\<profile>\Desktop`
-(Public and Default included, profile entries that are links or junctions
-(`All Users`, `Default User`) skipped as aliases, top level only,
-OneDrive-redirected Desktops not scanned) is searched for a folder, or an `.exe`,
-`.zip` or `.lnk` file, whose name contains `CCleaner` anywhere and in any case
-(`Portable CCleaner.zip` counts; the match is `software_matching::matches` on the
-normalised name) or starts with `ccsetup`. The hunt is gated on CCleaner being on
-the prohibited list, so a README that requires it turns it off, and it runs even
-when the registry had an entry, or could not be read at all (the task still fails
-then, but Desktop copies are removed). Never touched: names containing forensic,
-cyberpatriot, unique identifier, scoring report, ccsclient or pinnacle; a matched
-folder holding such a name (or too deep or unreadable to check), recorded as
-Skipped; and the running tool (paths compared without regard to case, both as
+Desktop. After the registry and leftover passes, each
+`C:\Users\<profile>\Desktop` (Public and Default included, profile entries that
+are links or junctions (`All Users`, `Default User`) skipped as aliases, top
+level only, OneDrive-redirected Desktops not scanned) is searched for a folder,
+or an `.exe`, `.zip` or `.lnk` file, whose name contains `CCleaner` anywhere and
+in any case (`Portable CCleaner.zip` counts; the match is
+`software_matching::matches` on the normalised name) or starts with `ccsetup`.
+The hunt is gated on CCleaner being on the prohibited list, so a README that
+requires it turns it off, and it runs even when the registry had an entry, or
+could not be read at all (the task still fails then, but Desktop copies are
+removed). Never touched: names containing forensic, cyberpatriot, unique
+identifier, scoring report, ccsclient or pinnacle; a matched folder holding such
+a name (or too deep or unreadable to check), recorded as Skipped; and the
+running tool (paths compared without regard to case or a `\\?\` prefix, both as
 given and canonicalised). A Desktop that cannot be listed is not clean: the run
-reports it as a failure and verification fails. Deletion goes through `remediation::apply`, so each copy is read back as
-absent. A dry run only lists what it would remove. `DESKTOP_PORTABLE_SOFTWARE` in
-`knowledge.rs` is the table to extend.
+reports it as a failure and verification fails. Deletion goes through
+`remediation::apply`, so each copy is read back as absent. A dry run only lists
+what it would remove. `DESKTOP_PORTABLE_SOFTWARE` in `knowledge.rs` is the table
+to extend.
 
 **Installation.** Through Chocolatey, bootstrapping it if absent. Display names
 are mapped to package ids — a README says "Mozilla Firefox", the package is
@@ -2451,7 +2453,7 @@ every account on the image as unauthorised.
 ## 11. Build, test, publish
 
 ```bash
-./scripts/check.sh      # fmt, clippy, tests, and the Windows type-check
+./scripts/check.sh      # fmt, clippy, tests, and the cross-platform type-check
 ./scripts/publish.sh    # -> publish-win-x64/pinnacle-cypat.exe, pinnacle-cypat-gui.exe,
                         #    pinnacle-desktop.exe
                         # -> publish-linux-x64/pinnacle-cypat
@@ -2479,13 +2481,14 @@ unnoticed. Individual crates are addressable with `-p pinnacle-linux` and so on.
 non-Windows fallbacks — the whole of `crates/windows/src/native` is
 `#[cfg(windows)]` and is never seen. A Windows host is the mirror image:
 `pinnacle-linux` carries `#![cfg(unix)]` on its `lib.rs` and its answer-key
-tests, and its dependencies are cfg(unix) too, so there it compiles as an empty
-crate, cargo `--workspace` still builds, and its tests do not run. `check.sh`
-covers each gap with a clippy pass for the other platform's target:
+tests, and its dependencies are `cfg(unix)` too, so there it compiles as an
+empty crate, `cargo --workspace` still builds, and its tests do not run.
+`check.sh` covers each gap with a clippy pass for the other platform's target:
 `x86_64-pc-windows-gnu` on Linux, `x86_64-unknown-linux-gnu` on Windows, each
-skipped when the target is not installed. The desktop crate is left out of the
-Linux-target pass because its build scripts compile C, and a Windows host has
-no Linux C compiler.
+skipped when the target is not installed. On Windows that pass also covers
+`pinnacle-windows`, whose `#[cfg(unix)]` tests no host build sees. The desktop
+crate is left out of the Linux-target pass because its build scripts compile C,
+and a Windows host has no Linux C compiler.
 
 **The Linux artefact is musl, not glibc.** A glibc build links against whatever
 the build machine has, and a binary built on a current distribution requires
@@ -2531,6 +2534,9 @@ it is copied to `publish-win-x64/`. The imports come from the first tool found:
 `x86_64-w64-mingw32-objdump`, `llvm-objdump`, `objdump`. With none, or with no DLLs
 read, the build fails, because a check that cannot run must not pass.
 `./scripts/publish.sh --check-imports <exe>...` runs only the check.
+A target that is not installed is skipped with a message, except the host's
+own release target (musl on Linux, MSVC on Windows), whose absence fails the
+build. The glibc check fails too if `readelf` cannot read the binary.
 
 Release profile: LTO, one codegen unit, `opt-level = "z"`, `panic = "abort"`,
 symbols stripped. Optimising for size rather than speed costs nothing
