@@ -99,6 +99,20 @@ pub struct SoftwareUpdateTask {
     installed: Vec<InstalledApp>,
     updates: Vec<AvailableUpdate>,
     choco_available: bool,
+    /// The uninstall-registry inventory was read. False means "could not
+    /// read", which an empty `installed` alone cannot tell from "nothing
+    /// installed".
+    inventory_read: bool,
+    /// `choco outdated` ran and its output was parsed. False means update
+    /// status is unknown, not "up to date".
+    outdated_read: bool,
+}
+
+/// One catalogue scan. `outdated_read` is false when `choco outdated` could
+/// not run or failed, so an empty `updates` is unknown, not current.
+struct UpdateScan {
+    updates: Vec<AvailableUpdate>,
+    outdated_read: bool,
 }
 
 impl SoftwareUpdateTask {
@@ -113,6 +127,8 @@ impl SoftwareUpdateTask {
             installed: Vec::new(),
             updates: Vec::new(),
             choco_available: false,
+            inventory_read: false,
+            outdated_read: false,
         }
     }
 
@@ -187,32 +203,35 @@ Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://com
         }
     }
 
-    async fn read_installed_software() -> Vec<InstalledApp> {
+    /// `None` = could not read; `Some(empty)` = read, nothing installed.
+    async fn read_installed_software() -> Option<Vec<InstalledApp>> {
         // Read the uninstall keys directly. The PowerShell query below asks for
         // the same data, but pays a process launch and a CSV round-trip for it.
         #[cfg(windows)]
         if let Some(programs) = crate::native::installed_software::enumerate() {
-            return programs
-                .into_iter()
-                .map(|p| InstalledApp {
-                    name: p.name,
-                    version: p.version.unwrap_or_default(),
-                    publisher: p.publisher.unwrap_or_default(),
-                })
-                .collect();
+            return Some(
+                programs
+                    .into_iter()
+                    .map(|p| InstalledApp {
+                        name: p.name,
+                        version: p.version.unwrap_or_default(),
+                        publisher: p.publisher.unwrap_or_default(),
+                    })
+                    .collect(),
+            );
         }
 
         let (success, output, _e) = command::powershell_query(INSTALLED_SOFTWARE_QUERY).await;
         if !success {
-            return Vec::new();
+            return None;
         }
-        parse_installed_software(&output)
+        Some(parse_installed_software(&output))
     }
 
-    async fn read_available_updates() -> Vec<AvailableUpdate> {
-        let Some(choco) = Self::choco_path().await else {
-            return Vec::new();
-        };
+    /// `None` = Chocolatey is missing or `choco outdated` failed;
+    /// `Some(empty)` = it ran and nothing is outdated.
+    async fn read_available_updates() -> Option<Vec<AvailableUpdate>> {
+        let choco = Self::choco_path().await?;
 
         // `--limit-output` drops the banner and summary and prints one
         // pipe-delimited record per package, so nothing here parses a table or
@@ -227,8 +246,10 @@ Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://com
         // `choco outdated` exits 2 when it found outdated packages, which is the
         // case this function exists to handle - so success alone is not the test.
         match code {
-            Some(c) if CHOCO_SUCCESS_CODES.contains(&c) || c == 2 => parse_choco_outdated(&output),
-            _ => Vec::new(),
+            Some(c) if CHOCO_SUCCESS_CODES.contains(&c) || c == 2 => {
+                Some(parse_choco_outdated(&output))
+            }
+            _ => None,
         }
     }
 
@@ -281,14 +302,19 @@ Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://com
     }
 
     /// Everything out of date: choco-managed packages and the rest.
-    async fn read_all_updates(&self) -> Vec<AvailableUpdate> {
-        let mut updates = Self::read_available_updates().await;
+    async fn read_all_updates(&self) -> UpdateScan {
+        let outdated = Self::read_available_updates().await;
+        let outdated_read = outdated.is_some();
+        let mut updates = outdated.unwrap_or_default();
         for extra in self.read_unmanaged_updates().await {
             if !updates.iter().any(|u| same_package(&u.id, &extra.id)) {
                 updates.push(extra);
             }
         }
-        updates
+        UpdateScan {
+            updates,
+            outdated_read,
+        }
     }
 
     /// Does this update correspond to software the README requires at all?
@@ -326,8 +352,12 @@ Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://com
     }
 
     fn display_installed(&self) {
+        if !self.inventory_read {
+            ui::markup_line("[yellow]⚠ Could not read the installed-software inventory[/]");
+            return;
+        }
         if self.installed.is_empty() {
-            ui::markup_line("[yellow]No installed applications could be enumerated[/]");
+            ui::markup_line("[yellow]No installed applications found[/]");
             return;
         }
         ui::markup_line(&format!(
@@ -424,6 +454,94 @@ Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://com
                 Err(detail)
             }
         }
+    }
+}
+
+impl SoftwareUpdateTask {
+    /// What a dry run reports. A plain `fn` on purpose: every command helper is
+    /// `async`, so this can only read fields already gathered. That keeps it
+    /// unable to install or update anything, and testable with injected input.
+    fn dry_run_result(&self) -> TaskResult {
+        ui::markup_line(
+            "[yellow]DRY RUN: Previewing software updates (no changes will be made)[/]",
+        );
+        let mut result = TaskResult {
+            task_name: self.name.clone(),
+            success: true,
+            ..Default::default()
+        };
+        let mut lines: Vec<String> = Vec::new();
+        let mut problems: Vec<String> = Vec::new();
+
+        if !self.inventory_read {
+            problems.push(
+                "Could not read the installed-software inventory, so programs \
+                 Chocolatey did not install were not checked."
+                    .to_string(),
+            );
+        }
+        if !self.choco_available {
+            lines.push(
+                "DRY RUN: Chocolatey is not installed. A real run would install it, \
+                 then check for updates."
+                    .to_string(),
+            );
+            ui::markup_line("[cyan]Would install Chocolatey[/]");
+            if self.inventory_read {
+                let k = unmanaged_candidates(
+                    &self.installed,
+                    &[],
+                    &prohibited_terms(self.readme_data.as_ref()),
+                )
+                .len();
+                lines.push(format!(
+                    "{} installed application(s) inventoried; {k} have a \
+                     Chocolatey package a real run would check.",
+                    self.installed.len()
+                ));
+            }
+        } else {
+            if !self.outdated_read {
+                problems.push(
+                    "Could not read Chocolatey's list of outdated packages \
+                     (`choco outdated` failed), so update status is unknown, not up to date."
+                        .to_string(),
+                );
+            }
+            if self.updates.is_empty() {
+                if problems.is_empty() {
+                    lines.push(format!(
+                        "DRY RUN: all {} installed application(s) are up to \
+                         date; nothing would be updated.",
+                        self.installed.len()
+                    ));
+                } else {
+                    lines.push(
+                        "DRY RUN: no updates found, but the check was incomplete.".to_string(),
+                    );
+                }
+            } else {
+                for update in &self.updates {
+                    ui::markup_line(&format!(
+                        "[cyan]Would update {} from {} to {}[/]",
+                        ui::escape(&update.name),
+                        ui::escape(&update.current_version),
+                        ui::escape(&update.available_version)
+                    ));
+                }
+                let n = self.updates.len();
+                lines.push(format!("DRY RUN: {n} update(s) would be applied."));
+                result.items_attempted = n as i32;
+                result.items_skipped = n as i32;
+            }
+        }
+        for p in &problems {
+            ui::markup_line(&format!("[yellow]⚠ {}[/]", ui::escape(p)));
+        }
+        result.success = problems.is_empty();
+        result.message = lines.join("\n");
+        result.error_details = (!problems.is_empty()).then(|| problems.join("\n"));
+        result
     }
 }
 
@@ -686,7 +804,9 @@ impl Task for SoftwareUpdateTask {
         let mut system_info = SystemInfo::new();
 
         ui::markup_line("[cyan]Reading installed software inventory...[/]");
-        self.installed = Self::read_installed_software().await;
+        let inventory = Self::read_installed_software().await;
+        self.inventory_read = inventory.is_some();
+        self.installed = inventory.unwrap_or_default();
         self.display_installed();
         ui::write_line();
 
@@ -708,8 +828,17 @@ impl Task for SoftwareUpdateTask {
         }
 
         ui::markup_line("[cyan]Checking for available updates...[/]");
-        self.updates = self.read_all_updates().await;
-        self.display_updates();
+        let scan = self.read_all_updates().await;
+        self.outdated_read = scan.outdated_read;
+        self.updates = scan.updates;
+        if !self.outdated_read {
+            ui::markup_line(
+                "[yellow]⚠ Could not read Chocolatey's list of outdated packages - update status is unknown[/]",
+            );
+        }
+        if self.outdated_read || !self.updates.is_empty() {
+            self.display_updates();
+        }
 
         system_info
     }
@@ -723,7 +852,9 @@ impl Task for SoftwareUpdateTask {
         };
 
         if self.installed.is_empty() && self.updates.is_empty() {
-            self.installed = Self::read_installed_software().await;
+            let inventory = Self::read_installed_software().await;
+            self.inventory_read = inventory.is_some();
+            self.installed = inventory.unwrap_or_default();
             self.choco_available = Self::detect_choco().await;
         }
 
@@ -734,7 +865,17 @@ impl Task for SoftwareUpdateTask {
             self.choco_available = Self::ensure_choco().await;
         }
         if self.choco_available && self.updates.is_empty() {
-            self.updates = self.read_all_updates().await;
+            let scan = self.read_all_updates().await;
+            self.outdated_read = scan.outdated_read;
+            self.updates = scan.updates;
+        }
+
+        // Decided before the "Chocolatey is missing" failure below: a dry run
+        // never installs Chocolatey, so reaching that block in a dry run
+        // reported every inventoried application as tried and failed
+        // ("44 tried / 0 ok") and claimed an install had been attempted.
+        if self.dry_run {
+            return self.dry_run_result();
         }
 
         // Without a catalogue there is no "latest version" to compare against,
@@ -748,10 +889,9 @@ impl Task for SoftwareUpdateTask {
             );
             result.error_details = Some(
                 "Chocolatey is required to determine the latest available \
-                 versions. Automatic installation of the App Installer package was attempted and \
+                 versions. Installing it from community.chocolatey.org was attempted and \
                  did not succeed - most often because the image has no network access. Install \
-                 'App Installer' from the Microsoft Store, or update the listed applications \
-                 manually."
+                 Chocolatey by hand, or update the listed applications manually."
                     .to_string(),
             );
             result.items_attempted = self.installed.len() as i32;
@@ -765,26 +905,6 @@ impl Task for SoftwareUpdateTask {
             result.message = format!(
                 "All {} installed application(s) are up to date.",
                 self.installed.len()
-            );
-            return result;
-        }
-
-        if self.dry_run {
-            ui::markup_line(
-                "[yellow]DRY RUN: Previewing software updates (no changes will be made)[/]",
-            );
-            for update in &self.updates {
-                ui::markup_line(&format!(
-                    "[cyan]Would update {} from {} to {}[/]",
-                    ui::escape(&update.name),
-                    ui::escape(&update.current_version),
-                    ui::escape(&update.available_version)
-                ));
-            }
-            result.items_skipped = self.updates.len() as i32;
-            result.message = format!(
-                "DRY RUN: {} update(s) would be applied.",
-                self.updates.len()
             );
             return result;
         }
@@ -889,7 +1009,7 @@ impl Task for SoftwareUpdateTask {
             return false;
         }
 
-        let remaining = self.read_all_updates().await;
+        let remaining = self.read_all_updates().await.updates;
         if remaining.is_empty() {
             ui::markup_line("[green]✓ All applications are at the latest available version[/]");
             return true;
@@ -1032,6 +1152,157 @@ firefox|115.0|122.0.1|false
             version: version.to_string(),
             publisher: String::new(),
         }
+    }
+
+    fn dry_run_task(
+        inventory: Option<Vec<InstalledApp>>,
+        choco: bool,
+        outdated: Option<Vec<AvailableUpdate>>,
+    ) -> SoftwareUpdateTask {
+        let mut task = SoftwareUpdateTask::new();
+        task.set_dry_run(true);
+        task.inventory_read = inventory.is_some();
+        task.installed = inventory.unwrap_or_default();
+        task.choco_available = choco;
+        task.outdated_read = outdated.is_some();
+        task.updates = outdated.unwrap_or_default();
+        task
+    }
+
+    fn update(id: &str, cur: &str, avail: &str) -> AvailableUpdate {
+        AvailableUpdate {
+            name: id.to_string(),
+            id: id.to_string(),
+            current_version: cur.to_string(),
+            available_version: avail.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_dry_run_without_chocolatey_previews_the_install_and_does_not_fail() {
+        let inv = vec![
+            app("Google Chrome", "120.0"),
+            app("7-Zip 22.01 (x64)", "22.01"),
+            app("Unrelated Tool", "1.0"),
+        ];
+        let r = dry_run_task(Some(inv), false, None).dry_run_result();
+        assert!(r.success);
+        assert_eq!(r.items_attempted, 0);
+        assert_eq!(r.items_succeeded, 0);
+        assert!(r.error_details.is_none());
+        assert!(r.message.contains("A real run would install it"));
+        assert!(
+            r.message
+                .contains("3 installed application(s) inventoried; 2 have a Chocolatey package")
+        );
+        let all = r.message.to_lowercase();
+        assert!(!all.contains("attempted") && !all.contains("app installer"));
+    }
+
+    #[test]
+    fn a_dry_run_with_outdated_packages_would_update_each_and_tries_none() {
+        let inv = vec![app("Google Chrome", "120"), app("7-Zip", "22.01")];
+        let ups = vec![
+            update("googlechrome", "120", "126"),
+            update("7zip", "22.01", "24.08"),
+            update("firefox", "115", "122"),
+        ];
+        let r = dry_run_task(Some(inv), true, Some(ups)).dry_run_result();
+        assert!(r.success);
+        assert_eq!(r.items_attempted, 3);
+        assert_eq!(r.items_skipped, 3);
+        assert_eq!(r.items_succeeded, 0);
+        assert_eq!(r.completion_rate(), 100.0);
+        assert!(r.message.contains("3 update(s) would be applied."));
+        assert!(r.error_details.is_none());
+    }
+
+    #[test]
+    fn an_unreadable_inventory_is_not_reported_as_nothing_to_update() {
+        let r = dry_run_task(None, true, Some(vec![])).dry_run_result();
+        assert!(!r.success);
+        assert!(!r.message.contains("up to date"));
+        assert!(r.message.contains("check was incomplete"));
+        assert!(
+            r.error_details
+                .unwrap()
+                .contains("Could not read the installed-software inventory")
+        );
+    }
+
+    #[test]
+    fn an_unelevated_dry_run_whose_outdated_list_fails_is_unknown_not_up_to_date() {
+        let inv = vec![app("Google Chrome", "120")];
+        let r = dry_run_task(Some(inv), true, None).dry_run_result();
+        assert!(!r.success);
+        assert!(!r.message.contains("up to date"));
+        assert!(
+            r.error_details
+                .unwrap()
+                .contains("Could not read Chocolatey's list of outdated packages")
+        );
+    }
+
+    #[test]
+    fn a_dry_run_with_nothing_outdated_says_so() {
+        let inv = vec![app("Google Chrome", "120"), app("7-Zip", "22.01")];
+        let r = dry_run_task(Some(inv), true, Some(vec![])).dry_run_result();
+        assert!(r.success);
+        assert!(
+            r.message
+                .contains("all 2 installed application(s) are up to date")
+        );
+        assert!(r.error_details.is_none());
+        assert_eq!(r.items_attempted, 0);
+    }
+
+    #[test]
+    fn without_chocolatey_an_unreadable_inventory_is_still_reported() {
+        let r = dry_run_task(None, false, None).dry_run_result();
+        assert!(!r.success);
+        assert!(r.message.contains("A real run would install it"));
+        assert!(!r.message.contains("inventoried"));
+        assert!(
+            r.error_details
+                .unwrap()
+                .contains("Could not read the installed-software inventory")
+        );
+    }
+
+    #[test]
+    fn the_dry_run_preview_does_not_count_prohibited_software() {
+        let inv = vec![app("Google Chrome", "120.0"), app("Wireshark 4.0", "4.0")];
+        let r = dry_run_task(Some(inv), false, None).dry_run_result();
+        assert!(r.message.contains("1 have a Chocolatey package"));
+    }
+
+    #[test]
+    fn execute_returns_the_dry_run_preview_before_any_change() {
+        // A dry run used to fall into the "Chocolatey is missing" failure and
+        // report "44 tried / 0 ok". execute() reads the machine, so the tests
+        // cannot call it; pin the ordering in the source instead.
+        let src = include_str!("software_update.rs");
+        let start = src
+            .find("async fn execute(&mut self) -> TaskResult {")
+            .unwrap();
+        let end = src.find("async fn verify(&mut self)").unwrap();
+        let body = &src[start..end];
+        let ret = body.find("return self.dry_run_result();").unwrap();
+        for later in [
+            "if !self.choco_available {",
+            "Self::apply_update(",
+            "Applying Software Updates",
+        ] {
+            assert!(ret < body.find(later).unwrap(), "{later}");
+        }
+        // The install sits on the line after its guard.
+        let lines: Vec<&str> = body.lines().collect();
+        let ensure: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].contains("Self::ensure_choco()"))
+            .collect();
+        assert_eq!(ensure.len(), 1);
+        assert!(lines[ensure[0] - 1].contains("!self.dry_run"));
+        assert_eq!(body.matches("if self.dry_run").count(), 1);
     }
 
     fn strings(items: &[&str]) -> Vec<String> {

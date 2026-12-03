@@ -205,6 +205,7 @@ supplied, so README-driven items are tested against synthetic README data.
 - [x] **Update apps Chocolatey did not install.** Chrome, Notepad++ (Windows 11 T2)
   and Firefox (Server 2019 T2). `choco outdated` lists only choco-managed packages.
   Penalty if the app ends up outside its default location.
+- [x] **Software Updates dry run previews.** Without Chocolatey it reports "would install Chocolatey" instead of failing; an unreadable inventory or outdated list is reported as unknown, not "up to date".
 - [x] **Hacking-tool files:** `brutus-aet2-darknet.zip` in Public Downloads (Server
   2019 T2) matches no pattern. README-required software (Wireshark) must be exempt
   from the file patterns.
