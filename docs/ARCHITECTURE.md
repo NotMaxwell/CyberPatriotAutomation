@@ -1303,7 +1303,6 @@ is reported as unknown (and fails the dry run), never as "up to date".
   inventoried application as tried and failed ("44 tried / 0 ok") and saying an
   install had been attempted.
 
-
 OS patches are deliberately out of scope — Windows Update settings belong to the
 audit-policy task.
 
@@ -2476,7 +2475,7 @@ committing; `check.ps1` is the same on Windows.
 
 ```bash
 cd rust
-cargo test --workspace                  # 1215 tests
+cargo test --workspace                  # 1223 tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 cargo build --release -p pinnacle-cypat

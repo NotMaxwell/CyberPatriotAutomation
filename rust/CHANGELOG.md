@@ -74,6 +74,20 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   unix, so a Windows build prints no unused-dependency warnings. Tooling and
   docs only, no behaviour change to the binaries.
 
+## 1.38.5
+
+### Fixed
+
+- Software Updates' dry run previews instead of failing (G06). Without
+  Chocolatey it reports what it would install and check ("would install
+  Chocolatey, then check K packages"), and with Chocolatey it reports "would
+  update N". A dry run whose inventory or `choco outdated` read fails says so
+  and fails the dry run, instead of reporting "up to date". It no longer
+  reports every inventoried application as tried and failed.
+- The real run's Chocolatey-missing message names Chocolatey, says the install
+  was attempted from community.chocolatey.org, and tells you to install it by
+  hand or update the listed applications manually.
+
 ## 1.38.4
 
 ### Fixed
