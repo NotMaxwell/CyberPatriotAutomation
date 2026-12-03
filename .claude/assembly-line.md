@@ -27,19 +27,39 @@ Bash, no WSL, shell not elevated). When `git rev-parse --show-toplevel` is
 under `C:/`, these replace the Linux values above:
 - Main checkout: `C:/Users/Willi/Dev/School/CyberPatriot/CyberPatriotAutomation`
 - Handoff dir: `C:/Users/Willi/Dev/School/CyberPatriot/CyberPatriotAutomation/.assemblyline`
-- `pinnacle-linux` does not compile on a Windows host, so `--workspace` alone
-  fails. GUI crates embed a `requireAdministrator` manifest in every binary,
-  test harness included, so their tests need `__COMPAT_LAYER=RunAsInvoker`
-  (which also keeps them unelevated). Until a build-health chunk fixes both:
-  - Fast gate: from `rust/`, `cargo clippy --workspace --exclude pinnacle-linux --all-targets -- -D warnings && __COMPAT_LAYER=RunAsInvoker cargo test --workspace --exclude pinnacle-linux`.
-  - Full gate: `cargo fmt --check` plus the fast gate. `scripts/check.sh`
-    does not pass here.
-  - A chunk that touches `crates/linux` cannot be gated on this host. The
-    reviewer reports that as a gap for the user to gate on Linux; it is not
-    an APPROVE.
+- Worktrees: Agent `isolation: "worktree"` does not work here. It branches
+  from `origin/main` rather than local `main`, and fails on a `c:/` vs `C:/`
+  path mismatch. The manager creates the coder's worktree by hand, beside the
+  main checkout (`git worktree add -b al/<chunk> ../cpa-<chunk>-wt main`) and
+  gives the coder that path. After the merge, `al-git` removes it
+  (`git worktree remove ../cpa-<chunk>-wt`, then `git branch -d al/<chunk>`).
+- Gate: § Gate applies as written. `./scripts/check.sh` passes here
+  unelevated with no `__COMPAT_LAYER` and no `--exclude`. Its cross-platform
+  step is the mirror of Linux's: the windows-gnu pass is skipped (the host
+  passes compile every `#[cfg(windows)]` path), and `pinnacle-linux` plus the
+  `#[cfg(unix)]` paths are type-checked for `x86_64-unknown-linux-gnu`.
+  Install that target once (`rustup target add x86_64-unknown-linux-gnu`).
+  Without it, check.sh prints "skipped" and Linux code goes unchecked. In
+  the fast gate the windows-gnu line does not apply here. Instead, if you
+  touched `crates/linux` or any `#[cfg(unix)]` code, also run
+  `cargo clippy -p pinnacle-core -p pinnacle-linux -p pinnacle-frontend -p pinnacle-cypat --all-targets --target x86_64-unknown-linux-gnu -- -D warnings`.
+- What this host cannot gate: `pinnacle-linux`'s tests (the crate compiles
+  empty here and reports 0 tests), the desktop crate's Linux build (its build
+  scripts need a Linux C compiler), and the musl release binary. A chunk
+  that changes any of these leaves a gap. The reviewer records it, and the
+  user runs `./scripts/check.sh` (and `./scripts/publish.sh` for publish
+  changes) on Linux. Such a chunk is not an APPROVE; exceptions are the
+  manager's call.
+- Test counts (release bookkeeping): the documented count is the Linux one.
+  Here, take the total `cargo test --workspace` reports and add
+  `git grep -hE '^\s*#\[(tokio::)?test' -- rust/crates/linux | wc -l`.
+- `./scripts/publish.sh` builds the three exes for MSVC with the static CRT
+  (`rust/.cargo/config.toml`), checks their imports, and skips the musl
+  build.
 - Never run a non-dry-run task here. To look at the desktop app, use
-  `rust/crates/desktop/shoot.ps1` (unelevated, hook-driven), and delete the
-  run log a dry-run hook leaves on the Desktop.
+  `rust/crates/desktop/shoot.ps1` (unelevated, hook-driven; from Git Bash:
+  `powershell -File rust/crates/desktop/shoot.ps1 <name> -Env VAR=value,...`),
+  and delete the run log a dry-run hook leaves on the Desktop.
 
 ## Gate
 Every checkout uses its **own** target dir (the default `rust/target`). Never set
@@ -62,7 +82,8 @@ exists (found in UG01 review r2). Run gates with `env -u CARGO_TARGET_DIR`.
   or CSV-only chunks.
 - Changelog: `rust/CHANGELOG.md`. Add one entry per merged chunk under the
   new version; tooling-only chunks go under "Unreleased".
-- Test counts: `README.md` (two places, "N tests") and `docs/ARCHITECTURE.md`
+- Test counts: `README.md` (two places, "N tests"), `rust/README.md` (two
+  places) and `docs/ARCHITECTURE.md`
   ("# N tests"). Set them to the count `cargo test --workspace` reports after
   the merge.
 

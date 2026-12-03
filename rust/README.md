@@ -24,14 +24,14 @@ several are the kind of mistake that is easy to reintroduce.
 ## Build & test
 
 ```bash
-./scripts/check.sh         # fmt, clippy, 726 tests, and the Windows type-check
+./scripts/check.sh         # fmt, clippy, 1204 tests, and the cross-platform type-check
 ```
 
 Or by hand:
 
 ```bash
 cd rust
-cargo test --workspace     # 726 tests
+cargo test --workspace     # 1204 tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```

@@ -5,6 +5,7 @@
 # counterpart (that one needs Xvfb).
 #
 #   rust\crates\desktop\shoot.ps1 readme -Env PINNACLE_GUI_README=C:\path\to\README.html
+#   powershell -File rust/crates/desktop/shoot.ps1 readme -Env PINNACLE_GUI_README=C:/path/to/README.html
 #   rust\crates\desktop\shoot.ps1 run -Env PINNACLE_GUI_README=...,PINNACLE_GUI_SELECT=all,PINNACLE_GUI_TAB=run
 #
 # Writes .scratch\desktop-shots\<name>.png and <name>.log (the app's stderr) at
@@ -15,14 +16,27 @@
 # change this machine. The app then shows "Not Administrator - preview only".
 # It waits for PINNACLE_GUI_SETTLED on stderr, then captures the window with
 # PrintWindow(PW_RENDERFULLCONTENT), which also works for DirectX content.
+# Defaults are filled in below: $PSScriptRoot is empty while the param block
+# binds under `powershell -File` (Git Bash), and Join-Path failed on it.
 param(
     [Parameter(Mandatory)] [string] $Name,
     [string[]] $Env = @(),
-    [string] $Exe = (Join-Path $PSScriptRoot '..\..\target\debug\pinnacle-desktop.exe'),
-    [string] $OutDir = (Join-Path $PSScriptRoot '..\..\..\.scratch\desktop-shots'),
+    [string] $Exe = '',
+    [string] $OutDir = '',
     [int] $TimeoutSec = 90
 )
 $ErrorActionPreference = 'Stop'
+$here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not $Exe) { $Exe = Join-Path $here '..\..\target\debug\pinnacle-desktop.exe' }
+if (-not $OutDir) { $OutDir = Join-Path $here '..\..\..\.scratch\desktop-shots' }
+# Absolute: Process.Start resolves against .NET's working directory, not $PWD.
+$Exe = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Exe)
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+# Under -File an array parameter arrives as one string ("A=1,B=2").
+$Env = @($Env | ForEach-Object { $_ -split ',(?=[A-Za-z_][A-Za-z0-9_]*=)' } | Where-Object { $_ })
+if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) {
+    throw "no exe at $Exe; build it first: cargo build -p pinnacle-cypat-desktop"
+}
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
