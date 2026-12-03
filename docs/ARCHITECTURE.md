@@ -1293,6 +1293,7 @@ different sources:
 Software the README marks as needing the latest version is updated **first**, so
 if a run is cut short the scored items are the ones already done. Each package is
 upgraded individually, so one failure does not abort the rest.
+
 **Dry run.** It reports a preview and never installs Chocolatey or counts attempts:
 "would install Chocolatey, then check K packages" when Chocolatey is absent, and
 "would update N" otherwise. An unreadable inventory or a failed `choco outdated`

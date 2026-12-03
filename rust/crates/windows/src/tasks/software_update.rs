@@ -889,10 +889,9 @@ impl Task for SoftwareUpdateTask {
             );
             result.error_details = Some(
                 "Chocolatey is required to determine the latest available \
-                 versions. Automatic installation of the App Installer package was attempted and \
+                 versions. Installing it from community.chocolatey.org was attempted and \
                  did not succeed - most often because the image has no network access. Install \
-                 'App Installer' from the Microsoft Store, or update the listed applications \
-                 manually."
+                 Chocolatey by hand, or update the listed applications manually."
                     .to_string(),
             );
             result.items_attempted = self.installed.len() as i32;
