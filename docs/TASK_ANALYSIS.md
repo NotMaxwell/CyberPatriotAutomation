@@ -239,7 +239,7 @@ These tasks were identified from the Windows Checklist and waffleWindowsScript b
 ### Software Management
 - [x] Remove prohibited software via Programs and Features
 - [x] Install/update required software
-- [x] Remove portable CCleaner copies from every Desktop (folder, CCleaner*/ccsetup* exe or zip, shortcut)
+- [x] Remove portable CCleaner copies from every Desktop (a folder, or an exe, zip or shortcut, whose name contains CCleaner or starts with ccsetup)
 - [x] Malware scan with Windows Defender
 
 ### Group Policy (gpedit.msc)

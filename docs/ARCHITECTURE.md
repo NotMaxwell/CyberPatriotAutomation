@@ -1195,14 +1195,20 @@ both report success; only re-reading the registry catches it.
 **Desktop copies.** A portable or second copy of CCleaner has no uninstall
 entry, so the registry pass can report it removed while a copy still runs from a
 Desktop. After the registry and leftover passes, each `C:\Users\<profile>\Desktop`
-(Public and Default included, top level only, OneDrive-redirected Desktops not
-scanned) is searched for a folder, a `CCleaner*` or `ccsetup*` `.exe` or `.zip`,
-or a `CCleaner*.lnk`. The hunt is gated on CCleaner being on the prohibited list,
-so a README that requires it turns it off, and it runs even when the registry had
-an entry. Never touched: names containing forensic, cyberpatriot, unique
-identifier, scoring report, ccsclient or pinnacle; a matched folder holding such a
-name (or too deep or unreadable to check), recorded as Skipped; and the running
-tool. Deletion goes through `remediation::apply`, so each copy is read back as
+(Public and Default included, profile entries that are links or junctions
+(`All Users`, `Default User`) skipped as aliases, top level only,
+OneDrive-redirected Desktops not scanned) is searched for a folder, or an `.exe`,
+`.zip` or `.lnk` file, whose name contains `CCleaner` anywhere and in any case
+(`Portable CCleaner.zip` counts; the match is `software_matching::matches` on the
+normalised name) or starts with `ccsetup`. The hunt is gated on CCleaner being on
+the prohibited list, so a README that requires it turns it off, and it runs even
+when the registry had an entry, or could not be read at all (the task still fails
+then, but Desktop copies are removed). Never touched: names containing forensic,
+cyberpatriot, unique identifier, scoring report, ccsclient or pinnacle; a matched
+folder holding such a name (or too deep or unreadable to check), recorded as
+Skipped; and the running tool (paths compared without regard to case, both as
+given and canonicalised). A Desktop that cannot be listed is not clean: the run
+reports it as a failure and verification fails. Deletion goes through `remediation::apply`, so each copy is read back as
 absent. A dry run only lists what it would remove. `DESKTOP_PORTABLE_SOFTWARE` in
 `knowledge.rs` is the table to extend.
 

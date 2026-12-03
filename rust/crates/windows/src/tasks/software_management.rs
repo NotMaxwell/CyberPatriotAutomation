@@ -249,14 +249,28 @@ fn subtree_has_protected_name(dir: &Path, depth: usize) -> bool {
 }
 
 /// Every `<profile>/Desktop` under `users_root` (Public and Default included),
-/// without the duplicates that the `All Users` junctions would add.
+/// without the duplicates that the `All Users` junctions would add. Profile
+/// entries that are links or junctions are skipped as aliases.
 pub fn desktops_under(users_root: &Path) -> Vec<PathBuf> {
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut out: Vec<PathBuf> = Vec::new();
-    for (_, profile) in subdirectories(users_root) {
-        let desktop = profile.join("Desktop");
-        if !desktop.is_dir() {
+    let Ok(entries) = std::fs::read_dir(users_root) else {
+        return Vec::new();
+    };
+    for entry in entries.flatten() {
+        // `All Users` and `Default User` are junctions to other profiles (or to
+        // ProgramData, whose `Desktop` junction denies listing), and
+        // `FileType::is_dir` is false for links and junctions.
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
+        }
+        let desktop = entry.path().join("Desktop");
+        match std::fs::metadata(&desktop) {
+            Ok(m) if m.is_dir() => {}
+            // A Desktop we cannot stat is kept so the scan reports it
+            // unreadable, not silently dropped.
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {}
+            _ => continue,
         }
         let key = std::fs::canonicalize(&desktop).unwrap_or_else(|_| desktop.clone());
         if !seen.contains(&key) {
@@ -268,10 +282,36 @@ pub fn desktops_under(users_root: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Whether `path` is `dir` or lies inside it, comparing components without
+/// regard to case. Windows paths are case-insensitive, and `Path::starts_with`
+/// is not: `current_exe()` in other casing slipped past the running-tool guard.
+fn lies_within(path: &Path, dir: &Path) -> bool {
+    let lower = |p: &Path| -> Vec<String> {
+        p.components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect()
+    };
+    let (path, dir) = (lower(path), lower(dir));
+    path.len() >= dir.len() && path[..dir.len()] == dir[..]
+}
+
+/// Whether the running tool is `candidate` or inside it, as given or after
+/// canonicalising (8.3 names, junctions). Any pair matching holds it back.
+fn holds_running_tool(candidate: &Path, exe: &Path) -> bool {
+    let forms = |p: &Path| [Some(p.to_path_buf()), std::fs::canonicalize(p).ok()];
+    let candidates = forms(candidate);
+    forms(exe)
+        .iter()
+        .flatten()
+        .any(|e| candidates.iter().flatten().any(|c| lies_within(e, c)))
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct DesktopScan {
     pub remove: Vec<PathBuf>,
     pub held_back: Vec<(PathBuf, String)>,
+    /// Desktops (or the users root) that could not be listed, so are not known to be clean.
+    pub unreadable: Vec<PathBuf>,
 }
 
 /// Read-only: which top-level entries of `desktop` a real run would delete, and
@@ -285,6 +325,7 @@ pub fn scan_desktop(
     let mut scan = DesktopScan::default();
     let Ok(entries) = std::fs::read_dir(desktop) else {
         run_log::diagnostic("software", &format!("could not list {}", desktop.display()));
+        scan.unreadable.push(desktop.to_path_buf());
         return scan;
     };
     for entry in entries.flatten() {
@@ -299,7 +340,7 @@ pub fn scan_desktop(
         {
             continue;
         }
-        if running_exe.is_some_and(|exe| exe.starts_with(&path)) {
+        if running_exe.is_some_and(|exe| holds_running_tool(&path, exe)) {
             scan.held_back
                 .push((path, "the running tool is inside it".to_string()));
         } else if is_dir && subtree_has_protected_name(&path, 0) {
@@ -314,6 +355,7 @@ pub fn scan_desktop(
     }
     scan.remove.sort();
     scan.held_back.sort();
+    scan.unreadable.sort();
     scan
 }
 
@@ -326,13 +368,27 @@ fn scan_desktops(
     if forms.is_empty() {
         return all;
     }
+    if std::fs::read_dir(users_root).is_err() {
+        run_log::diagnostic(
+            "software",
+            &format!("could not list {}", users_root.display()),
+        );
+        all.unreadable.push(users_root.to_path_buf());
+        return all;
+    }
     let exe = std::env::current_exe().ok();
     for desktop in desktops_under(users_root) {
         let scan = scan_desktop(&desktop, forms, required, exe.as_deref());
         all.remove.extend(scan.remove);
         all.held_back.extend(scan.held_back);
+        all.unreadable.extend(scan.unreadable);
     }
     all
+}
+
+/// Held-back items do not count: they were left on purpose and recorded Skipped.
+pub fn desktop_scan_is_clean(scan: &DesktopScan) -> bool {
+    scan.remove.is_empty() && scan.unreadable.is_empty()
 }
 
 fn desktop_target(path: &Path) -> String {
@@ -491,7 +547,10 @@ async fn remove_desktop_copies(
     required: &[String],
     details: &mut Vec<String>,
 ) -> Vec<String> {
-    let scan = scan_desktops(users_root, forms, required);
+    apply_desktop_scan(scan_desktops(users_root, forms, required), details).await
+}
+
+async fn apply_desktop_scan(scan: DesktopScan, details: &mut Vec<String>) -> Vec<String> {
     let mut failures = Vec::new();
     let mut removed: Vec<String> = Vec::new();
 
@@ -503,6 +562,19 @@ async fn remove_desktop_copies(
             ui::escape(why)
         ));
         details.push(format!("Left on the Desktop: {} ({why})", path.display()));
+    }
+    for desktop in &scan.unreadable {
+        let why = "the Desktop could not be listed, so a copy there may remain";
+        remediation::record_skipped(
+            &format!("Desktop {}", desktop.display()),
+            DESKTOP_INTENT,
+            why,
+        );
+        details.push(format!("Could not list {} ({why})", desktop.display()));
+        failures.push(format!(
+            "copies from {} (the Desktop could not be listed)",
+            desktop.display()
+        ));
     }
     for path in scan.remove {
         match remove_path_proved(path.clone(), "Desktop copy", DESKTOP_INTENT).await {
@@ -813,6 +885,51 @@ impl SoftwareManagementTask {
         );
         (true, threats_found, msg)
     }
+
+    /// The Desktop pass, with its failures printed. Gated on the prohibited
+    /// list, not on the inventory, so it runs whether or not the registry was read.
+    async fn desktop_pass(&self, details: &mut Vec<String>) -> Vec<String> {
+        let required = self.required_names();
+        let forms = desktop_forms_in_force(&self.prohibited_software, &required);
+        let failures = remove_desktop_copies(&self.users_root, &forms, &required, details).await;
+        for failure in &failures {
+            ui::markup_line(&format!(
+                "[red]✗ Could not remove {}[/]",
+                ui::escape(failure)
+            ));
+        }
+        failures
+    }
+
+    /// The result when the uninstall registry cannot be read. The Desktop pass
+    /// still runs: a portable CCleaner on a Desktop has no uninstall entry, so a
+    /// registry failure is no reason to leave it there.
+    async fn without_inventory(&self) -> TaskResult {
+        ui::markup_line("[red]✗ Failed to list installed software[/]");
+        let mut details = Vec::new();
+        let failures = self.desktop_pass(&mut details).await;
+        let mut message = "Could not read the installed software inventory".to_string();
+        for detail in &details {
+            message.push('\n');
+            message.push_str(detail);
+        }
+        TaskResult {
+            task_name: self.name.clone(),
+            success: false,
+            message,
+            error_details: Some(
+                ["The Windows uninstall registry could not be read.".to_string()]
+                    .into_iter()
+                    .chain(failures)
+                    .collect::<Vec<_>>()
+                    .join(
+                        "
+",
+                    ),
+            ),
+            ..Default::default()
+        }
+    }
 }
 
 impl Default for SoftwareManagementTask {
@@ -875,11 +992,27 @@ impl Task for SoftwareManagementTask {
                     ui::escape(why)
                 ));
             }
+            for path in &scan.unreadable {
+                ui::markup_line(&format!(
+                    "[yellow]Could not list {}: a real run would report it as a failure[/]",
+                    ui::escape(&path.display().to_string())
+                ));
+            }
             let mut message = "DRY RUN: Software management changes previewed.".to_string();
             if !scan.remove.is_empty() {
                 message.push_str(&format!(
                     "\nWould remove Desktop copies: {}",
                     scan.remove
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if !scan.unreadable.is_empty() {
+                message.push_str(&format!(
+                    "\nCould not list: {}",
+                    scan.unreadable
                         .iter()
                         .map(|p| p.display().to_string())
                         .collect::<Vec<_>>()
@@ -895,16 +1028,7 @@ impl Task for SoftwareManagementTask {
         }
 
         let Some(installed) = Self::read_installed().await else {
-            ui::markup_line("[red]✗ Failed to list installed software[/]");
-            return TaskResult {
-                task_name: self.name.clone(),
-                success: false,
-                message: "Could not read the installed software inventory".to_string(),
-                error_details: Some(
-                    "The Windows uninstall registry could not be read.".to_string(),
-                ),
-                ..Default::default()
-            };
+            return self.without_inventory().await;
         };
 
         let to_remove: Vec<software_matching::InstalledSoftware> = installed
@@ -1072,20 +1196,9 @@ impl Task for SoftwareManagementTask {
         }
         // A portable or second copy of CCleaner on a Desktop has no uninstall
         // entry, so the registry pass above reports it removed while it still
-        // runs from the Desktop. Hunted whether or not the registry had an entry.
-        {
-            let required = self.required_names();
-            let forms = desktop_forms_in_force(&self.prohibited_software, &required);
-            let failures =
-                remove_desktop_copies(&self.users_root, &forms, &required, &mut details).await;
-            for failure in &failures {
-                ui::markup_line(&format!(
-                    "[red]✗ Could not remove {}[/]",
-                    ui::escape(failure)
-                ));
-            }
-            removal_failures.extend(failures);
-        }
+        // runs from the Desktop. Hunted whether or not the registry had an entry,
+        // and after the uninstaller, which may need its own folder.
+        removal_failures.extend(self.desktop_pass(&mut details).await);
         // Install required software through Chocolatey, bootstrapping it if
         // absent. The port used to print "manual install may be needed" and
         // stop there, so a README's required software was never installed.
@@ -1385,8 +1498,17 @@ impl Task for SoftwareManagementTask {
                 ),
             );
         }
+        for p in &desktop.unreadable {
+            run_log::diagnostic(
+                "software",
+                &format!(
+                    "verify: could not list {}, so it is not known to be clean",
+                    p.display()
+                ),
+            );
+        }
 
-        still_present.is_empty() && still_missing.is_empty() && desktop.remove.is_empty()
+        still_present.is_empty() && still_missing.is_empty() && desktop_scan_is_clean(&desktop)
     }
 }
 
@@ -1778,5 +1900,151 @@ mod tests {
             terms_without_entries(&prohibited, &installed),
             strings(&["Jellyfin"])
         );
+    }
+
+    #[test]
+    fn running_tool_paths_compare_without_regard_to_case() {
+        assert!(holds_running_tool(
+            Path::new("c:/users/alice/desktop/ccleaner"),
+            Path::new("C:/Users/Alice/Desktop/CCleaner/tool.exe")
+        ));
+        assert!(holds_running_tool(
+            Path::new("C:/Users/Alice/Desktop/ccleaner64.EXE"),
+            Path::new("c:/users/alice/desktop/CCleaner64.exe")
+        ));
+        assert!(!holds_running_tool(
+            Path::new("C:/Users/Alice/Desktop/CCleaner"),
+            Path::new("C:/Users/Alice/Desktop/CCleaner2/tool.exe")
+        ));
+    }
+
+    #[test]
+    fn the_running_tool_is_held_back_when_its_path_differs_in_case() {
+        let root = temp_root("running_case");
+        touch(&root.join("ccsetup624/tool.exe"));
+        let exe = root.join("CCSETUP624").join("TOOL.EXE");
+        let scan = scan_desktop(&root, &[ccleaner_form()], &[], Some(&exe));
+        assert!(scan.remove.is_empty());
+        assert_eq!(scan.held_back.len(), 1);
+        assert_eq!(scan.held_back[0].0, root.join("ccsetup624"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_desktop_that_cannot_be_listed_is_reported_not_skipped() {
+        let root = temp_root("unlistable");
+        touch(&root.join("Desktop"));
+        let scan = scan_desktop(&root.join("Desktop"), &[ccleaner_form()], &[], None);
+        assert_eq!(scan.unreadable, vec![root.join("Desktop")]);
+        assert!(scan.remove.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_users_root_that_cannot_be_listed_is_not_clean() {
+        let root = temp_root("noroot");
+        let scan = scan_desktops(&root.join("missing"), &[ccleaner_form()], &[]);
+        assert_eq!(scan.unreadable, vec![root.join("missing")]);
+        let scan = scan_desktops(&root.join("missing"), &[], &[]);
+        assert!(scan.unreadable.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn verification_counts_an_unlistable_desktop_as_not_clean() {
+        assert!(desktop_scan_is_clean(&DesktopScan::default()));
+        assert!(desktop_scan_is_clean(&DesktopScan {
+            held_back: vec![(PathBuf::from("a"), "x".to_string())],
+            ..Default::default()
+        }));
+        assert!(!desktop_scan_is_clean(&DesktopScan {
+            remove: vec![PathBuf::from("a")],
+            ..Default::default()
+        }));
+        assert!(!desktop_scan_is_clean(&DesktopScan {
+            unreadable: vec![PathBuf::from("a")],
+            ..Default::default()
+        }));
+    }
+
+    #[tokio::test]
+    async fn a_real_run_reports_an_unlistable_desktop_as_a_failure() {
+        let mut details = Vec::new();
+        let scan = DesktopScan {
+            unreadable: vec![PathBuf::from("C:/Users/bob/Desktop")],
+            ..Default::default()
+        };
+        let failures = apply_desktop_scan(scan, &mut details).await;
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].contains("could not be listed"));
+        assert!(details.iter().any(|d| d.starts_with("Could not list")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_that_is_a_link_is_an_alias_and_is_skipped() {
+        let root = temp_root("aliasprofile");
+        std::fs::create_dir_all(root.join("Public/Desktop")).unwrap();
+        std::os::unix::fs::symlink(root.join("Public"), root.join("All Users")).unwrap();
+        assert_eq!(desktops_under(&root), vec![root.join("Public/Desktop")]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn the_desktop_pass_runs_when_the_inventory_cannot_be_read() {
+        assert!(
+            !pinnacle_core::run_log::dry_run(),
+            "the global dry-run flag is set; this test would pass vacuously"
+        );
+        let root = temp_root("noinventory");
+        touch(&root.join("alice/Desktop/CCleaner64.exe"));
+        touch(&root.join("alice/Desktop/notes.txt"));
+        let mut task = SoftwareManagementTask::new();
+        task.users_root = root.clone();
+        let result = task.without_inventory().await;
+        assert!(!root.join("alice/Desktop/CCleaner64.exe").exists());
+        assert!(root.join("alice/Desktop/notes.txt").exists());
+        assert!(!result.success);
+        assert!(result.message.contains("Removed Desktop copies"));
+        assert!(
+            result
+                .error_details
+                .unwrap()
+                .contains("uninstall registry could not be read")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn without_the_inventory_a_readme_requiring_ccleaner_still_keeps_it() {
+        assert!(
+            !pinnacle_core::run_log::dry_run(),
+            "the global dry-run flag is set; this test would pass vacuously"
+        );
+        let root = temp_root("noinventory_required");
+        touch(&root.join("alice/Desktop/CCleaner64.exe"));
+        let mut task = SoftwareManagementTask::new();
+        task.set_readme_data(&ReadmeData {
+            required_software: vec![requirement("CCleaner")],
+            ..Default::default()
+        });
+        task.users_root = root.clone();
+        let result = task.without_inventory().await;
+        assert!(root.join("alice/Desktop/CCleaner64.exe").exists());
+        assert!(!result.message.contains("Removed Desktop copies"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Pins the wording in ARCHITECTURE section 4.9: CCleaner anywhere in the
+    /// name, but `ccsetup` only as a prefix.
+    #[test]
+    fn desktop_copy_names_match_ccleaner_anywhere_and_ccsetup_only_as_a_prefix() {
+        let f = ccleaner_form();
+        assert!(is_desktop_copy("Portable CCleaner.zip", false, f, &[]));
+        assert!(is_desktop_copy("my ccleaner.EXE", false, f, &[]));
+        assert!(is_desktop_copy("CCleaner (64-bit).lnk", false, f, &[]));
+        assert!(is_desktop_copy("Old CCleaner", true, f, &[]));
+        assert!(!is_desktop_copy("old ccsetup624.exe", false, f, &[]));
+        assert!(!is_desktop_copy("backup ccsetup622", true, f, &[]));
     }
 }
