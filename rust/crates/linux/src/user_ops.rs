@@ -160,6 +160,8 @@ pub fn operator_name(
     }
     // Strict parse: guessing a name from a malformed value could exempt the
     // wrong account.
+    // (A shared uid resolves to the first record, as getpwuid does; the
+    // duplicate is reported separately by UBTU-22-411015.)
     let uid = pkexec_uid?.parse::<u32>().ok()?;
     if uid == 0 {
         return None;

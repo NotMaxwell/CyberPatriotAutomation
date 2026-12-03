@@ -383,7 +383,9 @@ and service accounts as well as people. There are two lock flavours. People get
 open. Root and service accounts get `--lock` only (`user_ops::lock_password`,
 like `passwd -l`): an expiry makes pam_unix's account stage reject them, which
 stops their cron jobs, and daemons never authenticate with a password anyway.
-The operator (`$SUDO_USER`, or under the desktop app's pkexec helper the account `$PKEXEC_UID` names, resolved through `/etc/passwd` by `user_ops::operator_name`) and a display-manager auto-login account (GDM or
+The operator (`$SUDO_USER`, or under the desktop app's pkexec helper the
+account `$PKEXEC_UID` names, resolved through `/etc/passwd` by
+`user_ops::operator_name`) and a display-manager auto-login account (GDM or
 LightDM) are never locked, only reported with a "set a password by hand" note.
 Root, any other uid-0 account and any account with full sudo are locked only
 while `usable_sudo_admins` confirms a person with a password keeps sudo, the

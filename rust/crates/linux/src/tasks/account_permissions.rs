@@ -16,9 +16,9 @@
 //!
 //! **Every blank `/etc/shadow` hash is locked** (UBTU-22-611065). People are
 //! locked and expired; root and service accounts are only password-locked,
-//! since an expiry would stop their cron jobs. The operator (`$SUDO_USER`, or the account
-//! `$PKEXEC_UID` names under the desktop app's pkexec helper) and a
-//! display-manager auto-login account are reported, never locked, and root and
+//! since an expiry would stop their cron jobs. The operator (`$SUDO_USER`, or
+//! the account `$PKEXEC_UID` names under the desktop app's pkexec helper) and
+//! a display-manager auto-login account are reported, never locked, and root and
 //! accounts with full sudo are locked only while a person admin with a
 //! password remains. When the README names administrators, only they count as
 //! that admin.
@@ -628,6 +628,8 @@ fn protected_list(operator: Option<String>, autologin: Vec<String>) -> Vec<(Stri
     protected
 }
 
+/// [`protected_list`] for this machine: its environment, /etc/passwd and
+/// display-manager config.
 async fn protected_accounts() -> Vec<(String, String)> {
     protected_list(user_ops::operator().await, autologin_accounts().await)
 }
