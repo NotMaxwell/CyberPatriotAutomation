@@ -1293,6 +1293,15 @@ different sources:
 Software the README marks as needing the latest version is updated **first**, so
 if a run is cut short the scored items are the ones already done. Each package is
 upgraded individually, so one failure does not abort the rest.
+**Dry run.** It reports a preview and never installs Chocolatey or counts attempts:
+"would install Chocolatey, then check K packages" when Chocolatey is absent, and
+"would update N" otherwise. An unreadable inventory or a failed `choco outdated`
+is reported as unknown (and fails the dry run), never as "up to date".
+
+> The dry run used to fall into the Chocolatey-missing failure, reporting every
+  inventoried application as tried and failed ("44 tried / 0 ok") and saying an
+  install had been attempted.
+
 
 OS patches are deliberately out of scope — Windows Update settings belong to the
 audit-policy task.
@@ -2486,7 +2495,7 @@ empty crate, `cargo --workspace` still builds, and its tests do not run.
 `check.sh` covers each gap with a clippy pass for the other platform's target:
 `x86_64-pc-windows-gnu` on Linux, `x86_64-unknown-linux-gnu` on Windows, each
 skipped when the target is not installed. On Windows that pass also covers
-`pinnacle-windows`, whose `#[cfg(unix)]` tests no host build sees. The desktop
+`pinnacle-windows`, whose `#[cfg(unix)]` tests no Windows host build sees. The desktop
 crate is left out of the Linux-target pass because its build scripts compile C,
 and a Windows host has no Linux C compiler.
 
