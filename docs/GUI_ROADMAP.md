@@ -130,7 +130,8 @@ the Linux front end until M8 ships there. See `docs/ARCHITECTURE.md` §8.5.
 - [x] G02c: a self-contained desktop exe (static CRT, no ICU import) that starts on Server 2019, built by `publish.sh`.
 - [x] G02a, G02b, G02d: build health on a Windows host (`pinnacle-linux` off unix, GUI tests unelevated, `check.sh` in Git Bash).
 - [x] G03: README tab and overlay motion.
-- [ ] The `PKEXEC_UID` invoking-user gap (queue chunk G04), required before a Linux desktop build ships.
+- [x] G04: the operator is recognised under pkexec (PKEXEC_UID) for account tasks.
+- [ ] README search order and file-browser start under pkexec (core; still SUDO_USER-only).
 - [ ] A full dry and real run on a Windows VM, with the ledger matching the egui GUI's.
 - [ ] Replace `crates/gui` once the desktop app is at parity.
 

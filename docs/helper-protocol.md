@@ -110,12 +110,12 @@ than falling back to `sudo`.
 Installing the polkit policy that gives the prompt a proper message is in
 [`packaging/linux/README.md`](../packaging/linux/README.md).
 
-## Known gap: the invoking user
+## The invoking user
 
-Under `sudo` the tool learns who ran it from `SUDO_USER`. That exempts that
-account from account-permission changes, puts that user's Desktop first in the
-README search, and sets where the file browser opens. `pkexec` sets `PKEXEC_UID`
-instead, and nothing reads it yet. Until that is fixed (queue chunk G04), a real
-run through the helper does not protect the operator's own account, and the fix
-must land before any Linux desktop build ships. The helper ships in the CLI but
-no released front end starts it.
+Account tasks take the operator from `SUDO_USER`, or under pkexec from
+`PKEXEC_UID` resolved through `/etc/passwd` (`user_ops::operator_name`), so a
+real run through the helper protects the operator's account.
+
+Still open: README search order and the file browser's starting directory
+still read only `SUDO_USER` (core). Under pkexec they fall back to scanning
+every `/home/*/Desktop` and to `/opt/CyberPatriot`, respectively.

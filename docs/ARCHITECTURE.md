@@ -369,7 +369,7 @@ comments and backup files.
 cost of the last admin.** `ALL ALL=(ALL) ALL` and `ALL ALL=(ALL:ALL) ALL`
 (UBTU-22-654224, tags and spacing ignored) go through the same `visudo -c` and
 backup path. The removal is refused and reported when, after the edit, no person
-account with a password would keep full sudo, `$SUDO_USER` would lose it,
+account with a password would keep full sudo, the operator would lose it,
 `/etc/shadow` can't be read, or sudoers holds a continued line, an alias
 definition or a `!` outside `Defaults` (sudo's last-match-wins rule means the
 tool can then not tell who keeps sudo; this applies to every file at once).
@@ -383,7 +383,7 @@ and service accounts as well as people. There are two lock flavours. People get
 open. Root and service accounts get `--lock` only (`user_ops::lock_password`,
 like `passwd -l`): an expiry makes pam_unix's account stage reject them, which
 stops their cron jobs, and daemons never authenticate with a password anyway.
-The invoking `$SUDO_USER` and a display-manager auto-login account (GDM or
+The operator (`$SUDO_USER`, or under the desktop app's pkexec helper the account `$PKEXEC_UID` names, resolved through `/etc/passwd` by `user_ops::operator_name`) and a display-manager auto-login account (GDM or
 LightDM) are never locked, only reported with a "set a password by hand" note.
 Root, any other uid-0 account and any account with full sudo are locked only
 while `usable_sudo_admins` confirms a person with a password keeps sudo, the
@@ -415,7 +415,7 @@ count), names other than `halt`, `sync` and `shutdown`. Those get
 `/etc/passwd` back (`user_ops::set_shell`). Every account a human may log in
 through is reported instead: people hiding below uid 1000
 (`Account::is_hidden_human`, which User Management decides with the README),
-admins (`ADMIN_GROUPS` members and full sudo), the invoking `$SUDO_USER` and
+admins (`ADMIN_GROUPS` members and full sudo), the operator and
 auto-login accounts, names `usermod` can't take safely, and restricted shells
 a service may rely on (`git-shell`, `rssh`, `scponly`, `sftp-server`).
 Accounts with a non-blank `authorized_keys` or `authorized_keys2` are
@@ -2372,11 +2372,11 @@ start the egui GUI until parity.
 - **Motion.** Every animation goes through `motion.rs`; the spec is the table in
   `tabs/mod.rs`. Reduced motion is forced under any hook. Run lines are keyed by
   `RunView.output_start + i` (`frontend/src/api.rs`), so only new lines fade in.
-- **Known gap.** Under `pkexec` the invoking user comes from `PKEXEC_UID`, which
-  nothing reads yet, so a real run through the helper does not protect the
-  operator's account; see the "Known gap" section of
-  [helper-protocol.md](helper-protocol.md). It must be fixed (queue chunk G04)
-  before any Linux desktop build ships.
+- **The operator under pkexec.** Account tasks take the operator from
+  `SUDO_USER`, or from `PKEXEC_UID` resolved through `/etc/passwd`
+  (`user_ops::operator_name`, G04). README search order and the browser start
+  directory are still `SUDO_USER`-only (core); see
+  [helper-protocol.md](helper-protocol.md).
 
 ---
 

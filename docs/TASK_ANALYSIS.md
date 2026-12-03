@@ -13,7 +13,7 @@
 - Audits user account permissions
 - Checks for unauthorized admin accounts
 - Verifies account security settings
-- Linux: disables sudoers rules giving every account full sudo (UBTU-22-654224); refuses when no person admin (a README administrator, when the README names any), or the invoking user, would keep sudo, or sudoers uses continuations, aliases or `!`
+- Linux: disables sudoers rules giving every account full sudo (UBTU-22-654224); refuses when no person admin (a README administrator, when the README names any), or the invoking user (`SUDO_USER`, or `PKEXEC_UID` under the pkexec helper), would keep sudo, or sudoers uses continuations, aliases or `!`
 - Linux: locks every blank-password shadow entry (UBTU-22-611065); people also expired, root and service accounts not; never the invoking or auto-login account; root and sudo accounts only while a person admin (a README administrator, when the README names any) with a password keeps sudo
 
 - Linux: gives system accounts (uid 1-999) `nologin` (UBTU-22-412040); hidden people, admins, README-authorised names, the invoking and auto-login accounts, accounts with SSH authorized_keys and restricted shells are reported, not changed; `postgres` is changed on purpose
