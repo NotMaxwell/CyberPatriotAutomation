@@ -10,8 +10,9 @@ Background: the GPUI desktop app (`rust/crates/desktop`) is meant to replace
 the egui GUI (`rust/crates/gui`) once it reaches parity. It talks to a
 session layer split out of the web UI (`rust/crates/frontend`), in process on
 Windows and through a pkexec root helper (`pinnacle-cypat --helper`) on
-Linux. It was started in cloud sessions on `claude/cyber-patriot-auto-gui-hxmuh3`
-and continued locally on `gui-desktop` (worktree `../cpa-gui-wt`).
+Linux. It was started in cloud sessions on `claude/cyber-patriot-auto-gui-hxmuh3`,
+continued locally on `gui-desktop`, and landed on `main` as G00; the local
+branch and its worktree have since been removed.
 
 | id | lane | deps | status | brief |
 |----|------|------|--------|-------|
