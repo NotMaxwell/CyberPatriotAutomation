@@ -66,6 +66,13 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   `cargo test --workspace` runs them unelevated with no `__COMPAT_LAYER`
   workaround. The shipped exes keep their single `requireAdministrator` manifest.
   No behaviour change to the binaries.
+- Build health (G02d): `scripts/check.sh` passes on a Windows host under Git
+  Bash, with a Linux-target clippy step for `pinnacle-linux` that is skipped
+  when the target is missing. `publish.sh` builds the musl Linux binary before
+  the desktop cross-build, so a desktop failure cannot cost the Linux release,
+  and it accepts `-h`/`--help`. `pinnacle-linux`'s dependencies are gated to
+  unix, so a Windows build prints no unused-dependency warnings. Tooling and
+  docs only, no behaviour change to the binaries.
 
 ## 1.38.2
 
