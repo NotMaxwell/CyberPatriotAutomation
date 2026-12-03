@@ -74,6 +74,26 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   unix, so a Windows build prints no unused-dependency warnings. Tooling and
   docs only, no behaviour change to the binaries.
 
+## 1.38.4
+
+### Fixed
+
+- Running-tool guard (G05): the "is this the running tool" check normalises the
+  `\\?\` verbatim prefix on both sides of the path comparison, so a Desktop
+  folder holding the running exe is recognised whichever form the path arrives
+  in. The guard now holds back more, and never deletes more.
+- `publish.sh` fails instead of skipping when the host's own release target is
+  missing, and fails when `readelf` cannot check the Linux binary, so a release
+  cannot ship unchecked. `check.sh`'s Linux-target step also type-checks
+  `pinnacle-windows`, so its `#[cfg(unix)]` tests compile on a Windows host.
+
+### Changed
+
+- Docs tidy (G05): "Windows type-check" wording corrected where `check.sh` now
+  type-checks Linux code on Windows, a broken code span and a badly wrapped
+  bullet fixed, and the test counts updated. Tooling and docs only, apart from
+  the fix above.
+
 ## 1.38.3
 
 ### Fixed
