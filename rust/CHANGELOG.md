@@ -74,6 +74,17 @@ entry here.** Patch for fixes, minor for new behaviour or tasks.
   unix, so a Windows build prints no unused-dependency warnings. Tooling and
   docs only, no behaviour change to the binaries.
 
+## 1.38.6
+
+### Fixed
+
+- Account tasks recognise the operator under `pkexec` (G04). The operator is now
+  resolved from `PKEXEC_UID` through passwd when `SUDO_USER` is absent, so a
+  run started from a desktop with `pkexec` no longer treats the operator as an
+  unlisted account. `sudo` still takes precedence. An unparseable `PKEXEC_UID`,
+  or one with no passwd record, names no operator. Linux only, no change on
+  Windows.
+
 ## 1.38.5
 
 ### Fixed
