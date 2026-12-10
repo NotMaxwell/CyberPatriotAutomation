@@ -139,6 +139,56 @@ pub async fn accounts() -> Vec<Account> {
     }
 }
 
+/// Who ran the tool: the account a front end must never take from the person.
+///
+/// `sudo` names it in `SUDO_USER`; `pkexec` (the desktop app's root helper)
+/// sets only `PKEXEC_UID`, so without the second the operator went unprotected
+/// under the helper (G04). `SUDO_USER` wins when it names a non-root account.
+/// The uid is resolved through `passwd` (the text of `/etc/passwd`), first
+/// record wins as with `getpwuid`. `None` means run as root directly, or a
+/// uid that can't be parsed or resolved.
+pub fn operator_name(
+    sudo_user: Option<&str>,
+    pkexec_uid: Option<&str>,
+    passwd: Option<&str>,
+) -> Option<String> {
+    if let Some(u) = sudo_user
+        && !u.is_empty()
+        && u != "root"
+    {
+        return Some(u.to_string());
+    }
+    // Strict parse: guessing a name from a malformed value could exempt the
+    // wrong account.
+    // (A shared uid resolves to the first record, as getpwuid does; the
+    // duplicate is reported separately by UBTU-22-411015.)
+    let uid = pkexec_uid?.parse::<u32>().ok()?;
+    if uid == 0 {
+        return None;
+    }
+    parse_passwd(passwd?)
+        .into_iter()
+        .find(|a| a.uid == uid)
+        .map(|a| a.name)
+        .filter(|n| !n.is_empty() && n != "root")
+}
+
+/// [`operator_name`] for this process: its environment and `/etc/passwd`.
+pub async fn operator() -> Option<String> {
+    let sudo_user = std::env::var("SUDO_USER").ok();
+    let pkexec_uid = std::env::var("PKEXEC_UID").ok();
+    let passwd = if pkexec_uid.is_some() {
+        tokio::fs::read_to_string("/etc/passwd").await.ok()
+    } else {
+        None
+    };
+    operator_name(
+        sudo_user.as_deref(),
+        pkexec_uid.as_deref(),
+        passwd.as_deref(),
+    )
+}
+
 /// The human accounts - the ones a README is talking about.
 pub async fn human_accounts() -> Vec<Account> {
     accounts()
@@ -722,6 +772,76 @@ mallory:x:1002:1002::/home/mallory:/bin/bash
         assert_eq!(alice.home, "/home/alice");
         assert_eq!(alice.shell, "/bin/bash");
         assert_eq!(alice.comment, "Alice Example,,,");
+    }
+
+    #[test]
+    fn the_operator_is_the_sudo_user_under_sudo() {
+        assert_eq!(
+            operator_name(Some("alice"), None, None),
+            Some("alice".to_string())
+        );
+    }
+
+    #[test]
+    fn the_operator_is_the_pkexec_uid_resolved_through_passwd() {
+        assert_eq!(
+            operator_name(None, Some("1001"), Some(PASSWD)),
+            Some("bob".to_string())
+        );
+    }
+
+    #[test]
+    fn sudo_user_takes_precedence_over_pkexec_uid() {
+        assert_eq!(
+            operator_name(Some("alice"), Some("1001"), Some(PASSWD)),
+            Some("alice".to_string())
+        );
+    }
+
+    #[test]
+    fn there_is_no_operator_when_neither_is_set() {
+        assert_eq!(operator_name(None, None, Some(PASSWD)), None);
+    }
+
+    #[test]
+    fn an_unparseable_pkexec_uid_names_no_operator() {
+        for bad in ["", "abc", "-1", "1001x", " 1001", "99999999999"] {
+            assert_eq!(
+                operator_name(None, Some(bad), Some(PASSWD)),
+                None,
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pkexec_uid_with_no_passwd_record_or_no_passwd_names_no_operator() {
+        assert_eq!(operator_name(None, Some("4242"), Some(PASSWD)), None);
+        assert_eq!(operator_name(None, Some("1000"), None), None);
+    }
+
+    #[test]
+    fn root_is_never_the_operator() {
+        assert_eq!(operator_name(Some("root"), None, None), None);
+        assert_eq!(operator_name(None, Some("0"), Some(PASSWD)), None);
+        assert_eq!(
+            operator_name(Some(""), Some("1000"), Some(PASSWD)),
+            Some("alice".to_string())
+        );
+        assert_eq!(
+            operator_name(Some("root"), Some("1000"), Some(PASSWD)),
+            Some("alice".to_string())
+        );
+    }
+
+    #[test]
+    fn a_shared_uid_resolves_to_the_first_record_as_getpwuid_does() {
+        let passwd =
+            "kirk:x:1000:1000::/home/kirk:/bin/bash\nshadowkirk:x:1000:1000::/home/s:/bin/bash\n";
+        assert_eq!(
+            operator_name(None, Some("1000"), Some(passwd)),
+            Some("kirk".to_string())
+        );
     }
 
     /// The rule that decides who a README is talking about. Getting it wrong in

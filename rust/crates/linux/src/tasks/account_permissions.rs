@@ -16,21 +16,22 @@
 //!
 //! **Every blank `/etc/shadow` hash is locked** (UBTU-22-611065). People are
 //! locked and expired; root and service accounts are only password-locked,
-//! since an expiry would stop their cron jobs. The invoking `$SUDO_USER` and a
-//! display-manager auto-login account are reported, never locked, and root and
+//! since an expiry would stop their cron jobs. The operator (`$SUDO_USER`, or
+//! the account `$PKEXEC_UID` names under the desktop app's pkexec helper) and
+//! a display-manager auto-login account are reported, never locked, and root and
 //! accounts with full sudo are locked only while a person admin with a
 //! password remains. When the README names administrators, only they count as
 //! that admin.
 //!
 //! A sudoers rule that gives *every* account full sudo (`ALL ALL=(ALL) ALL`)
 //! is commented out, but only while a person admin with a password (only a
-//! README administrator, when the README names any) and the invoking
-//! `$SUDO_USER` would keep sudo; otherwise it is reported and kept.
+//! README administrator, when the README names any) and the operator
+//! would keep sudo; otherwise it is reported and kept.
 //!
 //! **System accounts lose their shell** (UBTU-22-412040): an account with
 //! `0 < uid < 1000` whose shell doesn't end in `nologin` or `false` gets
 //! `/usr/sbin/nologin`. People hiding below uid 1000, admins, README-authorised
-//! names, `$SUDO_USER`, auto-login accounts and restricted shells (`git-shell`
+//! names, the operator, auto-login accounts and restricted shells (`git-shell`
 //! and the like) are reported, never changed. `INACTIVE=35` is set for new
 //! accounts (UBTU-22-411035). Every shared uid is reported (UBTU-22-411015).
 //!
@@ -504,13 +505,6 @@ pub fn empty_hash_plan(
     plan
 }
 
-/// The account that ran the tool through sudo; `None` when run as root directly.
-fn invoking_user() -> Option<String> {
-    std::env::var("SUDO_USER")
-        .ok()
-        .filter(|u| !u.is_empty() && u != "root")
-}
-
 /// Every sudoers file `sudo_ops::files()` lists, read; unreadable ones are skipped.
 async fn read_sudo_texts() -> Vec<(String, String)> {
     let mut sudo_texts = Vec::new();
@@ -618,20 +612,26 @@ async fn empty_hash_plan_now(
     ))
 }
 
-/// Accounts a change must never take from a person: the invoking `$SUDO_USER`
-/// and every display-manager auto-login account, each with why.
-async fn protected_accounts() -> Vec<(String, String)> {
+/// Accounts a change must never take from a person, each with why: the
+/// operator (see `user_ops::operator_name`) and every auto-login account.
+fn protected_list(operator: Option<String>, autologin: Vec<String>) -> Vec<(String, String)> {
     let mut protected: Vec<(String, String)> = Vec::new();
-    if let Some(u) = invoking_user() {
+    if let Some(u) = operator {
         protected.push((u, "it is the account running this tool".to_string()));
     }
-    for u in autologin_accounts().await {
+    for u in autologin {
         protected.push((
             u,
             "it is the display manager's auto-login account".to_string(),
         ));
     }
     protected
+}
+
+/// [`protected_list`] for this machine: its environment, /etc/passwd and
+/// display-manager config.
+async fn protected_accounts() -> Vec<(String, String)> {
+    protected_list(user_ops::operator().await, autologin_accounts().await)
 }
 
 /// Shell plan as the machine stands now. Admins = ADMIN_GROUPS members
@@ -1127,12 +1127,13 @@ impl Task for AccountPermissionsTask {
                     .unwrap_or_default(),
             );
             let shadow = user_ops::read_shadow_states().await;
+            let operator = user_ops::operator().await;
             everyone_rule_verdict(
                 &after,
                 &accounts,
                 &groups,
                 shadow.as_deref(),
-                invoking_user().as_deref(),
+                operator.as_deref(),
                 readme_admins,
             )
         };
@@ -2173,6 +2174,33 @@ AutomaticLogin=perry
                 ("perry".to_string(), "auto-login".to_string())
             ]
         );
+    }
+
+    #[test]
+    fn an_operator_named_only_by_pkexec_is_never_locked() {
+        let passwd =
+            "kirk:x:1000:1000::/home/kirk:/bin/bash\nperry:x:1001:1001::/home/perry:/bin/bash\n";
+        let op = user_ops::operator_name(None, Some("1000"), Some(passwd));
+        let protected = protected_list(op, vec![]);
+        let accounts = [
+            person("kirk", 1000, 1000, "/bin/bash"),
+            person("perry", 1001, 1001, "/bin/bash"),
+        ];
+        let p = empty_hash_plan(
+            &shadow(&[("kirk", "no password"), ("perry", "no password")]),
+            &accounts,
+            &protected,
+            &[],
+            &carol(),
+        );
+        assert!(
+            p.kept
+                .iter()
+                .any(|(n, why)| n == "kirk" && why.contains("running this tool"))
+        );
+        assert_eq!(p.lock, vec!["perry".to_string()]);
+        assert!(!p.lock.contains(&"kirk".to_string()));
+        assert!(!p.lock_password.contains(&"kirk".to_string()));
     }
 
     #[test]
