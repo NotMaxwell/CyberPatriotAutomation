@@ -3,7 +3,6 @@
 # Publish output from scripts/publish.sh (publish-win-x64/, publish-linux-x64/).
 # Build output, never committed.
 publish/
-publish-*/
 
 # Editors
 .idea/
